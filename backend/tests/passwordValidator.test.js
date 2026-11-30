@@ -61,6 +61,12 @@ describe('Strong Password Validator Rules', () => {
       expect(res.isValid).toBe(false);
       expect(res.message).toMatch(/special character/i);
     });
+
+    test('rejects passwords containing spaces or whitespace', () => {
+      const res = validatePassword('Abcdefg 12');
+      expect(res.isValid).toBe(false);
+      expect(res.message).toMatch(/spaces|whitespace/i);
+    });
   });
 
   describe('Rejection of username inclusion (case-insensitive)', () => {

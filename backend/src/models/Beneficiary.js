@@ -15,9 +15,31 @@ const familyMemberSchema = new mongoose.Schema(
     },
     faydaOrBirthId: {
       type: String,
-      required: [true, 'Fayda ID or Birth Certificate ID is required for dependent'],
+      required: [
+        function () {
+          return !this.idExempt;
+        },
+        'Fayda ID or Birth Certificate ID is required unless exempt'
+      ],
       trim: true,
-      uppercase: true
+      uppercase: true,
+      default: undefined
+    },
+    idExempt: {
+      type: Boolean,
+      default: false
+    },
+    idExemptReason: {
+      type: String,
+      enum: [
+        '',
+        'UNDERAGE_NO_ID',
+        'BIRTH_CERTIFICATE_PENDING',
+        'ELDERLY_UNABLE',
+        'DISABILITY_UNABLE',
+        'OTHER_SPECIAL_CASE'
+      ],
+      default: ''
     },
     age: {
       type: Number,
@@ -82,8 +104,17 @@ const beneficiarySchema = new mongoose.Schema(
     },
     faydaId: {
       type: String,
+      unique: true,
       sparse: true,
-      trim: true
+      trim: true,
+      uppercase: true
+    },
+    normalizedId: {
+      type: String,
+      unique: true,
+      sparse: true,
+      trim: true,
+      uppercase: true
     },
     headName: {
       type: String,
@@ -186,8 +217,18 @@ const beneficiarySchema = new mongoose.Schema(
   }
 );
 
-beneficiarySchema.index({ 'familyMembers.faydaOrBirthId': 1 });
+beneficiarySchema.pre('save', function (next) {
+  const primary = this.faydaId || this.idNumber;
+  if (primary) {
+    this.normalizedId = String(primary).replace(/[^A-Z0-9]/gi, '').toUpperCase();
+  }
+  next();
+});
+
+beneficiarySchema.index({ 'familyMembers.faydaOrBirthId': 1 }, { unique: true, sparse: true });
 beneficiarySchema.index({ kebeleId: 1, headName: 1, phone: 1 });
+beneficiarySchema.index({ headName: 1, phone: 1 });
+beneficiarySchema.index({ phone: 1 });
 beneficiarySchema.index({ woredaId: 1, status: 1 });
 beneficiarySchema.index({ got: 1, kebeleId: 1 });
 

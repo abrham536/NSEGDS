@@ -253,6 +253,7 @@ const verifyReceiptByNumber = async (req, res) => {
           rationCardId: posTx.rationCardId,
           familySize: posTx.familySize
         },
+        collectedBy: posTx.collectedBy || null,
         items: (posTx.items || []).map(item => ({
           goodsName: item.goodsName,
           goodsNameAm: item.goodsNameAm,

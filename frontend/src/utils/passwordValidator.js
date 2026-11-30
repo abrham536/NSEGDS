@@ -39,6 +39,7 @@ export const validatePassword = (password, username = '') => {
       message: 'Password is required',
       checks: {
         length: false,
+        noSpaces: true,
         uppercase: false,
         lowercase: false,
         number: false,
@@ -51,10 +52,11 @@ export const validatePassword = (password, username = '') => {
   }
 
   const lengthOk = password.length >= 8 && password.length <= 64;
+  const noSpaces = !/\s/.test(password);
   const uppercaseOk = /[A-Z]/.test(password);
   const lowercaseOk = /[a-z]/.test(password);
   const numberOk = /[0-9]/.test(password);
-  const specialOk = /[^A-Za-z0-9]/.test(password);
+  const specialOk = /[^A-Za-z0-9\s]/.test(password);
   const notNumbersOnly = !/^\d+$/.test(password);
   const notLettersOnly = !/^[a-zA-Z]+$/.test(password);
   const notOnlyNumbersOrLetters = notNumbersOnly && notLettersOnly;
@@ -70,7 +72,9 @@ export const validatePassword = (password, username = '') => {
   const notCommon = !COMMON_PASSWORDS.has(password.trim().toLowerCase());
 
   let message = '';
-  if (!lengthOk) {
+  if (!noSpaces) {
+    message = 'Password cannot contain spaces or whitespace.';
+  } else if (!lengthOk) {
     message = 'Password must be between 8 and 64 characters long.';
   } else if (!notOnlyNumbersOrLetters) {
     message = notNumbersOnly ? 'Password cannot consist of letters only.' : 'Password cannot consist of numbers only.';
@@ -88,13 +92,14 @@ export const validatePassword = (password, username = '') => {
     message = 'Password is on the common passwords blacklist and is too easy to guess.';
   }
 
-  const isValid = lengthOk && uppercaseOk && lowercaseOk && numberOk && specialOk && notOnlyNumbersOrLetters && noUsername && notCommon;
+  const isValid = noSpaces && lengthOk && uppercaseOk && lowercaseOk && numberOk && specialOk && notOnlyNumbersOrLetters && noUsername && notCommon;
 
   return {
     isValid,
     message,
     checks: {
       length: lengthOk,
+      noSpaces,
       uppercase: uppercaseOk,
       lowercase: lowercaseOk,
       number: numberOk,

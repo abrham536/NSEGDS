@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import api from '../api/client';
 import { useAuth } from '../context/AuthContext';
+import { extractApiErrorMessage } from '../utils/formValidators';
 import {
   Store,
   ArrowDownCircle,
@@ -39,6 +40,8 @@ export const StorekeeperPage = () => {
   const [posError, setPosError] = useState('');
   const [posSuccess, setPosSuccess] = useState(null);
   const [submittingHandover, setSubmittingHandover] = useState(false);
+  const [selectedCollectorKey, setSelectedCollectorKey] = useState('HEAD');
+  const [collectorIdInput, setCollectorIdInput] = useState('');
 
   // SMS State
   const [smsGot, setSmsGot] = useState('All Gots');
@@ -54,15 +57,15 @@ export const StorekeeperPage = () => {
   const loadStoreData = async () => {
     try {
       setLoading(true);
-      // Fetch store stock specific to this logged in storekeeper
+      // Fetch store stock specific to this logged-in storekeeper
       const stockRes = await api.get('/distribution-management/store/stocks/me');
       if (stockRes.data.success && stockRes.data.data) {
         setStoreData(stockRes.data.data);
-      } else {
-        const kebeleCode = user?.location?.code || 'NSZ-W01-K04';
-        const portalRes = await api.get(`/distribution-management/public/portal?kebeleCode=${kebeleCode}`);
-        if (portalRes.data.success) {
-          setStoreData(portalRes.data.data.store);
+      } else if (user?.location?._id || user?.locationId) {
+        const kebeleId = user?.location?._id || user?.locationId;
+        const fallbackRes = await api.get(`/distribution-management/store/stocks/${kebeleId}`);
+        if (fallbackRes.data.success && fallbackRes.data.data) {
+          setStoreData(fallbackRes.data.data);
         }
       }
 
@@ -89,13 +92,17 @@ export const StorekeeperPage = () => {
     loadStoreData();
   }, []);
 
-  const handlePosSearch = async (e) => {
+  const handlePosSearch = async (e, preserveSuccess = false) => {
     if (e) e.preventDefault();
     if (!searchQuery.trim()) return;
 
     setPosLoading(true);
     setPosError('');
-    setPosSuccess(null);
+    if (!preserveSuccess) {
+      setPosSuccess(null);
+      setSelectedCollectorKey('HEAD');
+      setCollectorIdInput('');
+    }
     setPosHousehold(null);
 
     try {
@@ -115,20 +122,55 @@ export const StorekeeperPage = () => {
   const handleExecuteHandover = async () => {
     if (!posHousehold || posHousehold.alreadyCollected) return;
 
-    setSubmittingHandover(true);
-    setPosError('');
+    if (posHousehold.household?.status !== 'verified') {
+      setPosError(`Household status is '${posHousehold.household?.status}'. Only verified households can collect goods.`);
+      return;
+    }
 
-    try {
-      const itemsPayload = posHousehold.availableQuotas.map(q => ({
+    if (posHousehold.belongsToStoreKebele === false) {
+      setPosError('Household belongs to a different Kebele and cannot collect from this store.');
+      return;
+    }
+
+    if (!posHousehold.currentCycle?._id || !storeData?._id) {
+      setPosError('Active distribution cycle or store information is missing.');
+      return;
+    }
+
+    const itemsPayload = (posHousehold.availableQuotas || [])
+      .filter(q => Number(q.calculatedQuota) > 0)
+      .map(q => ({
         goodsId: q.goodsId,
         quantity: q.calculatedQuota,
         unitPrice: q.unitPrice
       }));
 
+    if (itemsPayload.length === 0) {
+      setPosError('No positive quota items are available for this household in the active cycle.');
+      return;
+    }
+
+    const collectedByPayload =
+      selectedCollectorKey === 'HEAD'
+        ? {
+            collectorType: 'HEAD',
+            ...(collectorIdInput.trim() ? { idNumber: collectorIdInput.trim() } : {})
+          }
+        : {
+            collectorType: 'FAMILY_MEMBER',
+            memberId: selectedCollectorKey,
+            ...(collectorIdInput.trim() ? { idNumber: collectorIdInput.trim() } : {})
+          };
+
+    setSubmittingHandover(true);
+    setPosError('');
+
+    try {
       const res = await api.post('/distribution-management/store/pos-handover', {
         householdId: posHousehold.household._id,
         cycleId: posHousehold.currentCycle._id,
-        storeId: storeData?._id || '65e000000000000000000003',
+        storeId: storeData._id,
+        collectedBy: collectedByPayload,
         items: itemsPayload
       });
 
@@ -136,24 +178,30 @@ export const StorekeeperPage = () => {
         setPosSuccess(res.data.data);
         setSuccessMsg(`POS Handover confirmed! Receipt #${res.data.data.receiptNo} generated.`);
         await loadStoreData();
-        // Re-search to update status
-        handlePosSearch();
+        // Re-search to refresh collection lock while keeping the receipt visible
+        handlePosSearch(null, true);
       }
     } catch (err) {
-      setPosError(err.response?.data?.message || 'Handover transaction failed');
+      setPosError(extractApiErrorMessage(err, 'Handover transaction failed'));
     } finally {
       setSubmittingHandover(false);
     }
   };
 
   const handleSendSms = async () => {
+    const kebeleId = storeData?.kebeleId?._id || storeData?.kebeleId || user?.location?._id || user?.locationId;
+    if (!kebeleId) {
+      setErrorMsg('Unable to determine Kebele office for SMS dispatch');
+      return;
+    }
+
     setSmsSending(true);
     setErrorMsg('');
     setSuccessMsg('');
 
     try {
       const res = await api.post('/distribution-management/store/send-sms', {
-        kebeleId: '65e000000000000000000002',
+        kebeleId,
         got: smsGot
       });
 
@@ -162,7 +210,7 @@ export const StorekeeperPage = () => {
         setSuccessMsg(`Automated Amharic SMS dispatched to ${res.data.data.totalSent} registered households!`);
       }
     } catch (err) {
-      setErrorMsg(err.response?.data?.message || 'SMS dispatch failed');
+      setErrorMsg(extractApiErrorMessage(err, 'SMS dispatch failed'));
     } finally {
       setSmsSending(false);
     }
@@ -525,6 +573,62 @@ export const StorekeeperPage = () => {
                 </table>
               </div>
 
+              {/* Authorized Collector Selection (Head or Adult Family Representative) */}
+              {!posHousehold.alreadyCollected && (
+                <div
+                  style={{
+                    background: '#f8fafc',
+                    border: '1px solid #cbd5e1',
+                    borderRadius: '8px',
+                    padding: '1rem',
+                    marginBottom: '1.25rem'
+                  }}
+                >
+                  <h4 style={{ fontSize: '0.92rem', fontWeight: 700, color: '#1e3a8a', marginBottom: '0.5rem' }}>
+                    Authorized Collector Verification (ተቀባይ ማረጋገጫ)
+                  </h4>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '0.75rem' }}>
+                    <div className="form-group" style={{ marginBottom: 0 }}>
+                      <label style={{ fontSize: '0.78rem', fontWeight: 600 }}>Collected By</label>
+                      <select
+                        className="form-control"
+                        value={selectedCollectorKey}
+                        onChange={(e) => {
+                          setSelectedCollectorKey(e.target.value);
+                          setCollectorIdInput('');
+                        }}
+                      >
+                        <option value="HEAD">
+                          Household Head: {posHousehold.household.headName} ({posHousehold.household.faydaId})
+                        </option>
+                        {(posHousehold.household.familyMembers || []).map((m) => {
+                          const isAdult = Number(m.age || 0) >= 18;
+                          return (
+                            <option key={m._id} value={m._id} disabled={!isAdult}>
+                              {m.relationship}: {m.name} ({m.age || 0} yrs) — ID: {m.faydaOrBirthId}{' '}
+                              {!isAdult ? '[Under 18 - Ineligible]' : '[Authorized Adult]'}
+                            </option>
+                          );
+                        })}
+                      </select>
+                    </div>
+
+                    <div className="form-group" style={{ marginBottom: 0 }}>
+                      <label style={{ fontSize: '0.78rem', fontWeight: 600 }}>
+                        Counter ID Check (Optional Physical ID Match)
+                      </label>
+                      <input
+                        type="text"
+                        className="form-control"
+                        placeholder="Enter collector's Fayda/Birth ID to verify"
+                        value={collectorIdInput}
+                        onChange={(e) => setCollectorIdInput(e.target.value)}
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
+
               {/* Action Button */}
               {!posHousehold.alreadyCollected ? (
                 <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '1rem' }}>
@@ -575,6 +679,14 @@ export const StorekeeperPage = () => {
                   <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem', fontSize: '0.82rem', marginBottom: '1rem' }}>
                     <div>Ration ID: <strong>{posSuccess.household?.rationCardId}</strong></div>
                     <div>Head: <strong>{posSuccess.household?.headName}</strong></div>
+                    <div>
+                      Collected By:{' '}
+                      <strong>
+                        {posSuccess.collectedBy?.name || posSuccess.household?.headName} (
+                        {posSuccess.collectedBy?.relationship || 'Head'})
+                      </strong>
+                    </div>
+                    <div>Collector ID: <code>{posSuccess.collectedBy?.idNumber || posSuccess.household?.faydaId}</code></div>
                     <div>Got: <strong>{posSuccess.household?.got}</strong></div>
                     <div>Total Cash Collected: <strong>{posSuccess.totalCash} ETB</strong></div>
                     <div>Date: <strong>{new Date().toLocaleString()}</strong></div>

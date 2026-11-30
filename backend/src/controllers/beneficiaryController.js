@@ -4,6 +4,13 @@ const Counter = require('../models/Counter');
 const { successResponse, errorResponse } = require('../utils/response');
 const { getAccessibleLocationIds, canAccessLocation } = require('../utils/locationScope');
 const { logAudit } = require('../middleware/audit');
+const { escapeRegex, STRICT_10_DIGIT_PHONE_REGEX } = require('../validators/common');
+
+/**
+ * Canonical alphanumeric ID key (strips spaces, dashes, slashes) to block formatting bypasses
+ * like "1234-5678-9012" vs "123456789012".
+ */
+const normalizeIdKey = (idValue) => String(idValue || '').replace(/[^A-Z0-9]/gi, '').toUpperCase();
 
 /**
  * Helper to check whether any ID (Fayda or Kebele ID or Dependent ID)
@@ -12,13 +19,15 @@ const { logAudit } = require('../middleware/audit');
 const checkGlobalIdCollision = async (idValue, excludeHouseholdId = null) => {
   if (!idValue) return null;
   const cleanId = idValue.trim().toUpperCase();
+  const normId = normalizeIdKey(idValue);
 
-  // 1. Check if ID matches any Household Head faydaId or idNumber
+  // 1. Check if ID matches any Household Head faydaId, idNumber, or normalizedId
   const headMatch = await Beneficiary.findOne({
     _id: { $ne: excludeHouseholdId },
     $or: [
       { faydaId: cleanId },
-      { idNumber: cleanId }
+      { idNumber: cleanId },
+      ...(normId ? [{ normalizedId: normId }] : [])
     ]
   }).populate('kebeleId woredaId');
 
@@ -35,14 +44,20 @@ const checkGlobalIdCollision = async (idValue, excludeHouseholdId = null) => {
   }
 
   // 2. Check if ID matches any Dependent in any familyMembers[]
+  const depOrConditions = [{ 'familyMembers.faydaOrBirthId': cleanId }];
+  if (normId && normId !== cleanId) {
+    const spacedRegex = new RegExp(`^${normId.split('').join('[^A-Z0-9]*')}$`, 'i');
+    depOrConditions.push({ 'familyMembers.faydaOrBirthId': spacedRegex });
+  }
+
   const depMatch = await Beneficiary.findOne({
     _id: { $ne: excludeHouseholdId },
-    'familyMembers.faydaOrBirthId': cleanId
+    $or: depOrConditions
   }).populate('kebeleId woredaId');
 
   if (depMatch) {
     const member = depMatch.familyMembers.find(
-      m => m.faydaOrBirthId && m.faydaOrBirthId.toUpperCase() === cleanId
+      m => m.faydaOrBirthId && normalizeIdKey(m.faydaOrBirthId) === normId
     );
     return {
       type: 'DEPENDENT_COLLISION',
@@ -82,7 +97,7 @@ const getBeneficiaries = async (req, res) => {
     if (got) filter.got = got;
 
     if (search) {
-      const searchRegex = new RegExp(search, 'i');
+      const searchRegex = new RegExp(escapeRegex(search.trim()), 'i');
       filter.$or = [
         { headName: searchRegex },
         { faydaId: searchRegex },
@@ -185,13 +200,29 @@ const registerBeneficiary = async (req, res) => {
       );
     }
 
-    const isFayda = idType === 'fayda' || /^\d{12}$/.test(primaryFayda);
+    const isFayda = idType !== 'kebele';
 
-    // Validate 12-digit format if it is purely numeric
-    if (/^\d+$/.test(primaryFayda) && primaryFayda.length !== 12) {
+    // Strict 16-digit numeric format for National ID (Fayda) or any purely numeric ID
+    if (isFayda && !/^\d{16}$/.test(primaryFayda)) {
       return errorResponse(
         res,
-        'Ethiopian National ID (Fayda / ፋይዳ) must consist of exactly 12 numeric digits (e.g. 123456789012).',
+        'Ethiopian National ID (Fayda / ፋይዳ) must consist of exactly 16 numeric digits (e.g. 1234567890123456).',
+        400
+      );
+    }
+    if (/^\d+$/.test(primaryFayda) && primaryFayda.length !== 16) {
+      return errorResponse(
+        res,
+        'Ethiopian National ID (Fayda / ፋይዳ) must consist of exactly 16 numeric digits (e.g. 1234567890123456).',
+        400
+      );
+    }
+
+    const cleanPhoneInput = phone.trim();
+    if (!STRICT_10_DIGIT_PHONE_REGEX.test(cleanPhoneInput)) {
+      return errorResponse(
+        res,
+        'Household phone number must be exactly 10 numeric digits starting with 09 or 07 (e.g. 0911223344).',
         400
       );
     }
@@ -214,23 +245,54 @@ const registerBeneficiary = async (req, res) => {
 
     // 2. Validate Dependents and ensure none collide internally or globally
     const seenDepIds = new Set();
-    seenDepIds.add(primaryFayda.toUpperCase());
+    seenDepIds.add(normalizeIdKey(primaryFayda));
+    const sanitizedFamilyMembers = [];
 
     for (let i = 0; i < familyMembers.length; i++) {
       const dep = familyMembers[i];
-      if (!dep.name || !dep.faydaOrBirthId) {
-        return errorResponse(res, `Dependent #${i + 1} requires a valid name and Fayda / Birth Certificate ID.`, 400);
+      if (!dep.name) {
+        return errorResponse(res, `Dependent #${i + 1} requires a valid name.`, 400);
+      }
+
+      if (dep.idExempt) {
+        const depAge = Number(dep.age || 0);
+        const exemptReason = dep.idExemptReason || (depAge < 18 ? 'UNDERAGE_NO_ID' : '');
+        if (!exemptReason) {
+          return errorResponse(
+            res,
+            `Dependent #${i + 1} ("${dep.name}") requires an exemption reason when no ID is provided.`,
+            400
+          );
+        }
+        sanitizedFamilyMembers.push({
+          name: dep.name.trim(),
+          relationship: dep.relationship || 'Child',
+          age: depAge,
+          gender: dep.gender || 'male',
+          idExempt: true,
+          idExemptReason: exemptReason
+        });
+        continue;
+      }
+
+      if (!dep.faydaOrBirthId) {
+        return errorResponse(
+          res,
+          `Dependent #${i + 1} requires a Fayda / Birth Certificate ID (or mark as underage/special-case ID exempt).`,
+          400
+        );
       }
       const cleanDepId = dep.faydaOrBirthId.trim().toUpperCase();
+      const normDepId = normalizeIdKey(cleanDepId);
 
-      if (seenDepIds.has(cleanDepId)) {
+      if (seenDepIds.has(normDepId)) {
         return errorResponse(
           res,
           `Duplicate ID within this registration: ID ${cleanDepId} appears more than once in the household form.`,
           400
         );
       }
-      seenDepIds.add(cleanDepId);
+      seenDepIds.add(normDepId);
 
       // Check against whole North Shewa database
       const depCollision = await checkGlobalIdCollision(cleanDepId);
@@ -247,6 +309,16 @@ const registerBeneficiary = async (req, res) => {
           409
         );
       }
+
+      sanitizedFamilyMembers.push({
+        name: dep.name.trim(),
+        relationship: dep.relationship || 'Child',
+        faydaOrBirthId: cleanDepId,
+        age: Number(dep.age || 0),
+        gender: dep.gender || 'male',
+        idExempt: false,
+        idExemptReason: ''
+      });
     }
 
     // Resolve Kebele and parent Woreda
@@ -260,41 +332,76 @@ const registerBeneficiary = async (req, res) => {
     }
     const woredaId = kebele.parentId;
 
+    // Zone-wide cross-Kebele/Woreda identity check (blocks paper-ID switching across offices)
+    const cleanPhone = phone.replace(/[\s-]+/g, '').trim();
+    const zoneNamePhoneMatch = await Beneficiary.findOne({
+      headName: new RegExp(`^${escapeRegex(headName.trim())}$`, 'i'),
+      phone: cleanPhone
+    }).populate('kebeleId woredaId');
+
+    if (zoneNamePhoneMatch) {
+      const existingKebeleName = zoneNamePhoneMatch.kebeleId ? zoneNamePhoneMatch.kebeleId.name : 'Unknown Kebele';
+      const existingWoredaName = zoneNamePhoneMatch.woredaId ? zoneNamePhoneMatch.woredaId.name : 'Unknown Woreda';
+      await logAudit(req, 'FRAUD_DUPLICATE_HOUSEHOLD_BLOCKED', 'Beneficiary', zoneNamePhoneMatch._id, {
+        attemptedName: headName.trim(),
+        attemptedPhone: cleanPhone,
+        attemptedKebele: kebele.name,
+        existingKebele: existingKebeleName,
+        existingWoreda: existingWoredaName
+      });
+
+      return errorResponse(
+        res,
+        `Duplicate household blocked: "${headName.trim()}" with phone ${cleanPhone} is already registered in ${existingKebeleName}, Woreda: ${existingWoredaName} [Ration ID: ${zoneNamePhoneMatch.rationCardId || 'N/A'}]. Use Inter-Kebele Transfer instead of re-registering.`,
+        409
+      );
+    }
+
+    const calculatedFamilySize = (familyMembers && familyMembers.length > 0)
+      ? (1 + familyMembers.length)
+      : (Number(req.body.familySize) || 1);
+
+    if (
+      familyMembers &&
+      familyMembers.length > 0 &&
+      req.body.familySize !== undefined &&
+      Number(req.body.familySize) !== 1 + familyMembers.length
+    ) {
+      return errorResponse(
+        res,
+        `Family size (${req.body.familySize}) must equal 1 + number of dependents (${1 + familyMembers.length})`,
+        400
+      );
+    }
+
+    // Soft duplicate check: phone already used by another household across North Shewa Zone
+    const phoneMatch = await Beneficiary.findOne({ phone: cleanPhone }).populate('kebeleId woredaId');
+    const warning = phoneMatch
+      ? `Warning: Phone number '${cleanPhone}' is already associated with household '${phoneMatch.headName}' in ${phoneMatch.kebeleId?.name || 'another Kebele'}.`
+      : null;
+
     // Generate Hierarchical Unique Household Ration ID (e.g. NSZ-W01-K04-000125)
     const kebeleCode = kebele.code.replace(/[^A-Z0-9-]/gi, '').toUpperCase();
     const counterKey = `RATION-${kebeleCode}`;
     const seq = await Counter.getNextSequence(counterKey);
     const rationCardId = `${kebeleCode}-${String(seq).padStart(6, '0')}`;
 
-    // Soft duplicate check: matching name + phone in the same Kebele
-    const softDuplicate = await Beneficiary.findOne({
-      kebeleId,
-      headName: new RegExp(`^${headName.trim()}$`, 'i'),
-      phone: phone.trim()
-    });
-    const warning = softDuplicate
-      ? `Warning: Another household with name '${headName}' and phone '${phone}' is already registered in ${kebele.name}.`
-      : null;
-
-    const calculatedFamilySize = (familyMembers && familyMembers.length > 0)
-      ? (1 + familyMembers.length)
-      : (Number(req.body.familySize) || 1);
-
     const beneficiary = await Beneficiary.create({
       rationCardId,
       faydaId: primaryFayda,
       idNumber: primaryFayda,
+      normalizedId: normalizeIdKey(primaryFayda),
       idType: isFayda ? 'fayda' : 'kebele',
       headName: headName.trim(),
       gender,
       maritalStatus: maritalStatus || 'Married',
-      phone: phone.trim(),
+      phone: cleanPhone,
       got: got || (kebele.gots && kebele.gots[0]) || 'Got 01',
       houseNumber: houseNumber ? houseNumber.trim() : '',
       address: address ? address.trim() : '',
       kebeleId,
       woredaId,
-      familyMembers,
+      familyMembers: sanitizedFamilyMembers,
       familySize: calculatedFamilySize,
       status: 'verified', // Verified on registration by Kebele Officer
       registeredBy: req.user._id,
@@ -348,24 +455,55 @@ const updateFamilyMembers = async (req, res) => {
 
     const primaryFayda = beneficiary.faydaId || beneficiary.idNumber;
     const seenDepIds = new Set();
-    seenDepIds.add(primaryFayda.toUpperCase());
+    seenDepIds.add(normalizeIdKey(primaryFayda));
+    const sanitizedFamilyMembers = [];
 
     // Check each updated dependent ID
     for (let i = 0; i < familyMembers.length; i++) {
       const dep = familyMembers[i];
-      if (!dep.name || !dep.faydaOrBirthId) {
-        return errorResponse(res, `Dependent #${i + 1} requires a valid name and Fayda / Birth Certificate ID.`, 400);
+      if (!dep.name) {
+        return errorResponse(res, `Dependent #${i + 1} requires a valid name.`, 400);
+      }
+
+      if (dep.idExempt) {
+        const depAge = Number(dep.age || 0);
+        const exemptReason = dep.idExemptReason || (depAge < 18 ? 'UNDERAGE_NO_ID' : '');
+        if (!exemptReason) {
+          return errorResponse(
+            res,
+            `Dependent #${i + 1} ("${dep.name}") requires an exemption reason when no ID is provided.`,
+            400
+          );
+        }
+        sanitizedFamilyMembers.push({
+          name: dep.name.trim(),
+          relationship: dep.relationship || 'Child',
+          age: depAge,
+          gender: dep.gender || 'male',
+          idExempt: true,
+          idExemptReason: exemptReason
+        });
+        continue;
+      }
+
+      if (!dep.faydaOrBirthId) {
+        return errorResponse(
+          res,
+          `Dependent #${i + 1} requires a Fayda / Birth Certificate ID (or mark as underage/special-case ID exempt).`,
+          400
+        );
       }
       const cleanDepId = dep.faydaOrBirthId.trim().toUpperCase();
+      const normDepId = normalizeIdKey(cleanDepId);
 
-      if (seenDepIds.has(cleanDepId)) {
+      if (seenDepIds.has(normDepId)) {
         return errorResponse(
           res,
           `Duplicate ID ${cleanDepId} within the household members list.`,
           400
         );
       }
-      seenDepIds.add(cleanDepId);
+      seenDepIds.add(normDepId);
 
       const collision = await checkGlobalIdCollision(cleanDepId, beneficiary._id);
       if (collision) {
@@ -375,13 +513,23 @@ const updateFamilyMembers = async (req, res) => {
           409
         );
       }
+
+      sanitizedFamilyMembers.push({
+        name: dep.name.trim(),
+        relationship: dep.relationship || 'Child',
+        faydaOrBirthId: cleanDepId,
+        age: Number(dep.age || 0),
+        gender: dep.gender || 'male',
+        idExempt: false,
+        idExemptReason: ''
+      });
     }
 
     const oldFamilySize = beneficiary.familySize;
-    const newFamilySize = 1 + familyMembers.length;
+    const newFamilySize = 1 + sanitizedFamilyMembers.length;
     const diff = newFamilySize - oldFamilySize;
 
-    beneficiary.familyMembers = familyMembers;
+    beneficiary.familyMembers = sanitizedFamilyMembers;
     beneficiary.familySize = newFamilySize;
     if (maritalStatus) beneficiary.maritalStatus = maritalStatus;
     if (phone) beneficiary.phone = phone.trim();
@@ -489,9 +637,22 @@ const requestHouseholdTransfer = async (req, res) => {
       return errorResponse(res, 'Access denied for this household transfer request', 403);
     }
 
+    if (beneficiary.status === 'suspended') {
+      return errorResponse(res, 'Cannot transfer a suspended household. Resolve the suspension before requesting a transfer.', 400);
+    }
+
     const targetKebele = await Location.findById(targetKebeleId).populate('parentId');
     if (!targetKebele || targetKebele.type !== 'kebele') {
       return errorResponse(res, 'Invalid target Kebele selected', 400);
+    }
+
+    const currentKebeleId = (beneficiary.kebeleId?._id || beneficiary.kebeleId || '').toString();
+    if (currentKebeleId === targetKebele._id.toString()) {
+      return errorResponse(res, 'Target Kebele cannot be the same as the household’s current Kebele', 400);
+    }
+
+    if ((beneficiary.transferHistory || []).some(t => t.status === 'pending')) {
+      return errorResponse(res, 'A pending transfer request already exists for this household', 409);
     }
 
     beneficiary.transferHistory.push({
@@ -530,6 +691,10 @@ const approveHouseholdTransfer = async (req, res) => {
     ]);
     if (!canApprove) {
       return errorResponse(res, 'Access denied: cannot approve transfer outside your jurisdiction', 403);
+    }
+
+    if (beneficiary.status === 'suspended') {
+      return errorResponse(res, 'Transfer blocked: cannot approve transfer for a suspended household.', 400);
     }
 
     const pendingTransfer = beneficiary.transferHistory[transferIndex] ||
@@ -683,17 +848,38 @@ const bulkImportBeneficiaries = async (req, res) => {
         continue;
       }
 
-      if (/^\d+$/.test(primaryId) && primaryId.length !== 12) {
+      if (headName.length < 2 || !/\p{L}/u.test(headName)) {
         skipped.push({
           row: rowNum,
           headName,
           idNumber: primaryId,
-          reason: 'Numeric Fayda ID must be exactly 12 digits'
+          reason: 'Household head name must be at least 2 characters and contain letters'
         });
         continue;
       }
 
-      const cleanIdUpper = primaryId.toUpperCase();
+      const cleanPhone = phone.trim();
+      if (!STRICT_10_DIGIT_PHONE_REGEX.test(cleanPhone)) {
+        skipped.push({
+          row: rowNum,
+          headName,
+          idNumber: primaryId,
+          reason: 'Household phone number must be exactly 10 numeric digits starting with 09 or 07 (e.g. 0911223344)'
+        });
+        continue;
+      }
+
+      if (/^\d+$/.test(primaryId) && primaryId.length !== 16) {
+        skipped.push({
+          row: rowNum,
+          headName,
+          idNumber: primaryId,
+          reason: 'Numeric National (Fayda) ID must be exactly 16 digits'
+        });
+        continue;
+      }
+
+      const cleanIdUpper = normalizeIdKey(primaryId);
       if (seenIdsInBatch.has(cleanIdUpper)) {
         skipped.push({
           row: rowNum,
@@ -715,20 +901,36 @@ const bulkImportBeneficiaries = async (req, res) => {
         continue;
       }
 
+      const zoneNamePhoneMatch = await Beneficiary.findOne({
+        headName: new RegExp(`^${escapeRegex(headName)}$`, 'i'),
+        phone: cleanPhone
+      }).populate('kebeleId woredaId');
+
+      if (zoneNamePhoneMatch) {
+        skipped.push({
+          row: rowNum,
+          headName,
+          idNumber: primaryId,
+          reason: `Matching name + phone already registered in ${zoneNamePhoneMatch.kebeleId?.name || 'another Kebele'}`
+        });
+        continue;
+      }
+
       seenIdsInBatch.add(cleanIdUpper);
       const seq = await Counter.getNextSequence(counterKey);
       const rationCardId = `${kebeleCode}-${String(seq).padStart(6, '0')}`;
-      const isFayda = row.idType === 'fayda' || /^\d{12}$/.test(primaryId);
+      const isFayda = row.idType === 'fayda' || /^\d{16}$/.test(primaryId);
 
       const created = await Beneficiary.create({
         rationCardId,
         faydaId: primaryId,
         idNumber: primaryId,
+        normalizedId: cleanIdUpper,
         idType: isFayda ? 'fayda' : 'kebele',
         headName,
         gender,
         maritalStatus: row.maritalStatus || 'Married',
-        phone,
+        phone: cleanPhone,
         got: (row.got || '').trim() || (kebele.gots && kebele.gots[0]) || 'Got 01',
         houseNumber: (row.houseNumber || '').trim(),
         address: (row.address || '').trim(),

@@ -2,6 +2,8 @@ const express = require('express');
 const router = express.Router();
 const quotaController = require('../controllers/quotaController');
 const { authenticate, requireRoles } = require('../middleware/auth');
+const { validate } = require('../middleware/validate');
+const { upsertQuotaRuleSchema, getBeneficiaryQuotaSchema } = require('../validators/distributionValidators');
 
 router.use(authenticate);
 
@@ -9,12 +11,13 @@ router.use(authenticate);
 router.get('/', quotaController.getQuotaRules);
 
 // Check quota balance for specific beneficiary
-router.get('/beneficiary/:beneficiaryId', quotaController.getBeneficiaryQuota);
+router.get('/beneficiary/:beneficiaryId', validate(getBeneficiaryQuotaSchema), quotaController.getBeneficiaryQuota);
 
 // Admin or Zone Officer can set quota rules
 router.post(
   '/',
   requireRoles('admin', 'zone_officer'),
+  validate(upsertQuotaRuleSchema),
   quotaController.upsertQuotaRule
 );
 

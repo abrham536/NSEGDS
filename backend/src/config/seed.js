@@ -349,8 +349,8 @@ const seedData = async ({ shouldConnect = true, shouldDisconnect = true } = {}) 
     const sampleHouseholds = [
       {
         rationCardId: 'NSZ-W01-K04-000125',
-        faydaId: '123456789012',
-        idNumber: '123456789012',
+        faydaId: '1234567890123456',
+        idNumber: '1234567890123456',
         idType: 'fayda',
         headName: 'Abebe Kebede Tessema',
         gender: 'male',
@@ -366,7 +366,7 @@ const seedData = async ({ shouldConnect = true, shouldDisconnect = true } = {}) 
           {
             name: 'Tirhas Mengesha',
             relationship: 'Spouse',
-            faydaOrBirthId: '123456789013',
+            faydaOrBirthId: '1234567890123457',
             age: 34,
             gender: 'female'
           },
@@ -380,7 +380,8 @@ const seedData = async ({ shouldConnect = true, shouldDisconnect = true } = {}) 
           {
             name: 'Selam Abebe',
             relationship: 'Child',
-            faydaOrBirthId: 'BC-DB-2021-144',
+            idExempt: true,
+            idExemptReason: 'UNDERAGE_NO_ID',
             age: 5,
             gender: 'female'
           }
@@ -392,8 +393,8 @@ const seedData = async ({ shouldConnect = true, shouldDisconnect = true } = {}) 
       },
       {
         rationCardId: 'NSZ-W01-K04-000126',
-        faydaId: '123456789020',
-        idNumber: '123456789020',
+        faydaId: '1234567890123460',
+        idNumber: '1234567890123460',
         idType: 'fayda',
         headName: 'Aster Tadesse Wolde',
         gender: 'female',
@@ -409,7 +410,7 @@ const seedData = async ({ shouldConnect = true, shouldDisconnect = true } = {}) 
           {
             name: 'Dawit Girma',
             relationship: 'Child',
-            faydaOrBirthId: '123456789021',
+            faydaOrBirthId: '1234567890123461',
             age: 16,
             gender: 'male'
           },
@@ -428,8 +429,8 @@ const seedData = async ({ shouldConnect = true, shouldDisconnect = true } = {}) 
       },
       {
         rationCardId: 'NSZ-W01-K04-000127',
-        faydaId: '123456789030',
-        idNumber: '123456789030',
+        faydaId: '1234567890123470',
+        idNumber: '1234567890123470',
         idType: 'fayda',
         headName: 'Dereje Haile Mariam',
         gender: 'male',
@@ -449,8 +450,8 @@ const seedData = async ({ shouldConnect = true, shouldDisconnect = true } = {}) 
       },
       {
         rationCardId: 'NSZ-W01-K04-000128',
-        faydaId: '123456789040',
-        idNumber: '123456789040',
+        faydaId: '1234567890123480',
+        idNumber: '1234567890123480',
         idType: 'fayda',
         headName: 'Genet Worku Negash',
         gender: 'female',

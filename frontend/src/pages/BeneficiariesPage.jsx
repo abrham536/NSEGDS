@@ -3,6 +3,14 @@ import { useAuth } from '../context/AuthContext';
 import { useTranslation } from 'react-i18next';
 import api from '../api/client';
 import {
+  EXEMPT_REASON_OPTIONS,
+  sanitizeDigitsOnly,
+  validatePersonName,
+  validateHouseholdPhone,
+  validateFaydaOrKebeleId,
+  extractApiErrorMessage
+} from '../utils/formValidators';
+import {
   Users,
   UserPlus,
   CheckCircle,
@@ -40,7 +48,17 @@ export const BeneficiariesPage = () => {
     phone: '',
     address: '',
     kebeleId: '',
-    familySize: 3
+    familySize: 1,
+    familyMembers: []
+  });
+  const [newMember, setNewMember] = useState({
+    name: '',
+    relationship: 'Child',
+    faydaOrBirthId: '',
+    idExempt: false,
+    idExemptReason: 'UNDERAGE_NO_ID',
+    age: '',
+    gender: 'male'
   });
 
   const [idChecking, setIdChecking] = useState(false);
@@ -105,18 +123,135 @@ export const BeneficiariesPage = () => {
     }
   };
 
+  const handleAddFamilyMember = () => {
+    const depNameCheck = validatePersonName(newMember.name, 'Family member name');
+    if (!depNameCheck.isValid) {
+      setErrorMsg(depNameCheck.message);
+      return;
+    }
+    const ageNum = newMember.age === '' ? 0 : Number(newMember.age);
+    if (!Number.isInteger(ageNum) || ageNum < 0 || ageNum > 130) {
+      setErrorMsg('Family member age must be a whole number between 0 and 130');
+      return;
+    }
+
+    let memberEntry;
+    if (newMember.idExempt) {
+      const reason = newMember.idExemptReason || (ageNum < 18 ? 'UNDERAGE_NO_ID' : '');
+      if (!reason) {
+        setErrorMsg('Please select a special-case exemption reason when no ID is provided.');
+        return;
+      }
+      memberEntry = {
+        name: depNameCheck.value,
+        relationship: newMember.relationship,
+        age: ageNum,
+        gender: newMember.gender,
+        idExempt: true,
+        idExemptReason: reason
+      };
+    } else {
+      const depIdCheck = validateFaydaOrKebeleId(newMember.faydaOrBirthId, 'kebele');
+      if (!depIdCheck.isValid) {
+        setErrorMsg(depIdCheck.message);
+        return;
+      }
+      const cleanDepId = depIdCheck.value.toUpperCase();
+      if (form.idNumber.trim().toUpperCase() === cleanDepId) {
+        setErrorMsg(`Dependent ID ${cleanDepId} cannot be the same as the household head's ID.`);
+        return;
+      }
+      if (
+        form.familyMembers.some(
+          m => !m.idExempt && m.faydaOrBirthId && m.faydaOrBirthId.trim().toUpperCase() === cleanDepId
+        )
+      ) {
+        setErrorMsg(`Duplicate dependent ID ${cleanDepId} already added to this household.`);
+        return;
+      }
+      memberEntry = {
+        name: depNameCheck.value,
+        relationship: newMember.relationship,
+        faydaOrBirthId: cleanDepId,
+        age: ageNum,
+        gender: newMember.gender,
+        idExempt: false,
+        idExemptReason: ''
+      };
+    }
+
+    const updatedMembers = [...form.familyMembers, memberEntry];
+    setForm({
+      ...form,
+      familyMembers: updatedMembers,
+      familySize: 1 + updatedMembers.length
+    });
+    setNewMember({
+      name: '',
+      relationship: 'Child',
+      faydaOrBirthId: '',
+      idExempt: false,
+      idExemptReason: 'UNDERAGE_NO_ID',
+      age: '',
+      gender: 'male'
+    });
+    setErrorMsg('');
+  };
+
+  const handleRemoveFamilyMember = (idx) => {
+    const updatedMembers = form.familyMembers.filter((_, i) => i !== idx);
+    setForm({
+      ...form,
+      familyMembers: updatedMembers,
+      familySize: updatedMembers.length > 0 ? 1 + updatedMembers.length : form.familySize
+    });
+  };
+
   const handleRegister = async (e) => {
     e.preventDefault();
     setErrorMsg('');
     setWarningMsg('');
     setSuccessMsg('');
 
+    if (newMember.name.trim()) {
+      setErrorMsg('You entered a family member in the add box—please click "+ Add Family Member" before saving (or clear the name).');
+      return;
+    }
+
+    const nameCheck = validatePersonName(form.headName, 'Household head name');
+    if (!nameCheck.isValid) {
+      setErrorMsg(nameCheck.message);
+      return;
+    }
+
+    const idCheck = validateFaydaOrKebeleId(form.idNumber, form.idType);
+    if (!idCheck.isValid) {
+      setErrorMsg(idCheck.message);
+      return;
+    }
+
+    const phoneCheck = validateHouseholdPhone(form.phone);
+    if (!phoneCheck.isValid) {
+      setErrorMsg(phoneCheck.message);
+      return;
+    }
+
+    const familySizeNum = form.familyMembers.length > 0 ? 1 + form.familyMembers.length : Number(form.familySize);
+    if (!Number.isInteger(familySizeNum) || familySizeNum < 1 || familySizeNum > 30) {
+      setErrorMsg('Family size must be a whole number between 1 and 30');
+      return;
+    }
+
     try {
       const kebeleId = form.kebeleId || user.location?._id || user.locationId;
       const res = await api.post('/beneficiaries', {
         ...form,
+        headName: nameCheck.value,
+        idNumber: idCheck.value,
+        phone: phoneCheck.value,
         kebeleId,
-        familySize: Number(form.familySize)
+        familySize: familySizeNum,
+        familyMembers: form.familyMembers
       });
 
       if (res.data.success) {
@@ -133,13 +268,14 @@ export const BeneficiariesPage = () => {
           phone: '',
           address: '',
           kebeleId: '',
-          familySize: 3
+          familySize: 1,
+          familyMembers: []
         });
         setIdFeedback(null);
         fetchData();
       }
     } catch (err) {
-      setErrorMsg(err.response?.data?.message || 'Failed to register beneficiary');
+      setErrorMsg(extractApiErrorMessage(err, 'Failed to register beneficiary'));
     }
   };
 
@@ -507,13 +643,15 @@ export const BeneficiariesPage = () => {
                 </div>
 
                 <div className="form-group">
-                  <label>Family Size (Household Members)</label>
+                  <label>Family Size (Auto-calculated when dependents added)</label>
                   <input
                     type="number"
                     min="1"
+                    max="30"
                     className="form-control"
-                    value={form.familySize}
+                    value={form.familyMembers.length > 0 ? 1 + form.familyMembers.length : form.familySize}
                     onChange={(e) => setForm({ ...form, familySize: e.target.value })}
+                    disabled={form.familyMembers.length > 0}
                     required
                   />
                 </div>
@@ -525,27 +663,46 @@ export const BeneficiariesPage = () => {
                   <select
                     className="form-control"
                     value={form.idType}
-                    onChange={(e) => setForm({ ...form, idType: e.target.value })}
+                    onChange={(e) => {
+                      const nextType = e.target.value;
+                      const nextId = nextType === 'fayda' ? sanitizeDigitsOnly(form.idNumber, 16) : form.idNumber;
+                      setForm({ ...form, idType: nextType, idNumber: nextId });
+                    }}
                     required
                   >
-                    <option value="fayda">Fayda ID (National)</option>
+                    <option value="fayda">Fayda ID (16-Digit National ID)</option>
                     <option value="kebele">Kebele ID</option>
                   </select>
                 </div>
 
                 <div className="form-group">
-                  <label>ID Number (Must be globally unique)</label>
+                  <label>
+                    {form.idType === 'fayda'
+                      ? '16-Digit National ID (Numbers Only)'
+                      : 'Kebele ID Number (Globally unique)'}
+                  </label>
                   <input
                     type="text"
+                    inputMode={form.idType === 'fayda' ? 'numeric' : 'text'}
                     className="form-control"
-                    placeholder="e.g. ETH-FAYDA-123456"
+                    placeholder={form.idType === 'fayda' ? '1234567890123456 (16 digits)' : 'e.g. KEB-01-1234'}
+                    maxLength={form.idType === 'fayda' ? 16 : 32}
                     value={form.idNumber}
                     onChange={(e) => {
-                      setForm({ ...form, idNumber: e.target.value });
-                      handleCheckId(e.target.value);
+                      const val =
+                        form.idType === 'fayda'
+                          ? sanitizeDigitsOnly(e.target.value, 16)
+                          : e.target.value;
+                      setForm({ ...form, idNumber: val });
+                      handleCheckId(val);
                     }}
                     required
                   />
+                  {form.idType === 'fayda' && (
+                    <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
+                      Numbers only ({form.idNumber.length}/16 digits)
+                    </div>
+                  )}
                   {idChecking && <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Checking availability...</div>}
                   {idFeedback && (
                     <div style={{ fontSize: '0.75rem', marginTop: '2px', color: idFeedback.available ? 'var(--success)' : 'var(--danger)' }}>
@@ -556,15 +713,20 @@ export const BeneficiariesPage = () => {
               </div>
 
               <div className="form-group">
-                <label>Phone Number</label>
+                <label>10-Digit Phone Number (Numbers Only)</label>
                 <input
                   type="text"
+                  inputMode="numeric"
                   className="form-control"
-                  placeholder="09..."
+                  placeholder="0911223344 (10 digits)"
+                  maxLength={10}
                   value={form.phone}
-                  onChange={(e) => setForm({ ...form, phone: e.target.value })}
+                  onChange={(e) => setForm({ ...form, phone: sanitizeDigitsOnly(e.target.value, 10) })}
                   required
                 />
+                <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
+                  Numbers only ({form.phone.length}/10 digits, starts with 09 or 07)
+                </div>
               </div>
 
               <div className="form-group">
@@ -590,6 +752,107 @@ export const BeneficiariesPage = () => {
                     <option key={k._id} value={k._id}>{k.name}</option>
                   ))}
                 </select>
+              </div>
+
+              {/* Multiple Family Members + Special-Case Exemption */}
+              <div style={{ background: '#f8fafc', border: '1px solid #cbd5e1', borderRadius: '8px', padding: '0.9rem', marginTop: '0.75rem' }}>
+                <div style={{ fontWeight: 700, fontSize: '0.88rem', color: '#1e3a8a', marginBottom: '0.4rem' }}>
+                  Family Members ({form.familyMembers.length} added • Total Household Size: {form.familyMembers.length > 0 ? 1 + form.familyMembers.length : form.familySize})
+                </div>
+
+                {form.familyMembers.length > 0 && (
+                  <div style={{ marginBottom: '0.65rem', fontSize: '0.8rem' }}>
+                    {form.familyMembers.map((m, idx) => (
+                      <div
+                        key={idx}
+                        style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.3rem 0', borderBottom: '1px solid #e2e8f0' }}
+                      >
+                        <span>
+                          <strong>{m.name}</strong> ({m.relationship}, {m.age} yrs) —{' '}
+                          {m.idExempt ? (
+                            <span className="badge badge-warning">Exempt: {m.idExemptReason}</span>
+                          ) : (
+                            <code>{m.faydaOrBirthId}</code>
+                          )}
+                        </span>
+                        <button type="button" onClick={() => handleRemoveFamilyMember(idx)} className="btn btn-secondary btn-sm">
+                          Remove
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.78rem', fontWeight: 600, color: '#92400e', marginBottom: '0.5rem', cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={newMember.idExempt}
+                    onChange={(e) =>
+                      setNewMember({
+                        ...newMember,
+                        idExempt: e.target.checked,
+                        faydaOrBirthId: e.target.checked ? '' : newMember.faydaOrBirthId
+                      })
+                    }
+                  />
+                  <span>Special Case: Member unable to get Kebele/National ID (underage / exemption)</span>
+                </label>
+
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem' }}>
+                  <input
+                    type="text"
+                    className="form-control form-control-sm"
+                    placeholder="Member full name"
+                    value={newMember.name}
+                    onChange={(e) => setNewMember({ ...newMember, name: e.target.value })}
+                  />
+                  <select
+                    className="form-control form-control-sm"
+                    value={newMember.relationship}
+                    onChange={(e) => setNewMember({ ...newMember, relationship: e.target.value })}
+                  >
+                    <option value="Spouse">Spouse</option>
+                    <option value="Child">Child</option>
+                    <option value="Parent">Parent</option>
+                    <option value="Sibling">Sibling</option>
+                    <option value="Other">Other</option>
+                  </select>
+                  {!newMember.idExempt ? (
+                    <input
+                      type="text"
+                      className="form-control form-control-sm"
+                      placeholder="16-digit Fayda or Birth ID"
+                      value={newMember.faydaOrBirthId}
+                      onChange={(e) => setNewMember({ ...newMember, faydaOrBirthId: e.target.value })}
+                    />
+                  ) : (
+                    <select
+                      className="form-control form-control-sm"
+                      value={newMember.idExemptReason}
+                      onChange={(e) => setNewMember({ ...newMember, idExemptReason: e.target.value })}
+                    >
+                      {EXEMPT_REASON_OPTIONS.map(opt => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                  <div style={{ display: 'flex', gap: '0.4rem' }}>
+                    <input
+                      type="number"
+                      min="0"
+                      max="130"
+                      className="form-control form-control-sm"
+                      placeholder="Age"
+                      value={newMember.age}
+                      onChange={(e) => setNewMember({ ...newMember, age: e.target.value })}
+                    />
+                    <button type="button" onClick={handleAddFamilyMember} className="btn btn-secondary btn-sm">
+                      + Add
+                    </button>
+                  </div>
+                </div>
               </div>
 
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '1.25rem' }}>

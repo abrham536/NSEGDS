@@ -133,7 +133,16 @@ const decideStockRequest = async ({ requestId, decision, itemsApproved, decision
       itemsApproved.forEach(appItem => {
         const item = request.items.find(i => i.goodsId.toString() === appItem.goodsId.toString());
         if (item) {
-          item.quantityApproved = Number(appItem.quantityApproved);
+          const qty = Number(appItem.quantityApproved);
+          if (!Number.isFinite(qty) || qty < 0) {
+            throw new Error('Approved quantity must be a valid non-negative number');
+          }
+          if (qty > item.quantityRequested) {
+            throw new Error(
+              `Approved quantity (${qty}) cannot exceed requested quantity (${item.quantityRequested})`
+            );
+          }
+          item.quantityApproved = qty;
         }
       });
     } else {

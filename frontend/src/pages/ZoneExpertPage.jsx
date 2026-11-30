@@ -21,6 +21,8 @@ import {
 } from 'lucide-react';
 import { NORTH_SHEWA_WOREDAS } from '../constants/northShewaWoredas';
 import { PasswordRequirements } from '../components/PasswordRequirements';
+import { validatePassword } from '../utils/passwordValidator';
+import { validateEthiopianPhone, extractApiErrorMessage } from '../utils/formValidators';
 
 export const ZoneExpertPage = () => {
   const { t, i18n } = useTranslation();
@@ -93,9 +95,23 @@ export const ZoneExpertPage = () => {
 
   const handleSubmitWoreda = async (e) => {
     e.preventDefault();
-    setSubmittingWoreda(true);
     setErrorMsg('');
     setSuccessMsg('');
+
+    const pwdCheck = validatePassword(woredaForm.officerPassword, woredaForm.officerUsername);
+    if (!pwdCheck.isValid) {
+      setErrorMsg(pwdCheck.message);
+      return;
+    }
+    if (woredaForm.officerPhone && woredaForm.officerPhone.trim()) {
+      const phoneCheck = validateEthiopianPhone(woredaForm.officerPhone);
+      if (!phoneCheck.isValid) {
+        setErrorMsg(phoneCheck.message);
+        return;
+      }
+    }
+
+    setSubmittingWoreda(true);
     try {
       const payload = {
         name: woredaForm.name,
@@ -121,7 +137,7 @@ export const ZoneExpertPage = () => {
         await loadZoneData();
       }
     } catch (err) {
-      setErrorMsg(err.response?.data?.message || 'Failed to create Woreda and Officer');
+      setErrorMsg(extractApiErrorMessage(err, 'Failed to create Woreda and Officer'));
     } finally {
       setSubmittingWoreda(false);
     }

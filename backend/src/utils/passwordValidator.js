@@ -49,8 +49,8 @@ const COMMON_PASSWORDS = new Set([
   'pass@1234'
 ]);
 
-// Special character matcher: anything other than letters and digits
-const SPECIAL_CHAR_REGEX = /[^A-Za-z0-9]/;
+// Special character matcher: non-alphanumeric, non-whitespace characters
+const SPECIAL_CHAR_REGEX = /[^A-Za-z0-9\s]/;
 
 /**
  * Validates a password against strong security rules.
@@ -64,6 +64,14 @@ const validatePassword = (password, username = '') => {
     return {
       isValid: false,
       message: 'Password is required'
+    };
+  }
+
+  // Reject spaces or whitespace
+  if (/\s/.test(password)) {
+    return {
+      isValid: false,
+      message: 'Password cannot contain spaces or whitespace'
     };
   }
 

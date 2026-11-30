@@ -127,8 +127,8 @@ describe('Defense Features: Receipt Verification & Bulk Household CSV Import', (
           body: {
             kebeleId: 'keb-1',
             households: [
-              { headName: 'Abebe Kebede', gender: 'male', idNumber: '123456789012', phone: '0911223344', familySize: 4 },
-              { headName: 'Duplicate Row', gender: 'female', idNumber: '123456789012', phone: '0911000000', familySize: 2 },
+              { headName: 'Abebe Kebede', gender: 'male', idNumber: '1234567890123456', phone: '0911223344', familySize: 4 },
+              { headName: 'Duplicate Row', gender: 'female', idNumber: '1234567890123456', phone: '0911000000', familySize: 2 },
               { headName: 'Bad Fayda', gender: 'male', idNumber: '12345', phone: '0922334455', familySize: 3 }
             ]
           }

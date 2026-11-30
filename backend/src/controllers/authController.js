@@ -113,6 +113,10 @@ const changePassword = async (req, res) => {
       return errorResponse(res, 'Current password is incorrect', 400);
     }
 
+    if (newPassword === currentPassword) {
+      return errorResponse(res, 'New password must be different from your current password', 400);
+    }
+
     // Server-side strong password validation
     const validation = validatePassword(newPassword, user.username);
     if (!validation.isValid) {

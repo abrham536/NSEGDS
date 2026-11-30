@@ -7,6 +7,7 @@ export const PasswordRequirements = ({ password = '', username = '' }) => {
 
   const rules = [
     { label: '8 to 64 characters', valid: checks.length },
+    { label: 'No spaces or whitespace', valid: checks.noSpaces },
     { label: 'At least one uppercase letter (A-Z)', valid: checks.uppercase },
     { label: 'At least one lowercase letter (a-z)', valid: checks.lowercase },
     { label: 'At least one number (0-9)', valid: checks.number },

@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useTranslation } from 'react-i18next';
 import api from '../api/client';
+import { validateFutureDate, extractApiErrorMessage } from '../utils/formValidators';
 import {
   Package,
   PlusCircle,
@@ -89,12 +90,24 @@ export const InventoryPage = () => {
     setErrorMsg('');
     setSuccessMsg('');
 
+    const qtyNum = Number(receiveForm.quantity);
+    if (!Number.isFinite(qtyNum) || qtyNum <= 0) {
+      setErrorMsg('Quantity must be greater than zero');
+      return;
+    }
+
+    const expiryCheck = validateFutureDate(receiveForm.expiryDate, 'Expiry date');
+    if (!expiryCheck.isValid) {
+      setErrorMsg(expiryCheck.message);
+      return;
+    }
+
     try {
       const locId = receiveForm.locationId || (user.location?._id || user.locationId);
       const res = await api.post('/inventory/receive', {
         ...receiveForm,
         locationId: locId,
-        quantity: Number(receiveForm.quantity)
+        quantity: qtyNum
       });
 
       if (res.data.success) {
@@ -104,7 +117,7 @@ export const InventoryPage = () => {
         fetchData();
       }
     } catch (err) {
-      setErrorMsg(err.response?.data?.message || 'Failed to record received stock');
+      setErrorMsg(extractApiErrorMessage(err, 'Failed to record received stock'));
     }
   };
 
@@ -113,13 +126,24 @@ export const InventoryPage = () => {
     setErrorMsg('');
     setSuccessMsg('');
 
+    const newQtyNum = Number(adjustForm.newQuantity);
+    if (!Number.isFinite(newQtyNum) || newQtyNum < 0) {
+      setErrorMsg('New quantity must be a valid non-negative number');
+      return;
+    }
+
+    if (!adjustForm.reason || adjustForm.reason.trim().length < 3) {
+      setErrorMsg('Please provide a reason (at least 3 characters) for stock adjustment');
+      return;
+    }
+
     try {
       const res = await api.post('/inventory/adjust', {
         locationId: selectedBatch.locationId._id || selectedBatch.locationId,
         goodsId: selectedBatch.goodsId._id || selectedBatch.goodsId,
         batchNumber: selectedBatch.batchNumber,
-        newQuantity: Number(adjustForm.newQuantity),
-        reason: adjustForm.reason
+        newQuantity: newQtyNum,
+        reason: adjustForm.reason.trim()
       });
 
       if (res.data.success) {
@@ -129,7 +153,7 @@ export const InventoryPage = () => {
         fetchData();
       }
     } catch (err) {
-      setErrorMsg(err.response?.data?.message || 'Failed to adjust stock');
+      setErrorMsg(extractApiErrorMessage(err, 'Failed to adjust stock'));
     }
   };
 

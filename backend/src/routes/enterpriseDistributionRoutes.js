@@ -3,16 +3,25 @@ const router = express.Router();
 const enterpriseDistributionController = require('../controllers/enterpriseDistributionController');
 const systemAdminController = require('../controllers/systemAdminController');
 const { authenticate, requireRoles } = require('../middleware/auth');
+const { validate } = require('../middleware/validate');
+const {
+  updatePriceCeilingSchema,
+  allocateWoredasSchema,
+  allocateKebelesSchema,
+  confirmArrivalSchema,
+  posSearchQuerySchema,
+  posHandoverSchema,
+  sendSmsSchema,
+  gotScheduleSchema,
+  provisionWoredaOfficerSchema,
+  woredaDashboardParamsSchema,
+  allocationLetterParamsSchema,
+  storeStockParamsSchema,
+  noticePosterParamsSchema
+} = require('../validators/enterpriseValidators');
 
 // ==========================================
-// ZERO-LOGIN PUBLIC TRANSPARENCY PORTAL
-// ==========================================
-router.get('/public/portal', enterpriseDistributionController.getPublicPortalData);
-router.get('/public/ration-check', enterpriseDistributionController.checkPublicRationStatus);
-router.get('/public/woredas', enterpriseDistributionController.getAllWoredas);
-
-// ==========================================
-// AUTHENTICATED ENDPOINTS
+// AUTHENTICATED ENDPOINTS (STRICT LOGIN REQUIRED)
 // ==========================================
 router.use(authenticate);
 
@@ -40,6 +49,7 @@ router.get(
 router.post(
   '/admin/provision-woreda-officer',
   requireRoles('admin', 'SYSTEM_ADMIN'),
+  validate(provisionWoredaOfficerSchema),
   systemAdminController.provisionWoredaOfficer
 );
 
@@ -53,12 +63,14 @@ router.get(
 router.put(
   '/zone/price-ceiling/:goodsId',
   requireRoles('admin', 'SYSTEM_ADMIN', 'zone_officer', 'ZONE_EXPERT'),
+  validate(updatePriceCeilingSchema),
   enterpriseDistributionController.updatePriceCeiling
 );
 
 router.post(
   '/zone/allocate-woredas',
   requireRoles('admin', 'SYSTEM_ADMIN', 'zone_officer', 'ZONE_EXPERT'),
+  validate(allocateWoredasSchema),
   enterpriseDistributionController.allocateStockToWoredas
 );
 
@@ -71,18 +83,21 @@ router.get(
 router.get(
   '/woreda/dashboard/:woredaId',
   requireRoles('admin', 'SYSTEM_ADMIN', 'zone_officer', 'ZONE_EXPERT', 'woreda_officer', 'WOREDA_OFFICER'),
+  validate(woredaDashboardParamsSchema),
   enterpriseDistributionController.getWoredaDashboard
 );
 
 router.post(
   '/woreda/allocate-kebeles',
   requireRoles('admin', 'SYSTEM_ADMIN', 'woreda_officer', 'WOREDA_OFFICER'),
+  validate(allocateKebelesSchema),
   enterpriseDistributionController.allocateStockToKebeles
 );
 
 router.get(
   '/woreda/allocation-letter/:cycleId/:kebeleId',
   requireRoles('admin', 'SYSTEM_ADMIN', 'woreda_officer', 'WOREDA_OFFICER', 'kebele_officer', 'KEBELE_OFFICER', 'store_manager', 'STOREKEEPER'),
+  validate(allocationLetterParamsSchema),
   enterpriseDistributionController.getAllocationLetter
 );
 
@@ -90,23 +105,27 @@ router.get(
 router.post(
   '/store/confirm-receipt',
   requireRoles('admin', 'SYSTEM_ADMIN', 'store_manager', 'STOREKEEPER'),
+  validate(confirmArrivalSchema),
   enterpriseDistributionController.confirmStockArrival
 );
 
 router.get(
   '/store/stocks/:kebeleId',
+  validate(storeStockParamsSchema),
   enterpriseDistributionController.getStoreStock
 );
 
 router.get(
   '/store/pos-search',
   requireRoles('admin', 'SYSTEM_ADMIN', 'store_manager', 'STOREKEEPER'),
+  validate(posSearchQuerySchema),
   enterpriseDistributionController.posSearchHousehold
 );
 
 router.post(
   '/store/pos-handover',
   requireRoles('admin', 'SYSTEM_ADMIN', 'store_manager', 'STOREKEEPER'),
+  validate(posHandoverSchema),
   enterpriseDistributionController.executePosHandover
 );
 
@@ -119,11 +138,13 @@ router.get(
 router.post(
   '/store/send-sms',
   requireRoles('admin', 'SYSTEM_ADMIN', 'store_manager', 'STOREKEEPER', 'kebele_officer', 'KEBELE_OFFICER'),
+  validate(sendSmsSchema),
   enterpriseDistributionController.sendSmsNotification
 );
 
 router.get(
   '/store/notice-poster/:kebeleId/:cycleId?',
+  validate(noticePosterParamsSchema),
   enterpriseDistributionController.getPrintableNoticePoster
 );
 
@@ -136,6 +157,7 @@ router.get(
 router.post(
   '/schedules',
   requireRoles('admin', 'SYSTEM_ADMIN', 'kebele_officer', 'KEBELE_OFFICER', 'store_manager', 'STOREKEEPER'),
+  validate(gotScheduleSchema),
   enterpriseDistributionController.createOrUpdateGotSchedule
 );
 

@@ -20,6 +20,8 @@ import {
   X
 } from 'lucide-react';
 import { PasswordRequirements } from '../components/PasswordRequirements';
+import { validatePassword } from '../utils/passwordValidator';
+import { validateEthiopianPhone, extractApiErrorMessage } from '../utils/formValidators';
 
 export const WoredaOfficerPage = () => {
   const { t, i18n } = useTranslation();
@@ -106,9 +108,23 @@ export const WoredaOfficerPage = () => {
 
   const handleSubmitKebele = async (e) => {
     e.preventDefault();
-    setSubmittingKebele(true);
     setErrorMsg('');
     setSuccessMsg('');
+
+    const pwdCheck = validatePassword(kebeleForm.officerPassword, kebeleForm.officerUsername);
+    if (!pwdCheck.isValid) {
+      setErrorMsg(pwdCheck.message);
+      return;
+    }
+    if (kebeleForm.officerPhone && kebeleForm.officerPhone.trim()) {
+      const phoneCheck = validateEthiopianPhone(kebeleForm.officerPhone);
+      if (!phoneCheck.isValid) {
+        setErrorMsg(phoneCheck.message);
+        return;
+      }
+    }
+
+    setSubmittingKebele(true);
     try {
       const gots = kebeleForm.gotsString
         ? kebeleForm.gotsString.split(',').map(s => s.trim()).filter(Boolean)
@@ -137,7 +153,7 @@ export const WoredaOfficerPage = () => {
         await loadWoredaData();
       }
     } catch (err) {
-      setErrorMsg(err.response?.data?.message || 'Failed to create Kebele and Officer');
+      setErrorMsg(extractApiErrorMessage(err, 'Failed to create Kebele and Officer'));
     } finally {
       setSubmittingKebele(false);
     }
@@ -188,9 +204,30 @@ export const WoredaOfficerPage = () => {
 
   const handleSubmitDistributor = async (e) => {
     e.preventDefault();
-    setSubmittingDistributor(true);
     setErrorMsg('');
     setSuccessMsg('');
+
+    const pwdCheck = validatePassword(distributorForm.storekeeperPassword, distributorForm.storekeeperUsername);
+    if (!pwdCheck.isValid) {
+      setErrorMsg(pwdCheck.message);
+      return;
+    }
+    if (distributorForm.contactPhone && distributorForm.contactPhone.trim()) {
+      const phoneCheck = validateEthiopianPhone(distributorForm.contactPhone);
+      if (!phoneCheck.isValid) {
+        setErrorMsg(phoneCheck.message);
+        return;
+      }
+    }
+    if (distributorForm.storekeeperPhone && distributorForm.storekeeperPhone.trim()) {
+      const phoneCheck = validateEthiopianPhone(distributorForm.storekeeperPhone);
+      if (!phoneCheck.isValid) {
+        setErrorMsg(phoneCheck.message);
+        return;
+      }
+    }
+
+    setSubmittingDistributor(true);
     try {
       const payload = {
         name: distributorForm.name,
@@ -216,7 +253,7 @@ export const WoredaOfficerPage = () => {
         await loadWoredaData();
       }
     } catch (err) {
-      setErrorMsg(err.response?.data?.message || 'Failed to register Distributor and Storekeeper');
+      setErrorMsg(extractApiErrorMessage(err, 'Failed to register Distributor and Storekeeper'));
     } finally {
       setSubmittingDistributor(false);
     }
@@ -292,6 +329,20 @@ export const WoredaOfficerPage = () => {
     e.preventDefault();
     setErrorMsg('');
     setSuccessMsg('');
+
+    const pwdCheck = validatePassword(staffForm.password, staffForm.username);
+    if (!pwdCheck.isValid) {
+      setErrorMsg(pwdCheck.message);
+      return;
+    }
+    if (staffForm.phone && staffForm.phone.trim()) {
+      const phoneCheck = validateEthiopianPhone(staffForm.phone);
+      if (!phoneCheck.isValid) {
+        setErrorMsg(phoneCheck.message);
+        return;
+      }
+    }
+
     try {
       const payload = {
         ...staffForm,
@@ -317,7 +368,7 @@ export const WoredaOfficerPage = () => {
         loadStaffUsers();
       }
     } catch (err) {
-      setErrorMsg(err.response?.data?.message || 'Failed to provision staff account');
+      setErrorMsg(extractApiErrorMessage(err, 'Failed to provision staff account'));
     }
   };
 
@@ -326,6 +377,13 @@ export const WoredaOfficerPage = () => {
     if (!selectedStaffUser || !resetPasswordValue) return;
     setErrorMsg('');
     setSuccessMsg('');
+
+    const pwdCheck = validatePassword(resetPasswordValue, selectedStaffUser.username);
+    if (!pwdCheck.isValid) {
+      setErrorMsg(pwdCheck.message);
+      return;
+    }
+
     try {
       const res = await api.post(`/users/${selectedStaffUser._id}/reset-password`, {
         newPassword: resetPasswordValue,
@@ -343,7 +401,7 @@ export const WoredaOfficerPage = () => {
         loadStaffUsers();
       }
     } catch (err) {
-      setErrorMsg(err.response?.data?.message || 'Failed to reset password');
+      setErrorMsg(extractApiErrorMessage(err, 'Failed to reset password'));
     }
   };
 

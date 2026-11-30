@@ -190,7 +190,7 @@ describe('Enterprise Essential Goods System — North Shewa Zone & Baso Kebele C
   });
 
   describe('1. Two-Layer Uniqueness & Global Anti-Duplication Architecture', () => {
-    it('generates hierarchical Ration ID format NSZ-W01-K04-000001 and enforces 12-digit Fayda ID', async () => {
+    it('generates hierarchical Ration ID format NSZ-W01-K04-000001 and enforces 16-digit Fayda ID', async () => {
       const res = await request(app)
         .post('/api/v1/beneficiaries')
         .set('Authorization', `Bearer ${kebeleToken}`)
@@ -199,7 +199,7 @@ describe('Enterprise Essential Goods System — North Shewa Zone & Baso Kebele C
           gender: 'male',
           maritalStatus: 'Married',
           idType: 'fayda',
-          faydaId: '123456789012',
+          faydaId: '1234567890123456',
           phone: '0911223344',
           kebeleId: basoKebele._id,
           got: 'Got 01 (መሀል ሰፈር)',
@@ -207,7 +207,7 @@ describe('Enterprise Essential Goods System — North Shewa Zone & Baso Kebele C
             {
               name: 'Tirhas Mengesha',
               relationship: 'Spouse',
-              faydaOrBirthId: '123456789013',
+              faydaOrBirthId: '1234567890123457',
               age: 30,
               gender: 'female'
             }
@@ -217,11 +217,11 @@ describe('Enterprise Essential Goods System — North Shewa Zone & Baso Kebele C
       expect(res.status).toBe(201);
       expect(res.body.success).toBe(true);
       expect(res.body.data.beneficiary.rationCardId).toMatch(/^NSZ-W01-K04-\d{6}$/);
-      expect(res.body.data.beneficiary.faydaId).toBe('123456789012');
+      expect(res.body.data.beneficiary.faydaId).toBe('1234567890123456');
       expect(res.body.data.beneficiary.familySize).toBe(2);
     });
 
-    it('rejects invalid non-12-digit Fayda IDs', async () => {
+    it('rejects invalid non-16-digit Fayda IDs', async () => {
       const res = await request(app)
         .post('/api/v1/beneficiaries')
         .set('Authorization', `Bearer ${kebeleToken}`)
@@ -229,14 +229,14 @@ describe('Enterprise Essential Goods System — North Shewa Zone & Baso Kebele C
           headName: 'Tesfaye Alemu',
           gender: 'male',
           idType: 'fayda',
-          faydaId: '12345', // Invalid length
+          faydaId: '123456789012', // Invalid length (12 instead of 16)
           phone: '0911998877',
           kebeleId: basoKebele._id
         });
 
       expect(res.status).toBe(400);
       expect(res.body.success).toBe(false);
-      expect(res.body.message).toContain('12 numeric digits');
+      expect(res.body.message).toContain('16 numeric digits');
     });
 
     it('blocks duplicate Household Head across different Kebeles with detailed collision info', async () => {
@@ -247,7 +247,7 @@ describe('Enterprise Essential Goods System — North Shewa Zone & Baso Kebele C
         .send({
           headName: 'Mulugeta Haile',
           gender: 'male',
-          faydaId: '555555555555',
+          faydaId: '5555555555555555',
           phone: '0911112233',
           kebeleId: basoKebele._id
         });
@@ -259,7 +259,7 @@ describe('Enterprise Essential Goods System — North Shewa Zone & Baso Kebele C
         .send({
           headName: 'Mulugeta Haile',
           gender: 'male',
-          faydaId: '555555555555',
+          faydaId: '5555555555555555',
           phone: '0911112233',
           kebeleId: otherKebele._id
         });
@@ -277,7 +277,7 @@ describe('Enterprise Essential Goods System — North Shewa Zone & Baso Kebele C
         .send({
           headName: 'Girma Wolde',
           gender: 'male',
-          faydaId: '777777777777',
+          faydaId: '7777777777777777',
           phone: '0911334455',
           kebeleId: basoKebele._id,
           familyMembers: [
@@ -409,43 +409,21 @@ describe('Enterprise Essential Goods System — North Shewa Zone & Baso Kebele C
     });
   });
 
-  describe('3. Public Citizen Portal (Zero Login)', () => {
-    it('allows any citizen to view live stock availability and official price ceilings without login', async () => {
-      const res = await request(app)
-        .get('/api/v1/distribution-management/public/portal?kebeleCode=NSZ-W01-K04');
+  describe('3. Strict Authentication Enforcement (No Zero-Login Public Access)', () => {
+    it('blocks unauthenticated requests to distribution-management endpoints', async () => {
+      const woredasRes = await request(app)
+        .get('/api/v1/distribution-management/woredas');
+      expect(woredasRes.status).toBe(401);
 
-      expect(res.status).toBe(200);
-      expect(res.body.success).toBe(true);
-      expect(res.body.data.selectedKebele.code).toBe('NSZ-W01-K04');
-      expect(res.body.data.store.name).toBe('Baso Consumers Cooperative Store');
-      expect(res.body.data.commodities.length).toBeGreaterThan(0);
-      // Official subsidized price ceiling exposed
-      expect(res.body.data.commodities.find(c => c.name === 'Edible Cooking Oil').priceCeiling).toBe(130);
+      const stockRes = await request(app)
+        .get('/api/v1/distribution-management/store/stocks/me');
+      expect(stockRes.status).toBe(401);
     });
 
-    it('allows citizens to verify their Ration ID status with zero login', async () => {
-      const household = await Beneficiary.create({
-        rationCardId: 'NSZ-W01-K04-000999',
-        faydaId: '999888777666',
-        idNumber: '999888777666',
-        headName: 'Kassahun Bekele',
-        gender: 'male',
-        phone: '0911776655',
-        kebeleId: basoKebele._id,
-        woredaId: woreda._id,
-        familySize: 3,
-        status: 'verified',
-        registeredBy: kebeleOfficer._id
-      });
-
+    it('blocks unauthenticated requests to old /public/portal path with 401', async () => {
       const res = await request(app)
-        .get(`/api/v1/distribution-management/public/ration-check?rationCardId=NSZ-W01-K04-000999`);
-
-      expect(res.status).toBe(200);
-      expect(res.body.success).toBe(true);
-      expect(res.body.data.found).toBe(true);
-      expect(res.body.data.rationCardId).toBe('NSZ-W01-K04-000999');
-      expect(res.body.data.collectedInCurrentCycle).toBe(false);
+        .get('/api/v1/distribution-management/public/portal?kebeleCode=NSZ-W01-K04');
+      expect(res.status).toBe(401);
     });
   });
 

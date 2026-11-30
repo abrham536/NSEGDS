@@ -18,6 +18,15 @@ import {
   QrCode
 } from 'lucide-react';
 import { formatEthiopianDate } from '../utils/ethiopianDate';
+import {
+  EXEMPT_REASON_OPTIONS,
+  sanitizeDigitsOnly,
+  validatePersonName,
+  validateHouseholdPhone,
+  validateNationalId16,
+  validateFaydaOrKebeleId,
+  extractApiErrorMessage
+} from '../utils/formValidators';
 
 export const KebeleOfficerPage = () => {
   const { user } = useAuth();
@@ -67,9 +76,25 @@ export const KebeleOfficerPage = () => {
     name: '',
     relationship: 'Child',
     faydaOrBirthId: '',
+    idExempt: false,
+    idExemptReason: 'UNDERAGE_NO_ID',
     age: '',
     gender: 'male'
   });
+
+  // Live ID duplicate check & family update state
+  const [faydaCheck, setFaydaCheck] = useState(null);
+  const [checkingFayda, setCheckingFayda] = useState(false);
+  const [updateDep, setUpdateDep] = useState({
+    name: '',
+    relationship: 'Child',
+    faydaOrBirthId: '',
+    idExempt: false,
+    idExemptReason: 'UNDERAGE_NO_ID',
+    age: '',
+    gender: 'male'
+  });
+  const [savingUpdate, setSavingUpdate] = useState(false);
 
   // Selected slip for printing
   const [selectedHouseholdForSlip, setSelectedHouseholdForSlip] = useState(null);
@@ -114,19 +139,102 @@ export const KebeleOfficerPage = () => {
     loadHouseholds();
   }, []);
 
-  const handleAddDependent = () => {
-    if (!newDep.name || !newDep.faydaOrBirthId) {
-      setErrorMsg('Please enter dependent name and Fayda / Birth Certificate ID');
+  const handleCheckFaydaId = async (idVal) => {
+    const trimmed = String(idVal || '').trim();
+    if (trimmed.length < 4) {
+      setFaydaCheck(null);
       return;
     }
-    setRegForm({
-      ...regForm,
-      familyMembers: [...regForm.familyMembers, { ...newDep, age: Number(newDep.age) || 0 }]
-    });
+    setCheckingFayda(true);
+    try {
+      const res = await api.get(`/beneficiaries/check-id?faydaId=${encodeURIComponent(trimmed)}`);
+      if (res.data.success) {
+        setFaydaCheck(res.data.data);
+      }
+    } catch {
+      setFaydaCheck(null);
+    } finally {
+      setCheckingFayda(false);
+    }
+  };
+
+  const handleAddDependent = () => {
+    const depNameCheck = validatePersonName(newDep.name, 'Dependent name');
+    if (!depNameCheck.isValid) {
+      setErrorMsg(depNameCheck.message);
+      return;
+    }
+
+    const ageNum = newDep.age === '' ? 0 : Number(newDep.age);
+    if (!Number.isInteger(ageNum) || ageNum < 0 || ageNum > 130) {
+      setErrorMsg('Dependent age must be a whole number between 0 and 130');
+      return;
+    }
+
+    if (newDep.idExempt) {
+      const reason = newDep.idExemptReason || (ageNum < 18 ? 'UNDERAGE_NO_ID' : '');
+      if (!reason) {
+        setErrorMsg('Please select a special-case reason for why this family member has no ID.');
+        return;
+      }
+      setRegForm({
+        ...regForm,
+        familyMembers: [
+          ...regForm.familyMembers,
+          {
+            name: depNameCheck.value,
+            relationship: newDep.relationship,
+            age: ageNum,
+            gender: newDep.gender,
+            idExempt: true,
+            idExemptReason: reason
+          }
+        ]
+      });
+    } else {
+      const depIdCheck = validateFaydaOrKebeleId(newDep.faydaOrBirthId, 'kebele');
+      if (!depIdCheck.isValid) {
+        setErrorMsg(depIdCheck.message);
+        return;
+      }
+      const cleanDepId = depIdCheck.value.toUpperCase();
+      const headIdUpper = regForm.faydaId.trim().toUpperCase();
+      if (headIdUpper && cleanDepId === headIdUpper) {
+        setErrorMsg(`Dependent ID ${cleanDepId} cannot be the same as the household head's National ID.`);
+        return;
+      }
+      if (
+        regForm.familyMembers.some(
+          m => !m.idExempt && m.faydaOrBirthId && m.faydaOrBirthId.trim().toUpperCase() === cleanDepId
+        )
+      ) {
+        setErrorMsg(`Duplicate dependent ID ${cleanDepId} already added to this household.`);
+        return;
+      }
+
+      setRegForm({
+        ...regForm,
+        familyMembers: [
+          ...regForm.familyMembers,
+          {
+            name: depNameCheck.value,
+            relationship: newDep.relationship,
+            faydaOrBirthId: cleanDepId,
+            age: ageNum,
+            gender: newDep.gender,
+            idExempt: false,
+            idExemptReason: ''
+          }
+        ]
+      });
+    }
+
     setNewDep({
       name: '',
       relationship: 'Child',
       faydaOrBirthId: '',
+      idExempt: false,
+      idExemptReason: 'UNDERAGE_NO_ID',
       age: '',
       gender: 'male'
     });
@@ -144,6 +252,31 @@ export const KebeleOfficerPage = () => {
     setErrorMsg('');
     setSuccessMsg('');
 
+    if (newDep.name.trim()) {
+      setErrorMsg('You entered a family member in the add box—please click "+ Add Family Member" before submitting (or clear the name).');
+      return;
+    }
+
+    const headCheck = validatePersonName(regForm.headName, 'Household head name');
+    if (!headCheck.isValid) {
+      setErrorMsg(headCheck.message);
+      return;
+    }
+    const idCheck = validateNationalId16(regForm.faydaId);
+    if (!idCheck.isValid) {
+      setErrorMsg(idCheck.message);
+      return;
+    }
+    if (faydaCheck && !faydaCheck.available) {
+      setErrorMsg(faydaCheck.message || 'This 16-digit National ID is already registered.');
+      return;
+    }
+    const phoneCheck = validateHouseholdPhone(regForm.phone);
+    if (!phoneCheck.isValid) {
+      setErrorMsg(phoneCheck.message);
+      return;
+    }
+
     try {
       // Find Kebele ObjectId from user profile or loaded households
       const targetKebeleId = currentKebele._id !== 'kebele_baso_id'
@@ -151,12 +284,12 @@ export const KebeleOfficerPage = () => {
         : (households[0]?.kebeleId?._id || households[0]?.kebeleId);
 
       const payload = {
-        headName: regForm.headName,
+        headName: headCheck.value,
         gender: regForm.gender,
         maritalStatus: regForm.maritalStatus,
         idType: 'fayda',
-        faydaId: regForm.faydaId.trim(),
-        phone: regForm.phone.trim(),
+        faydaId: idCheck.value,
+        phone: phoneCheck.value,
         got: regForm.got,
         houseNumber: regForm.houseNumber,
         kebeleId: targetKebeleId,
@@ -170,6 +303,7 @@ export const KebeleOfficerPage = () => {
           `Household successfully registered! Auto-generated Ration ID: ${created.rationCardId}`
         );
         setSelectedHouseholdForSlip(created);
+        setFaydaCheck(null);
         setRegForm({
           headName: '',
           gender: 'male',
@@ -184,7 +318,84 @@ export const KebeleOfficerPage = () => {
         setActiveTab('slips');
       }
     } catch (err) {
-      setErrorMsg(err.response?.data?.message || 'Registration failed');
+      setErrorMsg(extractApiErrorMessage(err, 'Registration failed'));
+    }
+  };
+
+  const handleAddDependentToExisting = async (e) => {
+    e.preventDefault();
+    if (!searchedHousehold) return;
+    setErrorMsg('');
+    setSuccessMsg('');
+
+    const depNameCheck = validatePersonName(updateDep.name, 'Dependent name');
+    if (!depNameCheck.isValid) {
+      setErrorMsg(depNameCheck.message);
+      return;
+    }
+    const ageNum = updateDep.age === '' ? 0 : Number(updateDep.age);
+    if (!Number.isInteger(ageNum) || ageNum < 0 || ageNum > 130) {
+      setErrorMsg('Dependent age must be a whole number between 0 and 130');
+      return;
+    }
+
+    let newMember;
+    if (updateDep.idExempt) {
+      const reason = updateDep.idExemptReason || (ageNum < 18 ? 'UNDERAGE_NO_ID' : '');
+      if (!reason) {
+        setErrorMsg('Please select a special-case reason for why this family member has no ID.');
+        return;
+      }
+      newMember = {
+        name: depNameCheck.value,
+        relationship: updateDep.relationship,
+        age: ageNum,
+        gender: updateDep.gender,
+        idExempt: true,
+        idExemptReason: reason
+      };
+    } else {
+      const depIdCheck = validateFaydaOrKebeleId(updateDep.faydaOrBirthId, 'kebele');
+      if (!depIdCheck.isValid) {
+        setErrorMsg(depIdCheck.message);
+        return;
+      }
+      newMember = {
+        name: depNameCheck.value,
+        relationship: updateDep.relationship,
+        faydaOrBirthId: depIdCheck.value.toUpperCase(),
+        age: ageNum,
+        gender: updateDep.gender,
+        idExempt: false,
+        idExemptReason: ''
+      };
+    }
+
+    const updatedMembers = [...(searchedHousehold.familyMembers || []), newMember];
+
+    try {
+      setSavingUpdate(true);
+      const res = await api.put(`/beneficiaries/${searchedHousehold._id}/family`, {
+        familyMembers: updatedMembers
+      });
+      if (res.data.success) {
+        setSearchedHousehold(res.data.data);
+        setUpdateDep({
+          name: '',
+          relationship: 'Child',
+          faydaOrBirthId: '',
+          idExempt: false,
+          idExemptReason: 'UNDERAGE_NO_ID',
+          age: '',
+          gender: 'male'
+        });
+        setSuccessMsg(`Dependent added! Updated family size: ${res.data.data.familySize}.`);
+        await loadHouseholds();
+      }
+    } catch (err) {
+      setErrorMsg(extractApiErrorMessage(err, 'Failed to update household dependents'));
+    } finally {
+      setSavingUpdate(false);
     }
   };
 
@@ -467,31 +678,62 @@ export const KebeleOfficerPage = () => {
               </div>
 
               <div className="form-group">
-                <label>12-Digit National ID (Fayda / ፋይዳ) *</label>
+                <label>16-Digit National ID (Fayda / ፋይዳ) *</label>
                 <input
                   type="text"
+                  inputMode="numeric"
                   className="form-control"
-                  placeholder="e.g. 123456789012"
+                  placeholder="e.g. 1234567890123456 (16 digits)"
                   value={regForm.faydaId}
-                  onChange={(e) => setRegForm({ ...regForm, faydaId: e.target.value })}
-                  maxLength={12}
+                  onChange={(e) => {
+                    const digits = sanitizeDigitsOnly(e.target.value, 16);
+                    setRegForm({ ...regForm, faydaId: digits });
+                    handleCheckFaydaId(digits);
+                  }}
+                  maxLength={16}
+                  pattern="\d{16}"
                   required
                 />
-                <span style={{ fontSize: '0.72rem', color: '#64748b' }}>
-                  Enforces global uniqueness across the entire North Shewa Zone.
-                </span>
+                {checkingFayda && (
+                  <span style={{ fontSize: '0.72rem', color: '#64748b', display: 'block', marginTop: '2px' }}>
+                    Checking Zone-wide ID availability...
+                  </span>
+                )}
+                {faydaCheck ? (
+                  <span
+                    style={{
+                      fontSize: '0.72rem',
+                      display: 'block',
+                      marginTop: '2px',
+                      color: faydaCheck.available ? '#16a34a' : '#dc2626',
+                      fontWeight: faydaCheck.available ? 500 : 700
+                    }}
+                  >
+                    {faydaCheck.message}
+                  </span>
+                ) : (
+                  <span style={{ fontSize: '0.72rem', color: '#64748b' }}>
+                    Numbers only ({regForm.faydaId.length}/16 digits). Enforces global uniqueness across North Shewa Zone.
+                  </span>
+                )}
               </div>
 
               <div className="form-group">
-                <label>Phone Number (ስልክ ቁጥር) *</label>
+                <label>10-Digit Phone Number (ስልክ ቁጥር) *</label>
                 <input
                   type="text"
+                  inputMode="numeric"
                   className="form-control"
-                  placeholder="e.g. 0911223344"
+                  placeholder="e.g. 0911223344 (10 digits)"
                   value={regForm.phone}
-                  onChange={(e) => setRegForm({ ...regForm, phone: e.target.value })}
+                  onChange={(e) => setRegForm({ ...regForm, phone: sanitizeDigitsOnly(e.target.value, 10) })}
+                  maxLength={10}
+                  pattern="0[79]\d{8}"
                   required
                 />
+                <span style={{ fontSize: '0.72rem', color: '#64748b' }}>
+                  Numbers only ({regForm.phone.length}/10 digits, starts with 09 or 07).
+                </span>
               </div>
 
               <div className="form-group">
@@ -535,7 +777,7 @@ export const KebeleOfficerPage = () => {
                 Family Dependents (የቤተሰብ አባላት) - Total Count: {1 + regForm.familyMembers.length}
               </h4>
               <p style={{ fontSize: '0.8rem', color: '#64748b', marginBottom: '1rem' }}>
-                Every dependent requires a unique Fayda or Birth Certificate ID to prevent cross-woreda double registration.
+                Add one or more family members below. Each member requires a unique ID unless exempted due to age (underage) or special case.
               </p>
 
               {/* Dependents Table */}
@@ -547,7 +789,8 @@ export const KebeleOfficerPage = () => {
                         <th>#</th>
                         <th>Dependent Full Name</th>
                         <th>Relationship</th>
-                        <th>Fayda or Birth Cert ID</th>
+                        <th>Fayda / Birth Cert ID or Exemption</th>
+                        <th>Gender</th>
                         <th>Age</th>
                         <th>Action</th>
                       </tr>
@@ -559,8 +802,15 @@ export const KebeleOfficerPage = () => {
                           <td style={{ fontWeight: 600 }}>{m.name}</td>
                           <td>{m.relationship}</td>
                           <td>
-                            <code>{m.faydaOrBirthId}</code>
+                            {m.idExempt ? (
+                              <span className="badge badge-warning">
+                                Exempt ({m.idExemptReason || 'UNDERAGE_NO_ID'})
+                              </span>
+                            ) : (
+                              <code>{m.faydaOrBirthId}</code>
+                            )}
                           </td>
+                          <td style={{ textTransform: 'capitalize' }}>{m.gender}</td>
                           <td>{m.age} yrs</td>
                           <td>
                             <button
@@ -580,7 +830,24 @@ export const KebeleOfficerPage = () => {
               )}
 
               {/* Add Dependent Inline Inputs */}
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: '0.5rem', alignItems: 'flex-end' }}>
+              <div style={{ marginBottom: '0.65rem' }}>
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.45rem', fontSize: '0.82rem', fontWeight: 600, color: '#92400e', cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={newDep.idExempt}
+                    onChange={(e) =>
+                      setNewDep({
+                        ...newDep,
+                        idExempt: e.target.checked,
+                        faydaOrBirthId: e.target.checked ? '' : newDep.faydaOrBirthId
+                      })
+                    }
+                  />
+                  <span>Special Case: Family member cannot obtain Kebele/National ID (e.g. underage child)</span>
+                </label>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(155px, 1fr))', gap: '0.5rem', alignItems: 'flex-end' }}>
                 <div>
                   <label style={{ fontSize: '0.75rem' }}>Dependent Name</label>
                   <input
@@ -607,21 +874,52 @@ export const KebeleOfficerPage = () => {
                   </select>
                 </div>
 
+                {!newDep.idExempt ? (
+                  <div>
+                    <label style={{ fontSize: '0.75rem' }}>Fayda (16 digits) or Birth ID</label>
+                    <input
+                      type="text"
+                      className="form-control form-control-sm"
+                      placeholder="ID number"
+                      value={newDep.faydaOrBirthId}
+                      onChange={(e) => setNewDep({ ...newDep, faydaOrBirthId: e.target.value })}
+                    />
+                  </div>
+                ) : (
+                  <div>
+                    <label style={{ fontSize: '0.75rem' }}>Exemption Reason *</label>
+                    <select
+                      className="form-control form-control-sm"
+                      value={newDep.idExemptReason}
+                      onChange={(e) => setNewDep({ ...newDep, idExemptReason: e.target.value })}
+                    >
+                      {EXEMPT_REASON_OPTIONS.map(opt => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
                 <div>
-                  <label style={{ fontSize: '0.75rem' }}>Fayda or Birth ID</label>
-                  <input
-                    type="text"
+                  <label style={{ fontSize: '0.75rem' }}>Gender</label>
+                  <select
                     className="form-control form-control-sm"
-                    placeholder="ID number"
-                    value={newDep.faydaOrBirthId}
-                    onChange={(e) => setNewDep({ ...newDep, faydaOrBirthId: e.target.value })}
-                  />
+                    value={newDep.gender}
+                    onChange={(e) => setNewDep({ ...newDep, gender: e.target.value })}
+                  >
+                    <option value="male">Male</option>
+                    <option value="female">Female</option>
+                  </select>
                 </div>
 
                 <div>
                   <label style={{ fontSize: '0.75rem' }}>Age</label>
                   <input
                     type="number"
+                    min="0"
+                    max="130"
                     className="form-control form-control-sm"
                     placeholder="Years"
                     value={newDep.age}
@@ -637,13 +935,18 @@ export const KebeleOfficerPage = () => {
                     style={{ width: '100%' }}
                   >
                     <Plus size={14} />
-                    <span>Add Member</span>
+                    <span>+ Add Family Member</span>
                   </button>
                 </div>
               </div>
             </div>
 
-            <button type="submit" className="btn btn-primary" style={{ padding: '0.75rem 1.75rem', fontWeight: 700 }}>
+            <button
+              type="submit"
+              className="btn btn-primary"
+              style={{ padding: '0.75rem 1.75rem', fontWeight: 700 }}
+              disabled={faydaCheck && !faydaCheck.available}
+            >
               <CheckCircle size={18} />
               <span>Register Household & Generate Unique Ration ID</span>
             </button>
@@ -690,17 +993,117 @@ export const KebeleOfficerPage = () => {
                 </span>
                 {searchedHousehold.familyMembers?.map((m, idx) => (
                   <div key={idx} style={{ fontSize: '0.85rem', padding: '0.3rem 0', borderBottom: '1px solid #e2e8f0' }}>
-                    • {m.name} ({m.relationship}, {m.age} yrs) — <code>{m.faydaOrBirthId}</code>
+                    • {m.name} ({m.relationship}, {m.age} yrs) —{' '}
+                    {m.idExempt ? (
+                      <span className="badge badge-warning">Exempt ({m.idExemptReason || 'UNDERAGE_NO_ID'})</span>
+                    ) : (
+                      <code>{m.faydaOrBirthId}</code>
+                    )}
                   </div>
                 ))}
               </div>
 
-              <button
-                onClick={() => setSuccessMsg('Family member records updated and live population adjusted.')}
-                className="btn btn-secondary btn-sm"
-              >
-                + Add Newborn Dependent / Record Lifecycle Change
-              </button>
+              <form onSubmit={handleAddDependentToExisting} style={{ borderTop: '1px solid #cbd5e1', paddingTop: '1rem' }}>
+                <div style={{ fontSize: '0.85rem', fontWeight: 700, marginBottom: '0.5rem', color: '#1e3a8a' }}>
+                  + Add Dependent / Newborn Member
+                </div>
+                <div style={{ marginBottom: '0.5rem' }}>
+                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.45rem', fontSize: '0.8rem', fontWeight: 600, color: '#92400e', cursor: 'pointer' }}>
+                    <input
+                      type="checkbox"
+                      checked={updateDep.idExempt}
+                      onChange={(e) =>
+                        setUpdateDep({
+                          ...updateDep,
+                          idExempt: e.target.checked,
+                          faydaOrBirthId: e.target.checked ? '' : updateDep.faydaOrBirthId
+                        })
+                      }
+                    />
+                    <span>Special Case: Member unable to get Kebele/National ID (underage / exemption)</span>
+                  </label>
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '0.5rem', alignItems: 'flex-end' }}>
+                  <div>
+                    <label style={{ fontSize: '0.75rem' }}>Full Name *</label>
+                    <input
+                      type="text"
+                      className="form-control form-control-sm"
+                      value={updateDep.name}
+                      onChange={(e) => setUpdateDep({ ...updateDep, name: e.target.value })}
+                      required
+                    />
+                  </div>
+                  <div>
+                    <label style={{ fontSize: '0.75rem' }}>Relationship</label>
+                    <select
+                      className="form-control form-control-sm"
+                      value={updateDep.relationship}
+                      onChange={(e) => setUpdateDep({ ...updateDep, relationship: e.target.value })}
+                    >
+                      <option value="Spouse">Spouse</option>
+                      <option value="Child">Child</option>
+                      <option value="Parent">Parent</option>
+                      <option value="Sibling">Sibling</option>
+                      <option value="Other">Other</option>
+                    </select>
+                  </div>
+                  {!updateDep.idExempt ? (
+                    <div>
+                      <label style={{ fontSize: '0.75rem' }}>Fayda / Birth ID *</label>
+                      <input
+                        type="text"
+                        className="form-control form-control-sm"
+                        value={updateDep.faydaOrBirthId}
+                        onChange={(e) => setUpdateDep({ ...updateDep, faydaOrBirthId: e.target.value })}
+                        required
+                      />
+                    </div>
+                  ) : (
+                    <div>
+                      <label style={{ fontSize: '0.75rem' }}>Exemption Reason *</label>
+                      <select
+                        className="form-control form-control-sm"
+                        value={updateDep.idExemptReason}
+                        onChange={(e) => setUpdateDep({ ...updateDep, idExemptReason: e.target.value })}
+                      >
+                        {EXEMPT_REASON_OPTIONS.map(opt => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+                  <div>
+                    <label style={{ fontSize: '0.75rem' }}>Gender</label>
+                    <select
+                      className="form-control form-control-sm"
+                      value={updateDep.gender}
+                      onChange={(e) => setUpdateDep({ ...updateDep, gender: e.target.value })}
+                    >
+                      <option value="male">Male</option>
+                      <option value="female">Female</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label style={{ fontSize: '0.75rem' }}>Age</label>
+                    <input
+                      type="number"
+                      min="0"
+                      max="130"
+                      className="form-control form-control-sm"
+                      value={updateDep.age}
+                      onChange={(e) => setUpdateDep({ ...updateDep, age: e.target.value })}
+                    />
+                  </div>
+                  <div>
+                    <button type="submit" className="btn btn-primary btn-sm" disabled={savingUpdate} style={{ width: '100%' }}>
+                      {savingUpdate ? 'Saving...' : 'Save Dependent'}
+                    </button>
+                  </div>
+                </div>
+              </form>
             </div>
           )}
         </div>

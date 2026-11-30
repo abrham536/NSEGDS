@@ -42,22 +42,34 @@ const receiveSupplierStock = async (req, res) => {
       return errorResponse(res, 'Location, goods, batch number, quantity, and expiry date are required', 400);
     }
 
-    if (quantity <= 0) {
+    const parsedQty = Number(quantity);
+    if (!Number.isFinite(parsedQty) || parsedQty <= 0) {
       return errorResponse(res, 'Quantity must be greater than zero', 400);
     }
 
     const expiry = new Date(expiryDate);
-    if (expiry <= new Date()) {
-      return errorResponse(res, 'Expiry date must be in the future', 400);
+    if (Number.isNaN(expiry.getTime()) || expiry <= new Date()) {
+      return errorResponse(res, 'Expiry date must be a valid future date', 400);
+    }
+
+    let parsedReceivedDate = new Date();
+    if (receivedDate) {
+      parsedReceivedDate = new Date(receivedDate);
+      if (Number.isNaN(parsedReceivedDate.getTime())) {
+        return errorResponse(res, 'Received date must be a valid date', 400);
+      }
+      if (parsedReceivedDate > expiry) {
+        return errorResponse(res, 'Received date cannot be later than expiry date', 400);
+      }
     }
 
     const batch = await inventoryService.receiveStock({
       locationId,
       goodsId,
       batchNumber,
-      quantity: Number(quantity),
+      quantity: parsedQty,
       expiryDate: expiry,
-      receivedDate: receivedDate ? new Date(receivedDate) : new Date(),
+      receivedDate: parsedReceivedDate,
       refType: 'supplier_receipt',
       reason: 'Direct supplier delivery',
       userId: req.user._id
@@ -84,7 +96,8 @@ const adjustStock = async (req, res) => {
       return errorResponse(res, 'Location, goods, batch number, new quantity, and a mandatory reason are required', 400);
     }
 
-    if (newQuantity < 0) {
+    const parsedNewQty = Number(newQuantity);
+    if (!Number.isFinite(parsedNewQty) || parsedNewQty < 0) {
       return errorResponse(res, 'Quantity cannot be negative', 400);
     }
 
@@ -92,7 +105,7 @@ const adjustStock = async (req, res) => {
       locationId,
       goodsId,
       batchNumber,
-      newQuantity: Number(newQuantity),
+      newQuantity: parsedNewQty,
       reason,
       userId: req.user._id
     });

@@ -110,6 +110,33 @@ const distributionTransactionSchema = new mongoose.Schema(
       type: String,
       default: 'Cash'
     },
+    collectedBy: {
+      collectorType: {
+        type: String,
+        enum: ['HEAD', 'FAMILY_MEMBER'],
+        default: 'HEAD'
+      },
+      memberId: {
+        type: mongoose.Schema.Types.ObjectId,
+        default: null
+      },
+      name: {
+        type: String,
+        trim: true,
+        default: ''
+      },
+      relationship: {
+        type: String,
+        trim: true,
+        default: 'Head'
+      },
+      idNumber: {
+        type: String,
+        trim: true,
+        uppercase: true,
+        default: ''
+      }
+    },
     status: {
       type: String,
       enum: ['COLLECTED', 'CANCELLED'],

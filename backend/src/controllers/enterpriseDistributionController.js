@@ -96,9 +96,27 @@ const updatePriceCeiling = async (req, res) => {
     }
 
     const oldPrice = commodity.priceCeiling;
-    if (priceCeiling !== undefined) commodity.priceCeiling = Number(priceCeiling);
-    if (defaultQuotaPerPerson !== undefined) commodity.defaultQuotaPerPerson = Number(defaultQuotaPerPerson);
-    if (defaultMaxPerHousehold !== undefined) commodity.defaultMaxPerHousehold = Number(defaultMaxPerHousehold);
+    if (priceCeiling !== undefined) {
+      const parsedPrice = Number(priceCeiling);
+      if (!Number.isFinite(parsedPrice) || parsedPrice < 0) {
+        return errorResponse(res, 'Price ceiling must be a valid non-negative number', 400);
+      }
+      commodity.priceCeiling = parsedPrice;
+    }
+    if (defaultQuotaPerPerson !== undefined) {
+      const parsedQuota = Number(defaultQuotaPerPerson);
+      if (!Number.isFinite(parsedQuota) || parsedQuota <= 0) {
+        return errorResponse(res, 'Default quota per person must be greater than zero', 400);
+      }
+      commodity.defaultQuotaPerPerson = parsedQuota;
+    }
+    if (defaultMaxPerHousehold !== undefined) {
+      const parsedMax = Number(defaultMaxPerHousehold);
+      if (!Number.isFinite(parsedMax) || parsedMax <= 0) {
+        return errorResponse(res, 'Default max per household must be greater than zero', 400);
+      }
+      commodity.defaultMaxPerHousehold = parsedMax;
+    }
 
     await commodity.save();
 
@@ -164,13 +182,18 @@ const allocateStockToWoredas = async (req, res) => {
 
     const calculatedZoneAllocations = [];
     for (const alloc of allocations) {
+      const totalQty = Number(alloc.totalZoneQuantity);
+      if (!Number.isFinite(totalQty) || totalQty <= 0) {
+        return errorResponse(res, 'Total zone allocation quantity must be greater than zero', 400);
+      }
+
       const goods = await Goods.findById(alloc.goodsId);
       if (!goods) continue;
 
       for (const w of woredas) {
         const wPop = popMap[w._id.toString()] || 0;
         const share = (wPop / totalZonePop);
-        const wQuantity = Math.round(alloc.totalZoneQuantity * share);
+        const wQuantity = Math.round(totalQty * share);
 
         calculatedZoneAllocations.push({
           woredaId: w._id,
@@ -410,12 +433,19 @@ const confirmStockArrival = async (req, res) => {
       return errorResponse(res, 'Allocation entry not found for this commodity and kebele', 404);
     }
 
+    if (alloc.isReceived) {
+      return errorResponse(res, `Stock arrival for ${alloc.goodsName} has already been confirmed in this cycle`, 409);
+    }
+
     const store = await CooperativeStore.findOne({ kebeleId });
     if (!store) {
       return errorResponse(res, 'Cooperative store not configured for this Kebele', 404);
     }
 
-    const qty = Number(receivedQuantity || alloc.allocatedQuantity);
+    const qty = receivedQuantity !== undefined ? Number(receivedQuantity) : Number(alloc.allocatedQuantity);
+    if (!Number.isFinite(qty) || qty <= 0) {
+      return errorResponse(res, 'Received quantity must be greater than zero', 400);
+    }
 
     // Update allocation status in cycle
     alloc.isReceived = true;
@@ -614,7 +644,7 @@ const executePosHandover = async (req, res) => {
   }
 
   try {
-    const { householdId, cycleId, storeId, items } = req.body;
+    const { householdId, cycleId, storeId, items, collectedBy } = req.body;
     // items: [{ goodsId, quantity, unitPrice }]
 
     if (!householdId || !cycleId || !storeId || !items || !items.length) {
@@ -646,10 +676,28 @@ const executePosHandover = async (req, res) => {
       return errorResponse(res, 'Household record not found', 404);
     }
 
+    if (household.status !== 'verified') {
+      if (session && useTransactions) await session.abortTransaction();
+      return errorResponse(
+        res,
+        `Distribution blocked: Household status is '${household.status}'. Only 'verified' households can receive goods.`,
+        400
+      );
+    }
+
     const store = await CooperativeStore.findById(storeId, null, queryOpts);
     if (!store) {
       if (session && useTransactions) await session.abortTransaction();
       return errorResponse(res, 'Cooperative store record not found', 404);
+    }
+
+    if (household.kebeleId.toString() !== store.kebeleId.toString()) {
+      if (session && useTransactions) await session.abortTransaction();
+      return errorResponse(
+        res,
+        'Distribution blocked: Household belongs to a different Kebele than this Cooperative Store.',
+        403
+      );
     }
 
     const cycle = await DistributionCycle.findById(cycleId, null, queryOpts);
@@ -658,7 +706,92 @@ const executePosHandover = async (req, res) => {
       return errorResponse(res, 'Distribution cycle not found', 404);
     }
 
-    // 2. Validate Stock and Deduct Atomically (totalStock -= quantityTaken)
+    if (cycle.status !== 'active') {
+      if (session && useTransactions) await session.abortTransaction();
+      return errorResponse(res, `Distribution blocked: Cycle '${cycle.cycleCode}' is '${cycle.status}', not active.`, 400);
+    }
+
+    // 1b. Resolve & Validate Authorized Collector (Household Head or Verified Adult Dependent)
+    const normalizeId = val => String(val || '').replace(/[^A-Z0-9]/gi, '').toUpperCase();
+    let resolvedCollector = {
+      collectorType: 'HEAD',
+      memberId: null,
+      name: household.headName,
+      relationship: 'Head',
+      idNumber: (household.faydaId || household.idNumber || '').toUpperCase()
+    };
+
+    if (collectedBy && collectedBy.collectorType === 'FAMILY_MEMBER') {
+      const members = household.familyMembers || [];
+      const targetMember = members.find(m => {
+        if (collectedBy.memberId && m._id && m._id.toString() === collectedBy.memberId.toString()) {
+          return true;
+        }
+        if (collectedBy.idNumber && m.faydaOrBirthId && normalizeId(m.faydaOrBirthId) === normalizeId(collectedBy.idNumber)) {
+          return true;
+        }
+        return false;
+      });
+
+      if (!targetMember) {
+        if (session && useTransactions) await session.abortTransaction();
+        return errorResponse(
+          res,
+          'Authorized pickup blocked: Selected representative is not a registered member of this household.',
+          400
+        );
+      }
+
+      if (Number(targetMember.age || 0) < 18) {
+        if (session && useTransactions) await session.abortTransaction();
+        return errorResponse(
+          res,
+          `Authorized pickup blocked: "${targetMember.name}" (${targetMember.age || 0} yrs) is under 18 and cannot collect rations on behalf of the household.`,
+          400
+        );
+      }
+
+      if (targetMember.idExempt || !targetMember.faydaOrBirthId) {
+        if (session && useTransactions) await session.abortTransaction();
+        return errorResponse(
+          res,
+          `Authorized pickup blocked: "${targetMember.name}" has an ID-exempt registration and must hold a verified ID to collect rations on behalf of the household.`,
+          400
+        );
+      }
+
+      if (
+        collectedBy.idNumber &&
+        normalizeId(collectedBy.idNumber) !== normalizeId(targetMember.faydaOrBirthId)
+      ) {
+        if (session && useTransactions) await session.abortTransaction();
+        return errorResponse(
+          res,
+          `Collector ID verification failed: Entered ID does not match registered ID for "${targetMember.name}".`,
+          400
+        );
+      }
+
+      resolvedCollector = {
+        collectorType: 'FAMILY_MEMBER',
+        memberId: targetMember._id || null,
+        name: targetMember.name,
+        relationship: targetMember.relationship,
+        idNumber: (targetMember.faydaOrBirthId || '').toUpperCase()
+      };
+    } else if (collectedBy && collectedBy.idNumber) {
+      const headId = household.faydaId || household.idNumber || '';
+      if (normalizeId(collectedBy.idNumber) !== normalizeId(headId)) {
+        if (session && useTransactions) await session.abortTransaction();
+        return errorResponse(
+          res,
+          'Collector ID verification failed: Entered ID does not match Household Head Fayda/National ID.',
+          400
+        );
+      }
+    }
+
+    // 2. Validate Stock, Household Quota, Price Ceiling, and Deduct Atomically
     const transactionItems = [];
     let grandTotalCash = 0;
 
@@ -673,6 +806,11 @@ const executePosHandover = async (req, res) => {
       const availableBalance = storeStock ? storeStock.totalStock : 0;
       const requestedQty = Number(item.quantity);
 
+      if (!Number.isFinite(requestedQty) || requestedQty <= 0) {
+        if (session && useTransactions) await session.abortTransaction();
+        return errorResponse(res, `Invalid handover quantity for ${goods.name}. Quantity must be greater than zero.`, 400);
+      }
+
       if (availableBalance < requestedQty) {
         if (session && useTransactions) await session.abortTransaction();
         return errorResponse(
@@ -682,10 +820,44 @@ const executePosHandover = async (req, res) => {
         );
       }
 
+      // Enforce household family-size quota configured for this Kebele in this cycle
+      const kebeleAlloc = (cycle.kebeleAllocations || []).find(
+        a =>
+          a.kebeleId.toString() === household.kebeleId.toString() &&
+          a.goodsId.toString() === item.goodsId.toString()
+      );
+      if (kebeleAlloc && kebeleAlloc.quotaRule) {
+        const allowedQuota = Math.min(
+          kebeleAlloc.quotaRule.quantityPerPerson * household.familySize,
+          kebeleAlloc.quotaRule.maxPerHousehold
+        );
+        if (requestedQty > allowedQuota) {
+          if (session && useTransactions) await session.abortTransaction();
+          return errorResponse(
+            res,
+            `QUOTA EXCEEDED: Requested ${requestedQty} ${goods.unit} of ${goods.name} exceeds household allowed quota of ${allowedQuota} ${goods.unit}.`,
+            400
+          );
+        }
+      }
+
+      const unitPrice = item.unitPrice !== undefined ? Number(item.unitPrice) : Number(goods.priceCeiling || 0);
+      if (!Number.isFinite(unitPrice) || unitPrice < 0) {
+        if (session && useTransactions) await session.abortTransaction();
+        return errorResponse(res, `Invalid unit price for ${goods.name}.`, 400);
+      }
+      if (goods.priceCeiling > 0 && unitPrice > goods.priceCeiling) {
+        if (session && useTransactions) await session.abortTransaction();
+        return errorResponse(
+          res,
+          `PRICE CEILING VIOLATION: Charged price (${unitPrice} ETB) exceeds official subsidized ceiling (${goods.priceCeiling} ETB) for ${goods.name}.`,
+          400
+        );
+      }
+
       // Deduct from simple stock balance
       storeStock.totalStock -= requestedQty;
 
-      const unitPrice = Number(item.unitPrice || goods.priceCeiling || 0);
       const subtotal = requestedQty * unitPrice;
       grandTotalCash += subtotal;
 
@@ -726,6 +898,7 @@ const executePosHandover = async (req, res) => {
       items: transactionItems,
       totalCash: grandTotalCash,
       paymentMethod: 'Cash',
+      collectedBy: resolvedCollector,
       status: 'COLLECTED',
       collectedAt: new Date()
     });
@@ -740,7 +913,8 @@ const executePosHandover = async (req, res) => {
       receiptNo: transaction.receiptNo,
       rationCardId: household.rationCardId,
       totalCash: grandTotalCash,
-      itemsCount: transactionItems.length
+      itemsCount: transactionItems.length,
+      collectedBy: resolvedCollector
     });
 
     return successResponse(
@@ -749,6 +923,7 @@ const executePosHandover = async (req, res) => {
         transaction,
         receiptNo: transaction.receiptNo,
         totalCash: grandTotalCash,
+        collectedBy: resolvedCollector,
         household: {
           rationCardId: household.rationCardId,
           headName: household.headName,
@@ -843,6 +1018,7 @@ const getDailyStockCashReport = async (req, res) => {
         rationCardId: t.rationCardId,
         headName: t.headName,
         got: t.got,
+        collectedBy: t.collectedBy || { collectorType: 'HEAD', name: t.headName, relationship: 'Head' },
         totalCash: t.totalCash,
         time: t.collectedAt
       }))
@@ -1037,125 +1213,7 @@ const createOrUpdateGotSchedule = async (req, res) => {
 };
 
 /**
- * 15. PUBLIC CITIZEN PORTAL (ZERO LOGIN)
- * Live stock availability, official subsidized prices, and today's active Got schedule
- */
-const getPublicPortalData = async (req, res) => {
-  try {
-    const { kebeleCode } = req.query;
-
-    // Default to Baso Kebele (case study) if not specified
-    const targetKebeleCode = kebeleCode ? kebeleCode.toUpperCase().trim() : 'NSZ-W01-K04';
-
-    const kebele = await Location.findOne({ code: targetKebeleCode }).populate('parentId');
-    const store = kebele ? await CooperativeStore.findOne({ kebeleId: kebele._id }) : null;
-    const commodities = await Goods.find({ status: 'active' }).select('name nameAm category unit priceCeiling');
-    const activeCycle = await DistributionCycle.findOne({ status: 'active' }).sort({ createdAt: -1 });
-
-    // Schedules
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-
-    const schedules = kebele
-      ? await GotSchedule.find({ kebeleId: kebele._id }).sort({ distributionDate: 1 })
-      : [];
-
-    // All available kebeles for selection dropdown
-    const availableKebeles = await Location.find({ type: 'kebele' })
-      .select('name nameAm code parentId')
-      .populate('parentId', 'name nameAm code');
-
-    // All 28 Woredas across North Shewa Zone
-    const availableWoredas = await Location.find({ type: 'woreda' })
-      .select('name nameAm code adminType woredaCode population householdCount')
-      .sort({ code: 1 });
-
-    return successResponse(res, {
-      selectedKebele: kebele,
-      store: store ? {
-        name: store.name,
-        nameAm: store.nameAm,
-        stocks: store.stocks,
-        contactPhone: store.contactPhone,
-        address: store.address
-      } : null,
-      commodities,
-      activeCycle: activeCycle ? {
-        title: activeCycle.title,
-        titleAm: activeCycle.titleAm,
-        month: activeCycle.month
-      } : null,
-      schedules,
-      availableKebeles,
-      woredas: availableWoredas
-    }, 'Public portal transparency data retrieved');
-  } catch (err) {
-    return errorResponse(res, err.message || 'Failed to fetch public portal data', 500);
-  }
-};
-
-/**
- * 16. PUBLIC CITIZEN PORTAL: Zero-Login Ration ID Status Check
- */
-const checkPublicRationStatus = async (req, res) => {
-  try {
-    const { rationCardId } = req.query;
-    if (!rationCardId) {
-      return errorResponse(res, 'Ration ID is required', 400);
-    }
-
-    const cleanId = rationCardId.trim().toUpperCase();
-
-    const household = await Beneficiary.findOne({
-      $or: [
-        { rationCardId: cleanId },
-        { faydaId: cleanId }
-      ]
-    }).populate('kebeleId woredaId');
-
-    if (!household) {
-      return successResponse(res, {
-        found: false,
-        message: 'No registered household booklet found with this Ration ID. Please visit your Kebele Record Office.'
-      });
-    }
-
-    const activeCycle = await DistributionCycle.findOne({ status: 'active' }).sort({ createdAt: -1 });
-    let collectedInCurrentCycle = false;
-    let collectionDate = null;
-
-    if (activeCycle) {
-      const tx = await DistributionTransaction.findOne({
-        householdId: household._id,
-        cycleId: activeCycle._id,
-        status: 'COLLECTED'
-      });
-      if (tx) {
-        collectedInCurrentCycle = true;
-        collectionDate = tx.collectedAt;
-      }
-    }
-
-    return successResponse(res, {
-      found: true,
-      rationCardId: household.rationCardId,
-      headNameMasked: household.headName.charAt(0) + '*** ' + (household.headName.split(' ')[1] || ''),
-      kebeleName: household.kebeleId ? household.kebeleId.name : '',
-      kebeleNameAm: household.kebeleId ? household.kebeleId.nameAm : '',
-      got: household.got,
-      familySize: household.familySize,
-      status: household.status,
-      cycleMonth: activeCycle ? activeCycle.month : 'N/A',
-      collectedInCurrentCycle,
-      collectionDate
-    }, 'Ration ID verified');
-  } catch (err) {
-    return errorResponse(res, err.message || 'Failed to check ration status', 500);
-  }
-};
-
-/**
- * 16. NORTH SHEWA ZONE WOREDAS
+ * 15. NORTH SHEWA ZONE WOREDAS
  * Returns all 28 Woredas (6 City/Town Administrations + 22 Rural Woredas)
  */
 const getAllWoredas = async (req, res) => {
@@ -1185,7 +1243,5 @@ module.exports = {
   getPrintableNoticePoster,
   getGotSchedules,
   createOrUpdateGotSchedule,
-  getPublicPortalData,
-  checkPublicRationStatus,
   getAllWoredas
 };

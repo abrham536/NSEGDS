@@ -2,16 +2,24 @@ const express = require('express');
 const router = express.Router();
 const transferController = require('../controllers/transferController');
 const { authenticate, requireRoles } = require('../middleware/auth');
+const { validate } = require('../middleware/validate');
+const {
+  listTransfersSchema,
+  getTransferByIdSchema,
+  dispatchTransferSchema,
+  confirmReceiptSchema
+} = require('../validators/requestTransferValidators');
 
 router.use(authenticate);
 
-router.get('/', transferController.getTransfers);
-router.get('/:id', transferController.getTransferById);
+router.get('/', validate(listTransfersSchema), transferController.getTransfers);
+router.get('/:id', validate(getTransferByIdSchema), transferController.getTransferById);
 
 // Store managers or Admin can dispatch transfers
 router.post(
   '/dispatch',
   requireRoles('admin', 'store_manager'),
+  validate(dispatchTransferSchema),
   transferController.dispatchTransfer
 );
 
@@ -19,6 +27,7 @@ router.post(
 router.post(
   '/:id/receive',
   requireRoles('admin', 'store_manager'),
+  validate(confirmReceiptSchema),
   transferController.confirmReceipt
 );
 
