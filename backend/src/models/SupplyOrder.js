@@ -135,6 +135,35 @@ const supplyOrderSchema = new mongoose.Schema(
       type: Date,
       default: null
     },
+    transfer_note_number: {
+      type: String,
+      uppercase: true,
+      trim: true
+    },
+    receipt_remark: {
+      type: String,
+      trim: true,
+      default: null
+    },
+    shortage_status: {
+      type: String,
+      enum: ['none', 'accepted', 'under_investigation'],
+      default: 'none'
+    },
+    shortage_reason: {
+      type: String,
+      trim: true,
+      default: null
+    },
+    shortageAcknowledgedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null
+    },
+    shortageAcknowledgedAt: {
+      type: Date,
+      default: null
+    },
     shortageNote: {
       type: String,
       trim: true,
@@ -148,5 +177,12 @@ const supplyOrderSchema = new mongoose.Schema(
 
 supplyOrderSchema.index({ fromLocationId: 1, status: 1, createdAt: -1 });
 supplyOrderSchema.index({ toLocationId: 1, status: 1, createdAt: -1 });
+supplyOrderSchema.index(
+  { transfer_note_number: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { transfer_note_number: { $type: 'string' } }
+  }
+);
 
 module.exports = mongoose.model('SupplyOrder', supplyOrderSchema);

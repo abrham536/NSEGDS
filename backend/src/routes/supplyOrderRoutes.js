@@ -10,7 +10,8 @@ const {
   decideSupplyOrderSchema,
   cancelSupplyOrderSchema,
   dispatchSupplyOrderSchema,
-  receiveSupplyOrderSchema
+  receiveSupplyOrderSchema,
+  acknowledgeShortageSchema
 } = require('../validators/supplyOrderValidators');
 
 router.use(authenticate);
@@ -34,5 +35,8 @@ router.post('/:id/dispatch', requireRoles('distributer'), validate(dispatchSuppl
 
 // W2 Step 4: Child Distributer confirms receipt (or records shortage)
 router.post('/:id/receive', requireRoles('distributer'), validate(receiveSupplyOrderSchema), supplyOrderController.confirmSupplyOrderReceipt);
+
+// W2 Step 5: Approving Officer acknowledges shortage (accepted | under_investigation)
+router.post('/:id/acknowledge-shortage', requireRoles('zone_officer', 'woreda_officer'), validate(acknowledgeShortageSchema), supplyOrderController.acknowledgeSupplyOrderShortage);
 
 module.exports = router;

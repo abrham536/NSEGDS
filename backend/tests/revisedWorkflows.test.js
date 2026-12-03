@@ -7,6 +7,8 @@ const Goods = require('../src/models/Goods');
 const QuotaRule = require('../src/models/QuotaRule');
 const Inventory = require('../src/models/Inventory');
 const Notification = require('../src/models/Notification');
+const AuditLog = require('../src/models/AuditLog');
+const SupplyOrder = require('../src/models/SupplyOrder');
 
 describe('Revised End-to-End Business Logic (W1-W8, BR-01..BR-22)', () => {
   let adminToken;
@@ -209,16 +211,20 @@ describe('Revised End-to-End Business Logic (W1-W8, BR-01..BR-22)', () => {
       .send({});
     expect(wDispatch.status).toBe(200);
     expect(wDispatch.body.data.status).toBe('dispatched');
+    expect(wDispatch.body.data.transfer_note_number).toMatch(/^TN-NSZ-\d{4}-\d{2}-0001$/);
 
     const wReceive = await request(app)
       .post(`/api/v1/supply-orders/${wOrderId}/receive`)
       .set('Authorization', `Bearer ${woredaDistToken}`)
       .send({
+        transfer_note_number: wDispatch.body.data.transfer_note_number,
         receivedItems: [{ goodsId: sugar._id, quantityReceived: 70 }],
-        shortageNote: '10 kg torn bag in transit'
+        receipt_remark: '10 kg torn bag in transit during delivery'
       });
     expect(wReceive.status).toBe(200);
     expect(wReceive.body.data.status).toBe('received_with_shortage');
+    expect(wReceive.body.data.shortage_status).toBe('none');
+    expect(wReceive.body.data.receipt_remark).toBe('10 kg torn bag in transit during delivery');
 
     // Kebele orders 50 kg from Woreda -> Woreda approves -> Woreda dispatches -> Kebele receives 50 kg
     const kOrder = await request(app)
@@ -233,17 +239,23 @@ describe('Revised End-to-End Business Logic (W1-W8, BR-01..BR-22)', () => {
       .set('Authorization', `Bearer ${woredaOfficerToken}`)
       .send({ decision: 'approve' });
 
-    await request(app)
+    const kDispatch = await request(app)
       .post(`/api/v1/supply-orders/${kOrderId}/dispatch`)
       .set('Authorization', `Bearer ${woredaDistToken}`)
       .send({});
+    expect(kDispatch.status).toBe(200);
+    expect(kDispatch.body.data.transfer_note_number).toMatch(/^TN-NSZ-W01-\d{4}-\d{2}-0001$/);
 
     const kReceive = await request(app)
       .post(`/api/v1/supply-orders/${kOrderId}/receive`)
       .set('Authorization', `Bearer ${kebeleDistToken}`)
-      .send({ receivedItems: [{ goodsId: sugar._id, quantityReceived: 50 }] });
+      .send({
+        transfer_note_number: kDispatch.body.data.transfer_note_number,
+        receivedItems: [{ goodsId: sugar._id, quantityReceived: 50 }]
+      });
     expect(kReceive.status).toBe(200);
     expect(kReceive.body.data.status).toBe('received');
+    expect(kReceive.body.data.receipt_remark).toBeNull();
 
     // W7 / BR-19: Kebele Distributer records physical count 45 vs book 50 (10% variance > 5% alerts Kebele Officer)
     const countRes = await request(app)
@@ -353,5 +365,252 @@ describe('Revised End-to-End Business Logic (W1-W8, BR-01..BR-22)', () => {
     expect(dashRes.status).toBe(200);
     expect(dashRes.body.data.metrics.shortagesCount).toBe(1);
     expect(dashRes.body.data.metrics.openStockVariancesCount).toBe(1);
+  });
+
+  test('SupplyOrder transfer notes, shortage workflow, notifications, audit log, and strict RBAC', async () => {
+    // Seed Zone stock
+    await request(app)
+      .post('/api/v1/inventory/receive')
+      .set('Authorization', `Bearer ${zoneDistToken}`)
+      .send({
+        goodsId: sugar._id,
+        batchNumber: 'SUG-TN-01',
+        quantity: 200,
+        expiryDate: new Date(Date.now() + 60 * 86400000).toISOString()
+      });
+
+    // Create two orders from Woreda to verify sequential transfer notes (0001, 0002)
+    const ord1Res = await request(app)
+      .post('/api/v1/supply-orders')
+      .set('Authorization', `Bearer ${woredaOfficerToken}`)
+      .send({ items: [{ goodsId: sugar._id, quantityRequested: 60 }] });
+    expect(ord1Res.status).toBe(201);
+    const ord1Id = ord1Res.body.data._id;
+
+    const ord2Res = await request(app)
+      .post('/api/v1/supply-orders')
+      .set('Authorization', `Bearer ${woredaOfficerToken}`)
+      .send({ items: [{ goodsId: sugar._id, quantityRequested: 40 }] });
+    expect(ord2Res.status).toBe(201);
+    const ord2Id = ord2Res.body.data._id;
+
+    // RBAC: Distributer cannot approve orders
+    const distApprove = await request(app)
+      .post(`/api/v1/supply-orders/${ord1Id}/decide`)
+      .set('Authorization', `Bearer ${zoneDistToken}`)
+      .send({ decision: 'approve' });
+    expect(distApprove.status).toBe(403);
+
+    // Approve both orders as Zone Officer
+    expect(
+      (
+        await request(app)
+          .post(`/api/v1/supply-orders/${ord1Id}/decide`)
+          .set('Authorization', `Bearer ${zoneOfficerToken}`)
+          .send({ decision: 'approve' })
+      ).status
+    ).toBe(200);
+
+    expect(
+      (
+        await request(app)
+          .post(`/api/v1/supply-orders/${ord2Id}/decide`)
+          .set('Authorization', `Bearer ${zoneOfficerToken}`)
+          .send({ decision: 'approve' })
+      ).status
+    ).toBe(200);
+
+    // Stock NOT added to receiver after approval
+    expect(await Inventory.countDocuments({ locationId: woreda._id, goodsId: sugar._id })).toBe(0);
+
+    // RBAC: Officers cannot dispatch
+    const officerDispatch = await request(app)
+      .post(`/api/v1/supply-orders/${ord1Id}/dispatch`)
+      .set('Authorization', `Bearer ${zoneOfficerToken}`)
+      .send({});
+    expect(officerDispatch.status).toBe(403);
+
+    // Dispatch both orders via Zone Distributer
+    const d1 = await request(app)
+      .post(`/api/v1/supply-orders/${ord1Id}/dispatch`)
+      .set('Authorization', `Bearer ${zoneDistToken}`)
+      .send({});
+    expect(d1.status).toBe(200);
+    expect(d1.body.data.transfer_note_number).toMatch(/^TN-NSZ-\d{4}-\d{2}-0001$/);
+
+    const d2 = await request(app)
+      .post(`/api/v1/supply-orders/${ord2Id}/dispatch`)
+      .set('Authorization', `Bearer ${zoneDistToken}`)
+      .send({});
+    expect(d2.status).toBe(200);
+    expect(d2.body.data.transfer_note_number).toMatch(/^TN-NSZ-\d{4}-\d{2}-0002$/);
+
+    // Stock STILL NOT added to receiver after dispatch
+    expect(await Inventory.countDocuments({ locationId: woreda._id, goodsId: sugar._id })).toBe(0);
+
+    // RBAC: Officers cannot receive
+    const officerReceive = await request(app)
+      .post(`/api/v1/supply-orders/${ord1Id}/receive`)
+      .set('Authorization', `Bearer ${woredaOfficerToken}`)
+      .send({
+        transfer_note_number: d1.body.data.transfer_note_number,
+        receivedItems: [{ goodsId: sugar._id, quantityReceived: 60 }]
+      });
+    expect(officerReceive.status).toBe(403);
+
+    // Receipt fails if transfer_note_number is missing or mismatched
+    const missingTN = await request(app)
+      .post(`/api/v1/supply-orders/${ord1Id}/receive`)
+      .set('Authorization', `Bearer ${woredaDistToken}`)
+      .send({
+        receivedItems: [{ goodsId: sugar._id, quantityReceived: 60 }]
+      });
+    expect(missingTN.status).toBe(400);
+
+    const wrongTN = await request(app)
+      .post(`/api/v1/supply-orders/${ord1Id}/receive`)
+      .set('Authorization', `Bearer ${woredaDistToken}`)
+      .send({
+        transfer_note_number: d2.body.data.transfer_note_number,
+        receivedItems: [{ goodsId: sugar._id, quantityReceived: 60 }]
+      });
+    expect(wrongTN.status).toBe(400);
+
+    // Shortage without >= 10 char remark fails
+    const shortRemark = await request(app)
+      .post(`/api/v1/supply-orders/${ord1Id}/receive`)
+      .set('Authorization', `Bearer ${woredaDistToken}`)
+      .send({
+        transfer_note_number: d1.body.data.transfer_note_number,
+        receivedItems: [{ goodsId: sugar._id, quantityReceived: 50 }],
+        receipt_remark: 'short'
+      });
+    expect(shortRemark.status).toBe(400);
+
+    // Valid shortage receipt adds 50 kg to receiver in one transaction
+    const recShort = await request(app)
+      .post(`/api/v1/supply-orders/${ord1Id}/receive`)
+      .set('Authorization', `Bearer ${woredaDistToken}`)
+      .send({
+        transfer_note_number: d1.body.data.transfer_note_number,
+        receivedItems: [{ goodsId: sugar._id, quantityReceived: 50 }],
+        receipt_remark: 'One 10 kg bag spilled in transport truck'
+      });
+    expect(recShort.status).toBe(200);
+    expect(recShort.body.data.status).toBe('received_with_shortage');
+    expect(recShort.body.data.shortage_status).toBe('none');
+    expect(recShort.body.data.receipt_remark).toBe('One 10 kg bag spilled in transport truck');
+
+    const woredaInv = await Inventory.findOne({ locationId: woreda._id, goodsId: sugar._id });
+    expect(woredaInv.quantity).toBe(50);
+
+    // RBAC: Distributer cannot acknowledge shortage
+    const distAck = await request(app)
+      .post(`/api/v1/supply-orders/${ord1Id}/acknowledge-shortage`)
+      .set('Authorization', `Bearer ${zoneDistToken}`)
+      .send({
+        shortage_status: 'accepted',
+        shortage_reason: 'Accepted variance after driver confirmation'
+      });
+    expect(distAck.status).toBe(403);
+
+    // Requester Officer (not approving Officer) cannot acknowledge shortage
+    const reqOfficerAck = await request(app)
+      .post(`/api/v1/supply-orders/${ord1Id}/acknowledge-shortage`)
+      .set('Authorization', `Bearer ${woredaOfficerToken}`)
+      .send({
+        shortage_status: 'accepted',
+        shortage_reason: 'Trying to acknowledge from requester side'
+      });
+    expect(reqOfficerAck.status).toBe(403);
+
+    // Another Officer at the Zone office (not the approving Officer of this order) cannot acknowledge
+    const pwd = await User.hashPassword('Strong#Pass2026!');
+    await User.create({
+      fullName: 'Second Zone Officer',
+      username: 'zone_officer_2',
+      passwordHash: pwd,
+      role: 'zone_officer',
+      locationId: zone._id,
+      mustChangePassword: false
+    });
+    const zoneOfficer2Token = await loginAs('zone_officer_2');
+
+    const otherZoneOfficerAck = await request(app)
+      .post(`/api/v1/supply-orders/${ord1Id}/acknowledge-shortage`)
+      .set('Authorization', `Bearer ${zoneOfficer2Token}`)
+      .send({
+        shortage_status: 'accepted',
+        shortage_reason: 'Second officer attempting to acknowledge'
+      });
+    expect(otherZoneOfficerAck.status).toBe(403);
+
+    // Shortage reason < 10 chars rejected
+    const badReasonAck = await request(app)
+      .post(`/api/v1/supply-orders/${ord1Id}/acknowledge-shortage`)
+      .set('Authorization', `Bearer ${zoneOfficerToken}`)
+      .send({
+        shortage_status: 'under_investigation',
+        shortage_reason: 'Too short'
+      });
+    expect(badReasonAck.status).toBe(400);
+
+    // Approving Officer acknowledges shortage -> under_investigation, writes AuditLog, notifies receiver Distributer + requester Officer
+    const ackRes = await request(app)
+      .post(`/api/v1/supply-orders/${ord1Id}/acknowledge-shortage`)
+      .set('Authorization', `Bearer ${zoneOfficerToken}`)
+      .send({
+        shortage_status: 'under_investigation',
+        shortage_reason: 'Transit manifest mismatch is under investigation with transport lead'
+      });
+    expect(ackRes.status).toBe(200);
+    expect(ackRes.body.data.shortage_status).toBe('under_investigation');
+    expect(ackRes.body.data.shortage_reason).toBe('Transit manifest mismatch is under investigation with transport lead');
+
+    const auditEntry = await AuditLog.findOne({
+      action: 'SUPPLY_ORDER_SHORTAGE_ACK',
+      entityId: ord1Id
+    });
+    expect(auditEntry).toBeTruthy();
+    expect(auditEntry.details.shortage_status).toBe('under_investigation');
+
+    const woredaDistUser = await User.findOne({ username: 'woreda_distributer' });
+    const woredaOfficerUser = await User.findOne({ username: 'woreda_officer' });
+    const distNotif = await Notification.findOne({
+      userId: woredaDistUser._id,
+      type: 'order_shortage_acknowledged',
+      refId: ord1Id
+    });
+    const offNotif = await Notification.findOne({
+      userId: woredaOfficerUser._id,
+      type: 'order_shortage_acknowledged',
+      refId: ord1Id
+    });
+    expect(distNotif).toBeTruthy();
+    expect(offNotif).toBeTruthy();
+
+    // Approving Officer can later accept after investigation
+    const acceptRes = await request(app)
+      .post(`/api/v1/supply-orders/${ord1Id}/acknowledge-shortage`)
+      .set('Authorization', `Bearer ${zoneOfficerToken}`)
+      .send({
+        shortage_status: 'accepted',
+        shortage_reason: 'Driver paid restitution; shortage accepted and closed'
+      });
+    expect(acceptRes.status).toBe(200);
+    expect(acceptRes.body.data.shortage_status).toBe('accepted');
+
+    // Full receipt on ord2 sets status to 'received'
+    const recFull = await request(app)
+      .post(`/api/v1/supply-orders/${ord2Id}/receive`)
+      .set('Authorization', `Bearer ${woredaDistToken}`)
+      .send({
+        transfer_note_number: d2.body.data.transfer_note_number,
+        receivedItems: [{ goodsId: sugar._id, quantityReceived: 40 }]
+      });
+    expect(recFull.status).toBe(200);
+    expect(recFull.body.data.status).toBe('received');
+    const savedOrd2 = await SupplyOrder.findById(ord2Id);
+    expect(savedOrd2.receipt_remark).toBeNull();
   });
 });

@@ -16,6 +16,7 @@ import {
 
 export const StockRequestsPage = () => {
   const { user, hasRole } = useAuth();
+  const currentUserId = (user?.id || user?._id || '').toString();
   const userLocationId = user?.location?._id || user?.locationId?._id || user?.locationId || '';
   const userLocationType = user?.location?.type || user?.locationId?.type || '';
 
@@ -30,6 +31,7 @@ export const StockRequestsPage = () => {
   const [showDispatchModal, setShowDispatchModal] = useState(false);
   const [showReceiveModal, setShowReceiveModal] = useState(false);
   const [showNoteModal, setShowNoteModal] = useState(false);
+  const [showAcknowledgeModal, setShowAcknowledgeModal] = useState(false);
 
   const [selectedOrder, setSelectedOrder] = useState(null);
   const [parentAvailableStock, setParentAvailableStock] = useState({});
@@ -41,7 +43,10 @@ export const StockRequestsPage = () => {
   const [decisionNote, setDecisionNote] = useState('');
   const [approvedQuantities, setApprovedQuantities] = useState({});
   const [receivedInputs, setReceivedInputs] = useState({});
-  const [shortageNote, setShortageNote] = useState('');
+  const [transferNoteInput, setTransferNoteInput] = useState('');
+  const [receiptRemark, setReceiptRemark] = useState('');
+  const [ackShortageStatus, setAckShortageStatus] = useState('accepted');
+  const [ackShortageReason, setAckShortageReason] = useState('');
 
   const [errorMsg, setErrorMsg] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
@@ -180,7 +185,10 @@ export const StockRequestsPage = () => {
     try {
       const res = await api.post(`/supply-orders/${selectedOrder._id}/dispatch`, {});
       if (res.data.success) {
-        setSuccessMsg(`Supply Order ${selectedOrder.orderNo} dispatched via FEFO.`);
+        const tn = res.data.data?.transfer_note_number;
+        setSuccessMsg(
+          `Supply Order ${selectedOrder.orderNo} dispatched via FEFO.${tn ? ` Transfer Note: ${tn}` : ''}`
+        );
         setShowDispatchModal(false);
         setSelectedOrder(null);
         fetchData();
@@ -191,6 +199,7 @@ export const StockRequestsPage = () => {
   };
 
   const openReceiveModal = (order) => {
+    setErrorMsg('');
     setSelectedOrder(order);
     const init = {};
     order.items.forEach(item => {
@@ -200,8 +209,19 @@ export const StockRequestsPage = () => {
       }
     });
     setReceivedInputs(init);
-    setShortageNote('');
+    setTransferNoteInput('');
+    setReceiptRemark('');
     setShowReceiveModal(true);
+  };
+
+  const isReceiveShortage = () => {
+    if (!selectedOrder) return false;
+    return selectedOrder.items.some(it => {
+      if (it.quantitySent <= 0) return false;
+      const gid = it.goodsId?._id || it.goodsId;
+      const val = Number(receivedInputs[gid] ?? 0);
+      return val < it.quantitySent;
+    });
   };
 
   const handleConfirmReceipt = async (e) => {
@@ -210,6 +230,18 @@ export const StockRequestsPage = () => {
     setErrorMsg('');
     setSuccessMsg('');
 
+    const cleanTN = transferNoteInput.trim();
+    if (!cleanTN) {
+      setErrorMsg('Transfer note number is required to confirm receipt.');
+      return;
+    }
+
+    const cleanRemark = receiptRemark.trim();
+    if (isReceiveShortage() && cleanRemark.length < 10) {
+      setErrorMsg('A receipt remark of at least 10 characters is required when received quantity is less than sent.');
+      return;
+    }
+
     try {
       const receivedItems = Object.entries(receivedInputs).map(([goodsId, quantityReceived]) => ({
         goodsId,
@@ -217,8 +249,9 @@ export const StockRequestsPage = () => {
       }));
 
       const res = await api.post(`/supply-orders/${selectedOrder._id}/receive`, {
+        transfer_note_number: cleanTN,
         receivedItems,
-        shortageNote
+        receipt_remark: cleanRemark || null
       });
       if (res.data.success) {
         setSuccessMsg(res.data.message);
@@ -229,6 +262,86 @@ export const StockRequestsPage = () => {
     } catch (err) {
       setErrorMsg(extractApiErrorMessage(err, 'Failed to confirm receipt'));
     }
+  };
+
+  const openDetailModal = async (order) => {
+    setErrorMsg('');
+    try {
+      const res = await api.get(`/supply-orders/${order._id}`);
+      if (res.data.success && res.data.data?.order) {
+        setSelectedOrder(res.data.data.order);
+      } else {
+        setSelectedOrder(order);
+      }
+    } catch {
+      setSelectedOrder(order);
+    }
+    setShowNoteModal(true);
+  };
+
+  const openAcknowledgeModal = (order) => {
+    setErrorMsg('');
+    setSelectedOrder(order);
+    setAckShortageStatus(
+      order.shortage_status === 'accepted' || order.shortage_status === 'under_investigation'
+        ? order.shortage_status
+        : 'accepted'
+    );
+    setAckShortageReason(order.shortage_reason || '');
+    setShowAcknowledgeModal(true);
+  };
+
+  const handleAcknowledgeShortage = async (e) => {
+    e.preventDefault();
+    if (!selectedOrder) return;
+    setErrorMsg('');
+    setSuccessMsg('');
+
+    const cleanReason = ackShortageReason.trim();
+    if (cleanReason.length < 10) {
+      setErrorMsg('Shortage reason must be at least 10 characters.');
+      return;
+    }
+
+    try {
+      const res = await api.post(`/supply-orders/${selectedOrder._id}/acknowledge-shortage`, {
+        shortage_status: ackShortageStatus,
+        shortage_reason: cleanReason
+      });
+      if (res.data.success) {
+        setSuccessMsg(res.data.message || 'Shortage status updated.');
+        setShowAcknowledgeModal(false);
+        setSelectedOrder(res.data.data || null);
+        fetchData();
+      }
+    } catch (err) {
+      setErrorMsg(extractApiErrorMessage(err, 'Failed to acknowledge shortage'));
+    }
+  };
+
+  const statusLabel = (st) => {
+    if (st === 'received_with_shortage') return 'Received with shortage';
+    if (st === 'received') return 'Received';
+    return st ? st.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase()) : '';
+  };
+
+  const shortageStatusBadge = (st) => {
+    if (st === 'accepted') return { cls: 'badge-success', label: 'Shortage Accepted' };
+    if (st === 'under_investigation') return { cls: 'badge-warning', label: 'Under Investigation' };
+    return { cls: 'badge-danger', label: 'Pending Officer Review' };
+  };
+
+  const isApprovingOfficerForOrder = (order) => {
+    if (!order) return false;
+    const toId = (order.toLocationId?._id || order.toLocationId || '').toString();
+    const decidedById = (order.decidedBy?._id || order.decidedBy || '').toString();
+    return (
+      hasRole('zone_officer', 'woreda_officer') &&
+      Boolean(userLocationId) &&
+      toId === userLocationId.toString() &&
+      Boolean(currentUserId) &&
+      decidedById === currentUserId
+    );
   };
 
   const statusBadge = (st) => {
@@ -293,7 +406,7 @@ export const StockRequestsPage = () => {
         <table>
           <thead>
             <tr>
-              <th>Order No</th>
+              <th>Order No / Transfer Note</th>
               <th>From (Requester)</th>
               <th>To (Supplier)</th>
               <th>Items</th>
@@ -318,10 +431,20 @@ export const StockRequestsPage = () => {
                 const canCancel = hasRole('woreda_officer', 'kebele_officer') && isRequesterOffice && order.status === 'pending';
                 const canDispatch = hasRole('distributer') && isSupplierOffice && order.status === 'approved';
                 const canReceive = hasRole('distributer') && isRequesterOffice && order.status === 'dispatched';
+                const canAcknowledgeShortage =
+                  order.status === 'received_with_shortage' && isApprovingOfficerForOrder(order);
+                const sBadge = shortageStatusBadge(order.shortage_status);
 
                 return (
                   <tr key={order._id}>
-                    <td><strong>{order.orderNo}</strong></td>
+                    <td>
+                      <strong>{order.orderNo}</strong>
+                      {order.transfer_note_number && (
+                        <div style={{ fontSize: '0.75rem', marginTop: '0.2rem' }}>
+                          <code>{order.transfer_note_number}</code>
+                        </div>
+                      )}
+                    </td>
                     <td>{order.fromLocationId?.name || '—'}</td>
                     <td>{order.toLocationId?.name || '—'}</td>
                     <td style={{ fontSize: '0.82rem' }}>
@@ -335,9 +458,18 @@ export const StockRequestsPage = () => {
                       ))}
                     </td>
                     <td>
-                      <span className={`badge ${statusBadge(order.status)}`}>
-                        {order.status.replace(/_/g, ' ').toUpperCase()}
-                      </span>
+                      <div>
+                        <span className={`badge ${statusBadge(order.status)}`}>
+                          {statusLabel(order.status)}
+                        </span>
+                      </div>
+                      {order.status === 'received_with_shortage' && (
+                        <div style={{ marginTop: '0.25rem' }}>
+                          <span className={`badge ${sBadge.cls}`} style={{ fontSize: '0.7rem' }}>
+                            {sBadge.label}
+                          </span>
+                        </div>
+                      )}
                     </td>
                     <td style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
                       {new Date(order.updatedAt || order.createdAt).toLocaleDateString()}
@@ -364,14 +496,16 @@ export const StockRequestsPage = () => {
                             <FileCheck size={13} /> Confirm Receipt
                           </button>
                         )}
+                        {canAcknowledgeShortage && (
+                          <button className="btn btn-primary btn-sm" onClick={() => openAcknowledgeModal(order)}>
+                            <AlertTriangle size={13} /> {order.shortage_status === 'none' ? 'Acknowledge Shortage' : 'Update Shortage Status'}
+                          </button>
+                        )}
                         <button
                           className="btn btn-secondary btn-sm"
-                          onClick={() => {
-                            setSelectedOrder(order);
-                            setShowNoteModal(true);
-                          }}
+                          onClick={() => openDetailModal(order)}
                         >
-                          <Printer size={13} /> Note
+                          <Printer size={13} /> Details / Note
                         </button>
                       </div>
                     </td>
@@ -530,7 +664,7 @@ export const StockRequestsPage = () => {
             </div>
             <form onSubmit={handleConfirmDispatch}>
               <p style={{ fontSize: '0.84rem', color: 'var(--text-muted)', marginBottom: '1rem' }}>
-                Batches are automatically selected earliest-expiry-first (BR-06). Confirming deducts stock from your office store immediately.
+                Batches are automatically selected earliest-expiry-first (BR-06). Confirming deducts stock from your office store and generates a sequential Transfer Note Number atomically.
               </p>
               {dispatchPreview.map((item, idx) => (
                 <div key={idx} style={{ padding: '0.75rem', background: '#f8fafc', borderRadius: '8px', marginBottom: '0.75rem' }}>
@@ -572,8 +706,19 @@ export const StockRequestsPage = () => {
             </div>
             <form onSubmit={handleConfirmReceipt}>
               <p style={{ fontSize: '0.84rem', color: 'var(--text-muted)', marginBottom: '0.75rem' }}>
-                Enter the actual quantities arrived. If less than sent, shortage is permanently flagged on the order (BR-04).
+                Enter the Transfer Note Number from the dispatched shipment and the actual quantities arrived. Stock is added to your office only upon confirmation.
               </p>
+              <div className="form-group">
+                <label>Transfer Note Number (Required) *</label>
+                <input
+                  type="text"
+                  className="form-control"
+                  required
+                  placeholder="e.g. TN-NSZ-2026-12-0001"
+                  value={transferNoteInput}
+                  onChange={e => setTransferNoteInput(e.target.value.toUpperCase())}
+                />
+              </div>
               {selectedOrder.items.filter(it => it.quantitySent > 0).map(it => {
                 const gid = it.goodsId?._id || it.goodsId;
                 return (
@@ -597,8 +742,23 @@ export const StockRequestsPage = () => {
                 );
               })}
               <div className="form-group">
-                <label>Shortage / Transit Note (if any)</label>
-                <textarea className="form-control" rows={2} value={shortageNote} onChange={e => setShortageNote(e.target.value)} />
+                <label>
+                  Receipt Remark {isReceiveShortage() ? '(Required — minimum 10 characters due to shortage) *' : '(Optional)'}
+                </label>
+                <textarea
+                  className="form-control"
+                  rows={2}
+                  required={isReceiveShortage()}
+                  minLength={isReceiveShortage() ? 10 : undefined}
+                  placeholder={isReceiveShortage() ? 'Explain the shortage or transit damage (min 10 chars)...' : 'Optional delivery remark...'}
+                  value={receiptRemark}
+                  onChange={e => setReceiptRemark(e.target.value)}
+                />
+                {isReceiveShortage() && (
+                  <div style={{ fontSize: '0.76rem', color: receiptRemark.trim().length >= 10 ? 'var(--success)' : 'var(--danger)', marginTop: '0.25rem' }}>
+                    Shortage detected: remark length {receiptRemark.trim().length} / 10 min characters. Status will be set to &ldquo;Received with shortage&rdquo;.
+                  </div>
+                )}
               </div>
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '1rem' }}>
                 <button type="button" className="btn btn-secondary" onClick={() => setShowReceiveModal(false)}>Cancel</button>
@@ -609,20 +769,52 @@ export const StockRequestsPage = () => {
         </div>
       )}
 
-      {/* Printable Supply Order Note */}
+      {/* Order Detail & Printable Supply Order Note */}
       {showNoteModal && selectedOrder && (
         <div className="modal-overlay">
-          <div className="modal-card" style={{ maxWidth: '640px' }}>
+          <div className="modal-card" style={{ maxWidth: '720px' }}>
             <div className="modal-header">
-              <h3>Supply Order Note — {selectedOrder.orderNo}</h3>
+              <h3>Supply Order Details — {selectedOrder.orderNo}</h3>
               <button className="btn btn-secondary btn-sm" onClick={() => setShowNoteModal(false)}><X size={16} /></button>
             </div>
             <div style={{ fontSize: '0.88rem', lineHeight: 1.6 }}>
-              <div><strong>From:</strong> {selectedOrder.fromLocationId?.name} &rarr; <strong>To:</strong> {selectedOrder.toLocationId?.name}</div>
-              <div><strong>Status:</strong> {selectedOrder.status.replace(/_/g, ' ').toUpperCase()}</div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem', marginBottom: '0.75rem', padding: '0.75rem', background: '#f8fafc', borderRadius: '8px' }}>
+                <div><strong>From (Requester):</strong> {selectedOrder.fromLocationId?.name}</div>
+                <div><strong>To (Supplier):</strong> {selectedOrder.toLocationId?.name}</div>
+                <div><strong>Transfer Note No:</strong> {selectedOrder.transfer_note_number ? <code>{selectedOrder.transfer_note_number}</code> : 'Not dispatched yet'}</div>
+                <div>
+                  <strong>Status:</strong>{' '}
+                  <span className={`badge ${statusBadge(selectedOrder.status)}`}>{statusLabel(selectedOrder.status)}</span>
+                </div>
+                {selectedOrder.decidedBy && (
+                  <div><strong>Approving Officer:</strong> {selectedOrder.decidedBy.fullName} (<code>{selectedOrder.decidedBy.username}</code>)</div>
+                )}
+                {selectedOrder.status === 'received_with_shortage' && (
+                  <div>
+                    <strong>Shortage Status:</strong>{' '}
+                    <span className={`badge ${shortageStatusBadge(selectedOrder.shortage_status).cls}`}>
+                      {shortageStatusBadge(selectedOrder.shortage_status).label}
+                    </span>
+                  </div>
+                )}
+              </div>
+
               {selectedOrder.decisionNote && <div><strong>Decision Note:</strong> {selectedOrder.decisionNote}</div>}
-              {selectedOrder.shortageNote && <div style={{ color: 'var(--danger)' }}><strong>Shortage Note:</strong> {selectedOrder.shortageNote}</div>}
-              <table style={{ marginTop: '0.75rem' }}>
+              {(selectedOrder.receipt_remark || selectedOrder.shortageNote) && (
+                <div style={{ color: selectedOrder.status === 'received_with_shortage' ? 'var(--danger)' : 'inherit' }}>
+                  <strong>Receipt Remark:</strong> {selectedOrder.receipt_remark || selectedOrder.shortageNote}
+                </div>
+              )}
+              {selectedOrder.shortage_reason && (
+                <div style={{ marginTop: '0.25rem', padding: '0.5rem', background: '#fff7ed', borderRadius: '6px', border: '1px solid #fed7aa' }}>
+                  <strong>Officer Shortage Reason ({shortageStatusBadge(selectedOrder.shortage_status).label}):</strong> {selectedOrder.shortage_reason}
+                  {selectedOrder.shortageAcknowledgedBy && (
+                    <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}> — {selectedOrder.shortageAcknowledgedBy.fullName}</span>
+                  )}
+                </div>
+              )}
+
+              <table style={{ marginTop: '0.85rem' }}>
                 <thead>
                   <tr>
                     <th>Commodity</th>
@@ -641,16 +833,104 @@ export const StockRequestsPage = () => {
                       <td>{it.quantityApproved}</td>
                       <td>{it.quantitySent}</td>
                       <td>{it.quantityReceived}</td>
-                      <td>{it.shortageQuantity || 0}</td>
+                      <td style={{ color: (it.shortageQuantity || 0) > 0 ? 'var(--danger)' : 'inherit', fontWeight: (it.shortageQuantity || 0) > 0 ? 700 : 400 }}>
+                        {it.shortageQuantity || 0}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '1rem' }}>
+              {selectedOrder.status === 'received_with_shortage' && isApprovingOfficerForOrder(selectedOrder) && (
+                <button
+                  className="btn btn-primary"
+                  onClick={() => {
+                    setShowNoteModal(false);
+                    openAcknowledgeModal(selectedOrder);
+                  }}
+                >
+                  <AlertTriangle size={14} /> {selectedOrder.shortage_status === 'none' ? 'Acknowledge Shortage' : 'Update Shortage Status'}
+                </button>
+              )}
               <button className="btn btn-secondary" onClick={() => window.print()}><Printer size={14} /> Print</button>
               <button className="btn btn-primary" onClick={() => setShowNoteModal(false)}>Close</button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Approving Officer Shortage Acknowledgement */}
+      {showAcknowledgeModal && selectedOrder && (
+        <div className="modal-overlay">
+          <div className="modal-card" style={{ maxWidth: '580px' }}>
+            <div className="modal-header">
+              <h3>Acknowledge Shortage — {selectedOrder.orderNo}</h3>
+              <button className="btn btn-secondary btn-sm" onClick={() => setShowAcknowledgeModal(false)}><X size={16} /></button>
+            </div>
+            <form onSubmit={handleAcknowledgeShortage}>
+              <div style={{ fontSize: '0.84rem', padding: '0.75rem', background: '#f8fafc', borderRadius: '8px', marginBottom: '1rem' }}>
+                <div><strong>Transfer Note:</strong> <code>{selectedOrder.transfer_note_number || 'N/A'}</code></div>
+                <div><strong>Receiving Office:</strong> {selectedOrder.fromLocationId?.name}</div>
+                {(selectedOrder.receipt_remark || selectedOrder.shortageNote) && (
+                  <div style={{ color: 'var(--danger)', marginTop: '0.25rem' }}>
+                    <strong>Receiver Remark:</strong> {selectedOrder.receipt_remark || selectedOrder.shortageNote}
+                  </div>
+                )}
+                <div style={{ marginTop: '0.35rem' }}>
+                  {selectedOrder.items.filter(it => it.shortageQuantity > 0).map((it, idx) => (
+                    <div key={idx}>
+                      {it.goodsId?.name}: Sent {it.quantitySent}, Received {it.quantityReceived}, <strong>Shortage {it.shortageQuantity} {it.goodsId?.unit}</strong>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="form-group">
+                <label>Shortage Decision *</label>
+                <div style={{ display: 'flex', gap: '1rem', marginTop: '0.35rem' }}>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontWeight: 600 }}>
+                    <input
+                      type="radio"
+                      checked={ackShortageStatus === 'accepted'}
+                      onChange={() => setAckShortageStatus('accepted')}
+                    />
+                    Accepted
+                  </label>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontWeight: 600 }}>
+                    <input
+                      type="radio"
+                      checked={ackShortageStatus === 'under_investigation'}
+                      onChange={() => setAckShortageStatus('under_investigation')}
+                    />
+                    Under Investigation
+                  </label>
+                </div>
+              </div>
+
+              <div className="form-group">
+                <label>Shortage Reason (Mandatory — minimum 10 characters) *</label>
+                <textarea
+                  className="form-control"
+                  rows={3}
+                  required
+                  minLength={10}
+                  placeholder="Document the resolution or investigation directive (min 10 characters)..."
+                  value={ackShortageReason}
+                  onChange={e => setAckShortageReason(e.target.value)}
+                />
+                <div style={{ fontSize: '0.76rem', color: ackShortageReason.trim().length >= 10 ? 'var(--success)' : 'var(--text-muted)', marginTop: '0.25rem' }}>
+                  {ackShortageReason.trim().length} / 10 min characters
+                </div>
+              </div>
+
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '1rem' }}>
+                <button type="button" className="btn btn-secondary" onClick={() => setShowAcknowledgeModal(false)}>Cancel</button>
+                <button type="submit" className="btn btn-primary" disabled={ackShortageReason.trim().length < 10}>
+                  Submit Shortage Acknowledgement
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

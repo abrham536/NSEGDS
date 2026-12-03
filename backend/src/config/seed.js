@@ -358,6 +358,11 @@ const seedData = async ({ shouldConnect = true, shouldDisconnect = true } = {}) 
     ]);
 
     // 5. Sample SupplyOrder History
+    const sampleDispatchDate = addDays(-4);
+    const sampleTnYYYY = String(sampleDispatchDate.getFullYear());
+    const sampleTnMM = String(sampleDispatchDate.getMonth() + 1).padStart(2, '0');
+    const sampleTransferNote = `TN-NSZ-W01-${sampleTnYYYY}-${sampleTnMM}-0001`;
+
     await SupplyOrder.create([
       {
         orderNo: 'ORD-2026-0001',
@@ -380,9 +385,13 @@ const seedData = async ({ shouldConnect = true, shouldDisconnect = true } = {}) 
         decisionNote: 'Approved in full for Baso Kebele monthly supply',
         decidedAt: addDays(-5),
         dispatchedBy: woredaDistributerUser._id,
-        dispatchedAt: addDays(-4),
+        dispatchedAt: sampleDispatchDate,
+        transfer_note_number: sampleTransferNote,
         receivedBy: kebeleDistributerUser._id,
         receivedAt: addDays(-3),
+        receipt_remark: '2 bags (100 kg) damaged/missing in transit',
+        shortage_status: 'none',
+        shortage_reason: null,
         shortageNote: '2 bags (100 kg) damaged/missing in transit'
       },
       {
@@ -405,6 +414,7 @@ const seedData = async ({ shouldConnect = true, shouldDisconnect = true } = {}) 
     ]);
 
     await Counter.create({ key: `ORD-${now.getFullYear()}`, seq: 2 });
+    await Counter.create({ key: `TN-NSZ-W01-${sampleTnYYYY}-${sampleTnMM}`, seq: 1 });
     await Counter.create({ key: 'RATION-NSZ-W01-K04', seq: 128 });
 
     // 6. Households (BR-11: verified by Woreda Officer, registered & returned samples)

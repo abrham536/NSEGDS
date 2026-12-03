@@ -97,6 +97,11 @@ const dispatchSupplyOrderSchema = {
 const receiveSupplyOrderSchema = {
   params: idParamSchema,
   body: z.object({
+    transfer_note_number: z
+      .string({ required_error: 'Transfer note number is required' })
+      .trim()
+      .min(1, 'Transfer note number is required')
+      .max(64),
     receivedItems: z
       .array(
         z.object({
@@ -105,7 +110,22 @@ const receiveSupplyOrderSchema = {
         })
       )
       .min(1, 'Received items list is required'),
-    shortageNote: z.string().trim().max(300).optional()
+    receipt_remark: z.string().trim().max(500).nullable().optional(),
+    shortageNote: z.string().trim().max(500).optional()
+  })
+};
+
+const acknowledgeShortageSchema = {
+  params: idParamSchema,
+  body: z.object({
+    shortage_status: z.enum(['accepted', 'under_investigation'], {
+      errorMap: () => ({ message: 'Shortage status must be accepted or under_investigation' })
+    }),
+    shortage_reason: z
+      .string({ required_error: 'Shortage reason is required' })
+      .trim()
+      .min(10, 'Shortage reason must be at least 10 characters')
+      .max(500, 'Shortage reason cannot exceed 500 characters')
   })
 };
 
@@ -117,5 +137,6 @@ module.exports = {
   decideSupplyOrderSchema,
   cancelSupplyOrderSchema: { params: idParamSchema },
   dispatchSupplyOrderSchema,
-  receiveSupplyOrderSchema
+  receiveSupplyOrderSchema,
+  acknowledgeShortageSchema
 };

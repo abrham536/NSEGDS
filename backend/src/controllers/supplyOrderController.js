@@ -3,6 +3,7 @@ const supplyOrderService = require('../services/supplyOrderService');
 const { successResponse, errorResponse } = require('../utils/response');
 const { getAccessibleLocationIds, canAccessLocation } = require('../utils/locationScope');
 const { logAudit } = require('../middleware/audit');
+const { normalizeRole } = require('../middleware/auth');
 
 const getUserLocationId = (user) => {
   if (!user || !user.locationId) return null;
@@ -17,7 +18,8 @@ const populateOrder = (query) =>
     .populate('requestedBy', 'fullName username role')
     .populate('decidedBy', 'fullName username role')
     .populate('dispatchedBy', 'fullName username role')
-    .populate('receivedBy', 'fullName username role');
+    .populate('receivedBy', 'fullName username role')
+    .populate('shortageAcknowledgedBy', 'fullName username role');
 
 const getSupplyOrders = async (req, res) => {
   try {
@@ -96,6 +98,11 @@ const createSupplyOrder = async (req, res) => {
 
 const decideSupplyOrder = async (req, res) => {
   try {
+    const role = normalizeRole(req.user?.role);
+    if (!['zone_officer', 'woreda_officer'].includes(role)) {
+      return errorResponse(res, 'Distributers and unauthorized roles cannot approve or reject supply orders', 403);
+    }
+
     const existing = await SupplyOrder.findById(req.params.id);
     if (!existing) {
       return errorResponse(res, 'Supply order not found', 404);
@@ -158,6 +165,10 @@ const cancelSupplyOrder = async (req, res) => {
 
 const previewDispatch = async (req, res) => {
   try {
+    if (normalizeRole(req.user?.role) !== 'distributer') {
+      return errorResponse(res, 'Officers cannot dispatch supply orders', 403);
+    }
+
     const existing = await SupplyOrder.findById(req.params.id);
     if (!existing) {
       return errorResponse(res, 'Supply order not found', 404);
@@ -177,6 +188,10 @@ const previewDispatch = async (req, res) => {
 
 const dispatchSupplyOrder = async (req, res) => {
   try {
+    if (normalizeRole(req.user?.role) !== 'distributer') {
+      return errorResponse(res, 'Officers cannot dispatch supply orders', 403);
+    }
+
     const existing = await SupplyOrder.findById(req.params.id);
     if (!existing) {
       return errorResponse(res, 'Supply order not found', 404);
@@ -195,12 +210,17 @@ const dispatchSupplyOrder = async (req, res) => {
 
     await logAudit(req, 'SUPPLY_ORDER_DISPATCH', 'SupplyOrder', order._id, {
       orderNo: order.orderNo,
+      transfer_note_number: order.transfer_note_number,
       fromLocationId: order.toLocationId,
       toLocationId: order.fromLocationId
     });
 
     const populated = await populateOrder(SupplyOrder.findById(order._id));
-    return successResponse(res, populated, 'Supply order dispatched via FEFO successfully');
+    return successResponse(
+      res,
+      populated,
+      `Supply order dispatched via FEFO successfully (Transfer Note: ${order.transfer_note_number})`
+    );
   } catch (err) {
     return errorResponse(res, err.message || 'Failed to dispatch supply order', 400);
   }
@@ -208,6 +228,10 @@ const dispatchSupplyOrder = async (req, res) => {
 
 const confirmSupplyOrderReceipt = async (req, res) => {
   try {
+    if (normalizeRole(req.user?.role) !== 'distributer') {
+      return errorResponse(res, 'Officers cannot confirm physical receipt of supply orders', 403);
+    }
+
     const existing = await SupplyOrder.findById(req.params.id);
     if (!existing) {
       return errorResponse(res, 'Supply order not found', 404);
@@ -220,15 +244,18 @@ const confirmSupplyOrderReceipt = async (req, res) => {
 
     const order = await supplyOrderService.confirmReceipt({
       orderId: req.params.id,
+      transfer_note_number: req.body.transfer_note_number,
       receivedItems: req.body.receivedItems,
+      receipt_remark: req.body.receipt_remark ?? null,
       shortageNote: req.body.shortageNote || '',
       userId: req.user._id
     });
 
     await logAudit(req, 'SUPPLY_ORDER_RECEIVE', 'SupplyOrder', order._id, {
       orderNo: order.orderNo,
+      transfer_note_number: order.transfer_note_number,
       status: order.status,
-      shortageNote: order.shortageNote
+      receipt_remark: order.receipt_remark
     });
 
     const populated = await populateOrder(SupplyOrder.findById(order._id));
@@ -244,6 +271,54 @@ const confirmSupplyOrderReceipt = async (req, res) => {
   }
 };
 
+const acknowledgeSupplyOrderShortage = async (req, res) => {
+  try {
+    const role = normalizeRole(req.user?.role);
+    if (!['zone_officer', 'woreda_officer'].includes(role)) {
+      return errorResponse(res, 'Distributers and unauthorized roles cannot acknowledge supply order shortages', 403);
+    }
+
+    const existing = await SupplyOrder.findById(req.params.id);
+    if (!existing) {
+      return errorResponse(res, 'Supply order not found', 404);
+    }
+
+    const userLocId = getUserLocationId(req.user);
+    if (!userLocId || existing.toLocationId.toString() !== userLocId) {
+      return errorResponse(res, 'Only the approving Officer of this supply order may acknowledge its shortage', 403);
+    }
+
+    if (!existing.decidedBy || existing.decidedBy.toString() !== req.user._id.toString()) {
+      return errorResponse(res, 'Only the approving Officer of this supply order may acknowledge its shortage', 403);
+    }
+
+    const { shortage_status, shortage_reason } = req.body;
+    const { order, previousStatus } = await supplyOrderService.acknowledgeShortage({
+      orderId: req.params.id,
+      shortage_status,
+      shortage_reason,
+      userId: req.user._id
+    });
+
+    await logAudit(req, 'SUPPLY_ORDER_SHORTAGE_ACK', 'SupplyOrder', order._id, {
+      orderNo: order.orderNo,
+      transfer_note_number: order.transfer_note_number,
+      previous_shortage_status: previousStatus,
+      shortage_status: order.shortage_status,
+      shortage_reason: order.shortage_reason
+    });
+
+    const populated = await populateOrder(SupplyOrder.findById(order._id));
+    return successResponse(
+      res,
+      populated,
+      `Supply order shortage marked as ${order.shortage_status.replace(/_/g, ' ')}`
+    );
+  } catch (err) {
+    return errorResponse(res, err.message || 'Failed to acknowledge supply order shortage', err.statusCode || 400);
+  }
+};
+
 module.exports = {
   getSupplyOrders,
   getSupplyOrderById,
@@ -252,5 +327,6 @@ module.exports = {
   cancelSupplyOrder,
   previewDispatch,
   dispatchSupplyOrder,
-  confirmSupplyOrderReceipt
+  confirmSupplyOrderReceipt,
+  acknowledgeSupplyOrderShortage
 };

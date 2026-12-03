@@ -65,6 +65,9 @@ export const AuditLogPage = () => {
           <option value="STOCK_ADJUSTMENT">Stock Adjustments</option>
           <option value="STOCK_TRANSFER_DISPATCH">Transfer Dispatches</option>
           <option value="STOCK_TRANSFER_RECEIVE">Transfer Confirmations</option>
+          <option value="SUPPLY_ORDER_DISPATCH">Supply Order Dispatches</option>
+          <option value="SUPPLY_ORDER_RECEIVE">Supply Order Receipts</option>
+          <option value="SUPPLY_ORDER_SHORTAGE_ACK">Supply Order Shortage Acknowledgements</option>
           <option value="DISTRIBUTION_EXECUTE">Distributions Executed</option>
         </select>
       </div>

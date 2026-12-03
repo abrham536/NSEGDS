@@ -308,9 +308,22 @@ const dispatchSupplyOrder = async ({ orderId, items = null, userId }) => {
       }));
     }
 
+    const senderLocation = await Location.findById(order.toLocationId).session(session);
+    const officeCode = (senderLocation?.code || senderLocation?.name || 'OFFICE')
+      .toString()
+      .toUpperCase()
+      .trim()
+      .replace(/\s+/g, '-');
+    const dispatchDate = new Date();
+    const yyyy = String(dispatchDate.getFullYear());
+    const mm = String(dispatchDate.getMonth() + 1).padStart(2, '0');
+    const tnSeq = await Counter.getNextSequence(`TN-${officeCode}-${yyyy}-${mm}`, session);
+    const transferNoteNumber = `TN-${officeCode}-${yyyy}-${mm}-${String(tnSeq).padStart(4, '0')}`;
+
+    order.transfer_note_number = transferNoteNumber;
     order.status = 'dispatched';
     order.dispatchedBy = userId;
-    order.dispatchedAt = new Date();
+    order.dispatchedAt = dispatchDate;
     await order.save({ session });
 
     await session.commitTransaction();
@@ -323,7 +336,7 @@ const dispatchSupplyOrder = async ({ orderId, items = null, userId }) => {
       type: 'order_dispatched',
       refType: 'SupplyOrder',
       refId: order._id,
-      message: `Supply order ${order.orderNo} has been dispatched via FEFO and is in transit to your store.`
+      message: `Supply order ${order.orderNo} (Transfer Note: ${transferNoteNumber}) has been dispatched via FEFO and is in transit to your store.`
     });
 
     return order;
@@ -337,9 +350,17 @@ const dispatchSupplyOrder = async ({ orderId, items = null, userId }) => {
 
 /**
  * W2 Step 4 (BR-03, BR-04): Receiver Distributer confirms physical quantities received.
- * Any shortage is permanently recorded and notifies Requester & Approver Officers.
+ * Requires matching transfer_note_number; requires receipt_remark (>=10 chars) on shortage.
+ * Adds stock to receiver only now inside one transaction.
  */
-const confirmReceipt = async ({ orderId, receivedItems, shortageNote = '', userId }) => {
+const confirmReceipt = async ({
+  orderId,
+  transfer_note_number,
+  receivedItems,
+  receipt_remark = null,
+  shortageNote = '',
+  userId
+}) => {
   const session = await mongoose.startSession();
   session.startTransaction();
 
@@ -352,13 +373,25 @@ const confirmReceipt = async ({ orderId, receivedItems, shortageNote = '', userI
       throw new Error(`Cannot confirm receipt for order with status '${order.status}'`);
     }
 
+    const providedTN = String(transfer_note_number || '').trim().toUpperCase();
+    const expectedTN = String(order.transfer_note_number || '').trim().toUpperCase();
+    if (!providedTN) {
+      throw new Error('Transfer note number is required to confirm receipt');
+    }
+    if (!expectedTN || providedTN !== expectedTN) {
+      throw new Error('Transfer note number does not match this supply order');
+    }
+
     let hasShortage = false;
 
     for (const orderItem of order.items) {
       if (orderItem.quantitySent <= 0) continue;
 
-      const rec = receivedItems.find(r => r.goodsId.toString() === orderItem.goodsId.toString());
-      const qtyReceived = rec ? Number(rec.quantityReceived) : 0;
+      const rec = (receivedItems || []).find(r => r.goodsId.toString() === orderItem.goodsId.toString());
+      if (!rec) {
+        throw new Error('Received quantity must be provided for every dispatched item');
+      }
+      const qtyReceived = Number(rec.quantityReceived);
 
       if (!Number.isFinite(qtyReceived) || qtyReceived < 0) {
         throw new Error('Received quantity must be zero or positive');
@@ -392,7 +425,7 @@ const confirmReceipt = async ({ orderId, receivedItems, shortageNote = '', userI
             receivedDate: new Date(),
             refType: 'supply_order',
             refId: order._id,
-            reason: `Supply order receipt ${order.orderNo}`,
+            reason: `Supply order receipt ${order.orderNo} (${expectedTN})`,
             userId,
             session
           });
@@ -400,10 +433,16 @@ const confirmReceipt = async ({ orderId, receivedItems, shortageNote = '', userI
       }
     }
 
+    const remark = String(receipt_remark ?? shortageNote ?? '').trim();
+    if (hasShortage && remark.length < 10) {
+      throw new Error('A receipt remark of at least 10 characters is required when received quantity is less than sent quantity');
+    }
+
     order.status = hasShortage ? 'received_with_shortage' : 'received';
     order.receivedBy = userId;
     order.receivedAt = new Date();
-    if (shortageNote) order.shortageNote = shortageNote.trim();
+    order.receipt_remark = remark ? remark : null;
+    order.shortageNote = remark;
 
     await order.save({ session });
     await session.commitTransaction();
@@ -411,8 +450,8 @@ const confirmReceipt = async ({ orderId, receivedItems, shortageNote = '', userI
     // Notify Requester Officer and Approver Officer (Section 8)
     const notifyType = hasShortage ? 'order_shortage' : 'order_received';
     const notifyMsg = hasShortage
-      ? `Shortage reported on supply order ${order.orderNo}: received less than dispatched. ${order.shortageNote || ''}`.trim()
-      : `Supply order ${order.orderNo} receipt confirmed in full.`;
+      ? `Shortage reported on supply order ${order.orderNo} (${expectedTN}): ${remark}`
+      : `Supply order ${order.orderNo} (${expectedTN}) receipt confirmed in full.`;
 
     await Promise.all([
       notifyUsers({
@@ -446,6 +485,67 @@ const confirmReceipt = async ({ orderId, receivedItems, shortageNote = '', userI
   }
 };
 
+/**
+ * Approving Officer acknowledges a shortage (accepted | under_investigation) with required reason (>=10 chars).
+ * Notifies receiver Distributer and requester Officer.
+ */
+const acknowledgeShortage = async ({ orderId, shortage_status, shortage_reason, userId }) => {
+  const order = await SupplyOrder.findById(orderId);
+  if (!order) {
+    throw new Error('Supply order not found');
+  }
+  if (order.status !== 'received_with_shortage') {
+    throw new Error(`Shortage acknowledgement is only allowed for orders with status 'received_with_shortage' (current: '${order.status}')`);
+  }
+  if (!order.decidedBy || order.decidedBy.toString() !== userId.toString()) {
+    const err = new Error('Only the approving Officer of this supply order may acknowledge its shortage');
+    err.statusCode = 403;
+    throw err;
+  }
+  if (!['accepted', 'under_investigation'].includes(shortage_status)) {
+    throw new Error('Shortage status must be accepted or under_investigation');
+  }
+  const cleanReason = String(shortage_reason || '').trim();
+  if (cleanReason.length < 10) {
+    throw new Error('Shortage reason must be at least 10 characters');
+  }
+
+  const previousStatus = order.shortage_status;
+  order.shortage_status = shortage_status;
+  order.shortage_reason = cleanReason;
+  order.shortageAcknowledgedBy = userId;
+  order.shortageAcknowledgedAt = new Date();
+  await order.save();
+
+  const statusLabel = shortage_status === 'accepted' ? 'Accepted' : 'Under Investigation';
+  const msg = `Shortage on supply order ${order.orderNo} (${order.transfer_note_number || 'N/A'}) marked as ${statusLabel}: ${cleanReason}`;
+
+  await Promise.all([
+    notifyUsers({
+      userIds: [order.receivedBy].filter(Boolean),
+      locationId: order.fromLocationId,
+      roles: ['distributer'],
+      category: shortage_status === 'under_investigation' ? 'alert' : 'workflow',
+      type: 'order_shortage_acknowledged',
+      refType: 'SupplyOrder',
+      refId: order._id,
+      message: msg
+    }),
+    notifyUsers({
+      userIds: [order.requestedBy].filter(Boolean),
+      locationId: order.fromLocationId,
+      roles: ['woreda_officer', 'kebele_officer'],
+      category: shortage_status === 'under_investigation' ? 'alert' : 'workflow',
+      type: 'order_shortage_acknowledged',
+      refType: 'SupplyOrder',
+      refId: order._id,
+      message: msg
+    })
+  ]);
+
+  return { order, previousStatus };
+};
+
 module.exports = {
   getAvailableStockMap,
   createSupplyOrder,
@@ -453,5 +553,6 @@ module.exports = {
   cancelSupplyOrder,
   previewDispatch,
   dispatchSupplyOrder,
-  confirmReceipt
+  confirmReceipt,
+  acknowledgeShortage
 };
