@@ -4,24 +4,34 @@ const Counter = require('../models/Counter');
 const { successResponse, errorResponse } = require('../utils/response');
 const { getAccessibleLocationIds, canAccessLocation } = require('../utils/locationScope');
 const { logAudit } = require('../middleware/audit');
+const { notifyUsers } = require('../utils/notify');
 const { escapeRegex, STRICT_10_DIGIT_PHONE_REGEX } = require('../validators/common');
 
-/**
- * Canonical alphanumeric ID key (strips spaces, dashes, slashes) to block formatting bypasses
- * like "1234-5678-9012" vs "123456789012".
- */
 const normalizeIdKey = (idValue) => String(idValue || '').replace(/[^A-Z0-9]/gi, '').toUpperCase();
 
+const computeAgeFromDob = (dob, fallbackAge = 0) => {
+  if (!dob) return Number(fallbackAge || 0);
+  const birth = new Date(dob);
+  if (Number.isNaN(birth.getTime())) return Number(fallbackAge || 0);
+  const now = new Date();
+  let age = now.getFullYear() - birth.getFullYear();
+  const m = now.getMonth() - birth.getMonth();
+  if (m < 0 || (m === 0 && now.getDate() < birth.getDate())) {
+    age--;
+  }
+  return Math.max(0, age);
+};
+
 /**
- * Helper to check whether any ID (Fayda or Kebele ID or Dependent ID)
- * exists anywhere in the North Shewa Zone system.
+ * BR-08: Checks system-wide ID uniqueness across household heads and ACTIVE family members.
+ * Removed members (e.g. marriage/left) are excluded so they can join another household.
  */
 const checkGlobalIdCollision = async (idValue, excludeHouseholdId = null) => {
   if (!idValue) return null;
   const cleanId = idValue.trim().toUpperCase();
   const normId = normalizeIdKey(idValue);
 
-  // 1. Check if ID matches any Household Head faydaId, idNumber, or normalizedId
+  // 1. Check Household Head IDs
   const headMatch = await Beneficiary.findOne({
     _id: { $ne: excludeHouseholdId },
     $or: [
@@ -43,32 +53,37 @@ const checkGlobalIdCollision = async (idValue, excludeHouseholdId = null) => {
     };
   }
 
-  // 2. Check if ID matches any Dependent in any familyMembers[]
+  // 2. Check ACTIVE family members across all households
   const depOrConditions = [{ 'familyMembers.faydaOrBirthId': cleanId }];
   if (normId && normId !== cleanId) {
     const spacedRegex = new RegExp(`^${normId.split('').join('[^A-Z0-9]*')}$`, 'i');
     depOrConditions.push({ 'familyMembers.faydaOrBirthId': spacedRegex });
   }
 
-  const depMatch = await Beneficiary.findOne({
+  const depMatches = await Beneficiary.find({
     _id: { $ne: excludeHouseholdId },
     $or: depOrConditions
   }).populate('kebeleId woredaId');
 
-  if (depMatch) {
-    const member = depMatch.familyMembers.find(
-      m => m.faydaOrBirthId && normalizeIdKey(m.faydaOrBirthId) === normId
+  for (const depMatch of depMatches) {
+    const activeMember = (depMatch.familyMembers || []).find(
+      m =>
+        m.status !== 'removed' &&
+        m.faydaOrBirthId &&
+        normalizeIdKey(m.faydaOrBirthId) === normId
     );
-    return {
-      type: 'DEPENDENT_COLLISION',
-      id: cleanId,
-      memberName: member ? member.name : 'Registered Dependent',
-      headName: depMatch.headName,
-      rationCardId: depMatch.rationCardId,
-      kebeleName: depMatch.kebeleId ? depMatch.kebeleId.name : 'Unknown Kebele',
-      kebeleCode: depMatch.kebeleId ? depMatch.kebeleId.code : 'Unknown',
-      woredaName: depMatch.woredaId ? depMatch.woredaId.name : 'Unknown Woreda'
-    };
+    if (activeMember) {
+      return {
+        type: 'DEPENDENT_COLLISION',
+        id: cleanId,
+        memberName: activeMember.name,
+        headName: depMatch.headName,
+        rationCardId: depMatch.rationCardId,
+        kebeleName: depMatch.kebeleId ? depMatch.kebeleId.name : 'Unknown Kebele',
+        kebeleCode: depMatch.kebeleId ? depMatch.kebeleId.code : 'Unknown',
+        woredaName: depMatch.woredaId ? depMatch.woredaId.name : 'Unknown Woreda'
+      };
+    }
   }
 
   return null;
@@ -79,18 +94,22 @@ const getBeneficiaries = async (req, res) => {
     const { kebeleId, woredaId, status, search, got } = req.query;
     const filter = {};
 
+    const accessible = await getAccessibleLocationIds(req.user);
     if (kebeleId) {
+      if (accessible && !accessible.some(id => id.toString() === kebeleId.toString())) {
+        return errorResponse(res, 'Access denied for this Kebele households', 403);
+      }
       filter.kebeleId = kebeleId;
     } else if (woredaId) {
-      filter.woredaId = woredaId;
-    } else {
-      const accessible = await getAccessibleLocationIds(req.user);
-      if (accessible) {
-        filter.$or = [
-          { kebeleId: { $in: accessible } },
-          { woredaId: { $in: accessible } }
-        ];
+      if (accessible && !accessible.some(id => id.toString() === woredaId.toString())) {
+        return errorResponse(res, 'Access denied for this Woreda households', 403);
       }
+      filter.woredaId = woredaId;
+    } else if (accessible) {
+      filter.$or = [
+        { kebeleId: { $in: accessible } },
+        { woredaId: { $in: accessible } }
+      ];
     }
 
     if (status) filter.status = status;
@@ -98,13 +117,19 @@ const getBeneficiaries = async (req, res) => {
 
     if (search) {
       const searchRegex = new RegExp(escapeRegex(search.trim()), 'i');
-      filter.$or = [
+      const searchCond = [
         { headName: searchRegex },
         { faydaId: searchRegex },
         { idNumber: searchRegex },
         { rationCardId: searchRegex },
         { phone: searchRegex }
       ];
+      if (filter.$or) {
+        filter.$and = [{ $or: filter.$or }, { $or: searchCond }];
+        delete filter.$or;
+      } else {
+        filter.$or = searchCond;
+      }
     }
 
     const beneficiaries = await Beneficiary.find(filter)
@@ -132,7 +157,10 @@ const getBeneficiaryById = async (req, res) => {
       return errorResponse(res, 'Beneficiary not found', 404);
     }
 
-    const allowed = await canAccessLocation(req.user, [beneficiary.kebeleId?._id || beneficiary.kebeleId, beneficiary.woredaId?._id || beneficiary.woredaId]);
+    const allowed = await canAccessLocation(req.user, [
+      beneficiary.kebeleId?._id || beneficiary.kebeleId,
+      beneficiary.woredaId?._id || beneficiary.woredaId
+    ]);
     if (!allowed) {
       return errorResponse(res, 'Access denied for this household record', 403);
     }
@@ -156,8 +184,8 @@ const checkIdAvailability = async (req, res) => {
     if (collision) {
       const msg =
         collision.type === 'HEAD_COLLISION'
-          ? `National ID (${collision.id}) is already registered as Household Head to "${collision.headName}" [Ration ID: ${collision.rationCardId || 'N/A'}] in ${collision.kebeleName} (${collision.kebeleCode}), Woreda: ${collision.woredaName}.`
-          : `National/Birth ID (${collision.id}) is already registered as a dependent ("${collision.memberName}") under Household Head "${collision.headName}" [Ration ID: ${collision.rationCardId || 'N/A'}] in ${collision.kebeleName} (${collision.kebeleCode}), Woreda: ${collision.woredaName}.`;
+          ? `ID (${collision.id}) is already registered as Household Head to "${collision.headName}" [Ration ID: ${collision.rationCardId || 'N/A'}] in ${collision.kebeleName} (${collision.kebeleCode}), Woreda: ${collision.woredaName}.`
+          : `ID (${collision.id}) is already active as a dependent ("${collision.memberName}") under Household Head "${collision.headName}" [Ration ID: ${collision.rationCardId || 'N/A'}] in ${collision.kebeleName} (${collision.kebeleCode}), Woreda: ${collision.woredaName}.`;
 
       return successResponse(res, {
         available: false,
@@ -172,6 +200,9 @@ const checkIdAvailability = async (req, res) => {
   }
 };
 
+/**
+ * W3 Step 1: Kebele Officer registers household -> status starts as 'registered', notifies Woreda Officer.
+ */
 const registerBeneficiary = async (req, res) => {
   try {
     const {
@@ -185,11 +216,12 @@ const registerBeneficiary = async (req, res) => {
       got,
       houseNumber,
       address,
-      kebeleId,
+      kebeleId: bodyKebeleId,
       familyMembers = []
     } = req.body;
 
-    // Use faydaId if provided, else fall back to idNumber
+    const callerKebeleId = req.user?.locationId ? (req.user.locationId._id || req.user.locationId) : null;
+    const kebeleId = bodyKebeleId || callerKebeleId;
     const primaryFayda = (faydaId || idNumber || '').trim();
 
     if (!headName || !gender || !primaryFayda || !phone || !kebeleId) {
@@ -201,8 +233,6 @@ const registerBeneficiary = async (req, res) => {
     }
 
     const isFayda = idType !== 'kebele';
-
-    // Strict 16-digit numeric format for National ID (Fayda) or any purely numeric ID
     if (isFayda && !/^\d{16}$/.test(primaryFayda)) {
       return errorResponse(
         res,
@@ -218,8 +248,8 @@ const registerBeneficiary = async (req, res) => {
       );
     }
 
-    const cleanPhoneInput = phone.trim();
-    if (!STRICT_10_DIGIT_PHONE_REGEX.test(cleanPhoneInput)) {
+    const cleanPhone = phone.trim();
+    if (!STRICT_10_DIGIT_PHONE_REGEX.test(cleanPhone)) {
       return errorResponse(
         res,
         'Household phone number must be exactly 10 numeric digits starting with 09 or 07 (e.g. 0911223344).',
@@ -227,7 +257,7 @@ const registerBeneficiary = async (req, res) => {
       );
     }
 
-    // 1. Check Global Uniqueness for Household Head
+    // 1. System-wide Unique ID check (BR-08)
     const headCollision = await checkGlobalIdCollision(primaryFayda);
     if (headCollision) {
       await logAudit(req, 'FRAUD_DUPLICATE_HEAD_BLOCKED', 'Beneficiary', null, {
@@ -238,14 +268,13 @@ const registerBeneficiary = async (req, res) => {
 
       return errorResponse(
         res,
-        `Duplicate registration blocked: Fayda ID ${primaryFayda} is already active in ${headCollision.kebeleName} (${headCollision.kebeleCode}), Woreda: ${headCollision.woredaName} under Household Head "${headCollision.headName}".`,
+        `Duplicate registration blocked: ID ${primaryFayda} is already active in ${headCollision.kebeleName} (${headCollision.kebeleCode}), Woreda: ${headCollision.woredaName} under Household Head "${headCollision.headName}".`,
         409
       );
     }
 
-    // 2. Validate Dependents and ensure none collide internally or globally
-    const seenDepIds = new Set();
-    seenDepIds.add(normalizeIdKey(primaryFayda));
+    // 2. Validate Family Members (optional member ID, unique across system if provided)
+    const seenDepIds = new Set([normalizeIdKey(primaryFayda)]);
     const sanitizedFamilyMembers = [];
 
     for (let i = 0; i < familyMembers.length; i++) {
@@ -254,9 +283,17 @@ const registerBeneficiary = async (req, res) => {
         return errorResponse(res, `Dependent #${i + 1} requires a valid name.`, 400);
       }
 
-      if (dep.idExempt) {
-        const depAge = Number(dep.age || 0);
+      const depAge = computeAgeFromDob(dep.dateOfBirth, dep.age);
+
+      if (dep.idExempt || !dep.faydaOrBirthId) {
         const exemptReason = dep.idExemptReason || (depAge < 18 ? 'UNDERAGE_NO_ID' : '');
+        if (dep.idExempt === false && !dep.faydaOrBirthId) {
+          return errorResponse(
+            res,
+            `Dependent #${i + 1} requires a Fayda / Birth Certificate ID (or mark as underage/special-case ID exempt).`,
+            400
+          );
+        }
         if (!exemptReason) {
           return errorResponse(
             res,
@@ -268,20 +305,15 @@ const registerBeneficiary = async (req, res) => {
           name: dep.name.trim(),
           relationship: dep.relationship || 'Child',
           age: depAge,
+          dateOfBirth: dep.dateOfBirth || null,
           gender: dep.gender || 'male',
           idExempt: true,
-          idExemptReason: exemptReason
+          idExemptReason: exemptReason,
+          status: 'active'
         });
         continue;
       }
 
-      if (!dep.faydaOrBirthId) {
-        return errorResponse(
-          res,
-          `Dependent #${i + 1} requires a Fayda / Birth Certificate ID (or mark as underage/special-case ID exempt).`,
-          400
-        );
-      }
       const cleanDepId = dep.faydaOrBirthId.trim().toUpperCase();
       const normDepId = normalizeIdKey(cleanDepId);
 
@@ -294,7 +326,6 @@ const registerBeneficiary = async (req, res) => {
       }
       seenDepIds.add(normDepId);
 
-      // Check against whole North Shewa database
       const depCollision = await checkGlobalIdCollision(cleanDepId);
       if (depCollision) {
         await logAudit(req, 'FRAUD_DUPLICATE_DEPENDENT_BLOCKED', 'Beneficiary', null, {
@@ -314,78 +345,64 @@ const registerBeneficiary = async (req, res) => {
         name: dep.name.trim(),
         relationship: dep.relationship || 'Child',
         faydaOrBirthId: cleanDepId,
-        age: Number(dep.age || 0),
+        age: depAge,
+        dateOfBirth: dep.dateOfBirth || null,
         gender: dep.gender || 'male',
         idExempt: false,
-        idExemptReason: ''
+        idExemptReason: '',
+        status: 'active'
       });
     }
 
-    // Resolve Kebele and parent Woreda
+    // 3. Resolve Kebele & verify caller belongs to this Kebele
     const kebele = await Location.findById(kebeleId);
     if (!kebele || kebele.type !== 'kebele') {
       return errorResponse(res, 'Invalid Kebele office selected', 400);
     }
-    const canRegister = await canAccessLocation(req.user, kebele._id);
-    if (!canRegister) {
-      return errorResponse(res, 'Access denied: cannot register households outside your Kebele office', 403);
+    if (!callerKebeleId || callerKebeleId.toString() !== kebele._id.toString()) {
+      return errorResponse(res, 'Access denied: Kebele Officer can only register households in their own Kebele', 403);
     }
     const woredaId = kebele.parentId;
 
-    // Zone-wide cross-Kebele/Woreda identity check (blocks paper-ID switching across offices)
-    const cleanPhone = phone.replace(/[\s-]+/g, '').trim();
-    const zoneNamePhoneMatch = await Beneficiary.findOne({
+    // 4. BR-08 Soft Warning: Matching headName + phone in the same Kebele gives a warning, allowed
+    const sameKebeleMatch = await Beneficiary.findOne({
+      kebeleId: kebele._id,
       headName: new RegExp(`^${escapeRegex(headName.trim())}$`, 'i'),
       phone: cleanPhone
-    }).populate('kebeleId woredaId');
+    });
+    const phoneMatch = !sameKebeleMatch
+      ? await Beneficiary.findOne({ kebeleId: kebele._id, phone: cleanPhone })
+      : null;
 
-    if (zoneNamePhoneMatch) {
-      const existingKebeleName = zoneNamePhoneMatch.kebeleId ? zoneNamePhoneMatch.kebeleId.name : 'Unknown Kebele';
-      const existingWoredaName = zoneNamePhoneMatch.woredaId ? zoneNamePhoneMatch.woredaId.name : 'Unknown Woreda';
-      await logAudit(req, 'FRAUD_DUPLICATE_HOUSEHOLD_BLOCKED', 'Beneficiary', zoneNamePhoneMatch._id, {
-        attemptedName: headName.trim(),
-        attemptedPhone: cleanPhone,
-        attemptedKebele: kebele.name,
-        existingKebele: existingKebeleName,
-        existingWoreda: existingWoredaName
-      });
-
-      return errorResponse(
-        res,
-        `Duplicate household blocked: "${headName.trim()}" with phone ${cleanPhone} is already registered in ${existingKebeleName}, Woreda: ${existingWoredaName} [Ration ID: ${zoneNamePhoneMatch.rationCardId || 'N/A'}]. Use Inter-Kebele Transfer instead of re-registering.`,
-        409
-      );
+    let warning = null;
+    if (sameKebeleMatch) {
+      warning = `Warning: A household with matching name "${sameKebeleMatch.headName}" and phone "${cleanPhone}" is already registered in ${kebele.name} (Ration ID: ${sameKebeleMatch.rationCardId}).`;
+    } else if (phoneMatch) {
+      warning = `Warning: Phone number "${cleanPhone}" is already associated with household "${phoneMatch.headName}" in ${kebele.name}.`;
     }
 
-    const calculatedFamilySize = (familyMembers && familyMembers.length > 0)
-      ? (1 + familyMembers.length)
+    const activeMembers = sanitizedFamilyMembers.filter(m => m.status !== 'removed');
+    const calculatedFamilySize = activeMembers.length > 0
+      ? 1 + activeMembers.length
       : (Number(req.body.familySize) || 1);
 
     if (
-      familyMembers &&
-      familyMembers.length > 0 &&
+      activeMembers.length > 0 &&
       req.body.familySize !== undefined &&
-      Number(req.body.familySize) !== 1 + familyMembers.length
+      Number(req.body.familySize) !== 1 + activeMembers.length
     ) {
       return errorResponse(
         res,
-        `Family size (${req.body.familySize}) must equal 1 + number of dependents (${1 + familyMembers.length})`,
+        `Family size (${req.body.familySize}) must equal 1 + number of active members (${1 + activeMembers.length})`,
         400
       );
     }
 
-    // Soft duplicate check: phone already used by another household across North Shewa Zone
-    const phoneMatch = await Beneficiary.findOne({ phone: cleanPhone }).populate('kebeleId woredaId');
-    const warning = phoneMatch
-      ? `Warning: Phone number '${cleanPhone}' is already associated with household '${phoneMatch.headName}' in ${phoneMatch.kebeleId?.name || 'another Kebele'}.`
-      : null;
-
-    // Generate Hierarchical Unique Household Ration ID (e.g. NSZ-W01-K04-000125)
     const kebeleCode = kebele.code.replace(/[^A-Z0-9-]/gi, '').toUpperCase();
-    const counterKey = `RATION-${kebeleCode}`;
-    const seq = await Counter.getNextSequence(counterKey);
+    const seq = await Counter.getNextSequence(`RATION-${kebeleCode}`);
     const rationCardId = `${kebeleCode}-${String(seq).padStart(6, '0')}`;
 
+    // W3 Step 1 & BR-11: New household starts as 'registered' — must be verified by Woreda Officer
     const beneficiary = await Beneficiary.create({
       rationCardId,
       faydaId: primaryFayda,
@@ -399,23 +416,35 @@ const registerBeneficiary = async (req, res) => {
       got: got || (kebele.gots && kebele.gots[0]) || 'Got 01',
       houseNumber: houseNumber ? houseNumber.trim() : '',
       address: address ? address.trim() : '',
-      kebeleId,
+      kebeleId: kebele._id,
       woredaId,
       familyMembers: sanitizedFamilyMembers,
       familySize: calculatedFamilySize,
-      status: 'verified', // Verified on registration by Kebele Officer
+      status: 'registered',
       registeredBy: req.user._id,
-      verifiedBy: req.user._id,
-      verifiedAt: new Date()
+      verifiedBy: null,
+      verifiedAt: null
     });
 
-    // Increment Kebele location counters
-    await Location.findByIdAndUpdate(kebeleId, {
+    await Location.findByIdAndUpdate(kebele._id, {
       $inc: { householdCount: 1, population: calculatedFamilySize }
     });
     if (woredaId) {
       await Location.findByIdAndUpdate(woredaId, {
         $inc: { householdCount: 1, population: calculatedFamilySize }
+      });
+    }
+
+    // Notify Woreda Officer for verification (Section 8)
+    if (woredaId) {
+      await notifyUsers({
+        locationId: woredaId,
+        roles: ['woreda_officer'],
+        category: 'workflow',
+        type: 'household_registered',
+        refType: 'Beneficiary',
+        refId: beneficiary._id,
+        message: `New household "${beneficiary.headName}" (${beneficiary.rationCardId}) registered in ${kebele.name} and awaiting Woreda verification.`
       });
     }
 
@@ -430,7 +459,7 @@ const registerBeneficiary = async (req, res) => {
     return successResponse(
       res,
       { beneficiary, warning },
-      'Household successfully registered with Unique Ration ID',
+      'Household registered and submitted to Woreda Officer for verification',
       201
     );
   } catch (err) {
@@ -438,6 +467,64 @@ const registerBeneficiary = async (req, res) => {
   }
 };
 
+/**
+ * W3 Step 3: Kebele Officer corrects a returned household registration and resubmits -> 'registered'.
+ */
+const resubmitBeneficiary = async (req, res) => {
+  try {
+    const beneficiary = await Beneficiary.findById(req.params.id);
+    if (!beneficiary) {
+      return errorResponse(res, 'Household not found', 404);
+    }
+
+    const canModify = await canAccessLocation(req.user, beneficiary.kebeleId);
+    if (!canModify) {
+      return errorResponse(res, 'Access denied for this household record', 403);
+    }
+
+    if (beneficiary.status !== 'returned') {
+      return errorResponse(res, `Only 'returned' households can be resubmitted (current: ${beneficiary.status})`, 400);
+    }
+
+    const { headName, phone, got, houseNumber, address, maritalStatus } = req.body;
+    if (headName) beneficiary.headName = headName.trim();
+    if (phone) beneficiary.phone = phone.trim();
+    if (got) beneficiary.got = got.trim();
+    if (houseNumber !== undefined) beneficiary.houseNumber = houseNumber.trim();
+    if (address !== undefined) beneficiary.address = address.trim();
+    if (maritalStatus) beneficiary.maritalStatus = maritalStatus;
+
+    beneficiary.status = 'registered';
+    beneficiary.returnReason = '';
+    await beneficiary.save();
+
+    if (beneficiary.woredaId) {
+      await notifyUsers({
+        locationId: beneficiary.woredaId,
+        roles: ['woreda_officer'],
+        category: 'workflow',
+        type: 'household_registered',
+        refType: 'Beneficiary',
+        refId: beneficiary._id,
+        message: `Household "${beneficiary.headName}" (${beneficiary.rationCardId}) was corrected by Kebele Officer and resubmitted for verification.`
+      });
+    }
+
+    await logAudit(req, 'BENEFICIARY_RESUBMIT', 'Beneficiary', beneficiary._id, {
+      rationCardId: beneficiary.rationCardId
+    });
+
+    return successResponse(res, beneficiary, 'Household corrected and resubmitted for Woreda verification');
+  } catch (err) {
+    return errorResponse(res, err.message || 'Failed to resubmit household', 500);
+  }
+};
+
+/**
+ * Section 4.4 & Defense Plan Section 2:
+ * - Adding a member to a verified household sends it back to 'registered' for Woreda re-verification.
+ * - Removing a member applies immediately without triggering re-verification.
+ */
 const updateFamilyMembers = async (req, res) => {
   try {
     const { id } = req.params;
@@ -448,26 +535,50 @@ const updateFamilyMembers = async (req, res) => {
       return errorResponse(res, 'Household not found', 404);
     }
 
-    const canModify = await canAccessLocation(req.user, [beneficiary.kebeleId, beneficiary.woredaId]);
+    const canModify = await canAccessLocation(req.user, beneficiary.kebeleId);
     if (!canModify) {
       return errorResponse(res, 'Access denied for this household record', 403);
     }
 
     const primaryFayda = beneficiary.faydaId || beneficiary.idNumber;
-    const seenDepIds = new Set();
-    seenDepIds.add(normalizeIdKey(primaryFayda));
+    const seenDepIds = new Set([normalizeIdKey(primaryFayda)]);
     const sanitizedFamilyMembers = [];
 
-    // Check each updated dependent ID
     for (let i = 0; i < familyMembers.length; i++) {
       const dep = familyMembers[i];
       if (!dep.name) {
         return errorResponse(res, `Dependent #${i + 1} requires a valid name.`, 400);
       }
 
-      if (dep.idExempt) {
-        const depAge = Number(dep.age || 0);
+      const memberStatus = dep.status === 'removed' ? 'removed' : 'active';
+      const depAge = computeAgeFromDob(dep.dateOfBirth, dep.age);
+
+      if (memberStatus === 'removed') {
+        sanitizedFamilyMembers.push({
+          name: dep.name.trim(),
+          relationship: dep.relationship || 'Child',
+          faydaOrBirthId: dep.faydaOrBirthId ? dep.faydaOrBirthId.trim().toUpperCase() : undefined,
+          age: depAge,
+          dateOfBirth: dep.dateOfBirth || null,
+          gender: dep.gender || 'male',
+          idExempt: !!dep.idExempt,
+          idExemptReason: dep.idExemptReason || '',
+          status: 'removed',
+          removedReason: dep.removedReason || 'Removed',
+          removedAt: dep.removedAt || new Date()
+        });
+        continue;
+      }
+
+      if (dep.idExempt || !dep.faydaOrBirthId) {
         const exemptReason = dep.idExemptReason || (depAge < 18 ? 'UNDERAGE_NO_ID' : '');
+        if (!dep.idExempt && !dep.faydaOrBirthId) {
+          return errorResponse(
+            res,
+            `Dependent #${i + 1} requires a Fayda / Birth Certificate ID (or mark as underage/special-case ID exempt).`,
+            400
+          );
+        }
         if (!exemptReason) {
           return errorResponse(
             res,
@@ -479,29 +590,20 @@ const updateFamilyMembers = async (req, res) => {
           name: dep.name.trim(),
           relationship: dep.relationship || 'Child',
           age: depAge,
+          dateOfBirth: dep.dateOfBirth || null,
           gender: dep.gender || 'male',
           idExempt: true,
-          idExemptReason: exemptReason
+          idExemptReason: exemptReason,
+          status: 'active'
         });
         continue;
       }
 
-      if (!dep.faydaOrBirthId) {
-        return errorResponse(
-          res,
-          `Dependent #${i + 1} requires a Fayda / Birth Certificate ID (or mark as underage/special-case ID exempt).`,
-          400
-        );
-      }
       const cleanDepId = dep.faydaOrBirthId.trim().toUpperCase();
       const normDepId = normalizeIdKey(cleanDepId);
 
       if (seenDepIds.has(normDepId)) {
-        return errorResponse(
-          res,
-          `Duplicate ID ${cleanDepId} within the household members list.`,
-          400
-        );
+        return errorResponse(res, `Duplicate ID ${cleanDepId} within the household members list.`, 400);
       }
       seenDepIds.add(normDepId);
 
@@ -518,16 +620,23 @@ const updateFamilyMembers = async (req, res) => {
         name: dep.name.trim(),
         relationship: dep.relationship || 'Child',
         faydaOrBirthId: cleanDepId,
-        age: Number(dep.age || 0),
+        age: depAge,
+        dateOfBirth: dep.dateOfBirth || null,
         gender: dep.gender || 'male',
         idExempt: false,
-        idExemptReason: ''
+        idExemptReason: '',
+        status: 'active'
       });
     }
 
+    const oldActiveCount = (beneficiary.familyMembers || []).filter(m => m.status !== 'removed').length;
+    const newActiveCount = sanitizedFamilyMembers.filter(m => m.status !== 'removed').length;
     const oldFamilySize = beneficiary.familySize;
-    const newFamilySize = 1 + sanitizedFamilyMembers.length;
+    const newFamilySize = 1 + newActiveCount;
     const diff = newFamilySize - oldFamilySize;
+
+    const memberAdded = newActiveCount > oldActiveCount;
+    let triggeredReverification = false;
 
     beneficiary.familyMembers = sanitizedFamilyMembers;
     beneficiary.familySize = newFamilySize;
@@ -536,26 +645,204 @@ const updateFamilyMembers = async (req, res) => {
     if (got) beneficiary.got = got.trim();
     if (houseNumber !== undefined) beneficiary.houseNumber = houseNumber.trim();
 
+    if (memberAdded && beneficiary.status === 'verified') {
+      beneficiary.status = 'registered';
+      beneficiary.verifiedBy = null;
+      beneficiary.verifiedAt = null;
+      triggeredReverification = true;
+    }
+
     await beneficiary.save();
 
-    // Adjust population counter
     if (diff !== 0) {
       await Location.findByIdAndUpdate(beneficiary.kebeleId, { $inc: { population: diff } });
       await Location.findByIdAndUpdate(beneficiary.woredaId, { $inc: { population: diff } });
     }
 
+    if (triggeredReverification && beneficiary.woredaId) {
+      await notifyUsers({
+        locationId: beneficiary.woredaId,
+        roles: ['woreda_officer'],
+        category: 'workflow',
+        type: 'household_registered',
+        refType: 'Beneficiary',
+        refId: beneficiary._id,
+        message: `Household "${beneficiary.headName}" (${beneficiary.rationCardId}) added a family member and requires Woreda re-verification.`
+      });
+    }
+
     await logAudit(req, 'BENEFICIARY_FAMILY_UPDATE', 'Beneficiary', beneficiary._id, {
       rationCardId: beneficiary.rationCardId,
       oldFamilySize,
-      newFamilySize
+      newFamilySize,
+      triggeredReverification
     });
 
-    return successResponse(res, beneficiary, 'Household family members and status updated successfully');
+    return successResponse(
+      res,
+      beneficiary,
+      triggeredReverification
+        ? 'Member added: household returned to Registered status for Woreda re-verification'
+        : 'Household family members updated successfully'
+    );
   } catch (err) {
     return errorResponse(res, err.message || 'Failed to update family members', 500);
   }
 };
 
+/**
+ * Real-life case: Death or Marriage/Member Leaves -> mark member removed with reason, applies immediately.
+ */
+const removeFamilyMember = async (req, res) => {
+  try {
+    const { id, memberId } = req.params;
+    const { reason } = req.body;
+
+    const beneficiary = await Beneficiary.findById(id);
+    if (!beneficiary) {
+      return errorResponse(res, 'Household not found', 404);
+    }
+
+    const canModify = await canAccessLocation(req.user, beneficiary.kebeleId);
+    if (!canModify) {
+      return errorResponse(res, 'Access denied for this household record', 403);
+    }
+
+    const member = (beneficiary.familyMembers || []).find(
+      m => m._id && m._id.toString() === memberId.toString()
+    );
+    if (!member) {
+      return errorResponse(res, 'Family member not found in this household', 404);
+    }
+    if (member.status === 'removed') {
+      return errorResponse(res, 'Family member has already been removed', 400);
+    }
+
+    member.status = 'removed';
+    member.removedReason = reason.trim();
+    member.removedAt = new Date();
+
+    const oldFamilySize = beneficiary.familySize;
+    const activeMembers = beneficiary.familyMembers.filter(m => m.status !== 'removed');
+    beneficiary.familySize = 1 + activeMembers.length;
+    const diff = beneficiary.familySize - oldFamilySize;
+
+    await beneficiary.save();
+
+    if (diff !== 0) {
+      await Location.findByIdAndUpdate(beneficiary.kebeleId, { $inc: { population: diff } });
+      await Location.findByIdAndUpdate(beneficiary.woredaId, { $inc: { population: diff } });
+    }
+
+    await logAudit(req, 'BENEFICIARY_MEMBER_REMOVED', 'Beneficiary', beneficiary._id, {
+      rationCardId: beneficiary.rationCardId,
+      memberName: member.name,
+      reason: member.removedReason,
+      newFamilySize: beneficiary.familySize
+    });
+
+    return successResponse(res, beneficiary, `Member "${member.name}" removed (${member.removedReason}). Applies immediately.`);
+  } catch (err) {
+    return errorResponse(res, err.message || 'Failed to remove family member', 500);
+  }
+};
+
+/**
+ * Real-life case: Head of household dies -> reassign head to an existing active adult member, triggers re-verification.
+ */
+const reassignHead = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { newHeadMemberId, reason = 'Head of household deceased', newHeadIdNumber, idType } = req.body;
+
+    const beneficiary = await Beneficiary.findById(id);
+    if (!beneficiary) {
+      return errorResponse(res, 'Household not found', 404);
+    }
+
+    const canModify = await canAccessLocation(req.user, beneficiary.kebeleId);
+    if (!canModify) {
+      return errorResponse(res, 'Access denied for this household record', 403);
+    }
+
+    const newHead = (beneficiary.familyMembers || []).find(
+      m => m._id && m._id.toString() === newHeadMemberId.toString() && m.status !== 'removed'
+    );
+    if (!newHead) {
+      return errorResponse(res, 'Selected active household member not found', 404);
+    }
+
+    const age = computeAgeFromDob(newHead.dateOfBirth, newHead.age);
+    if (age < 18) {
+      return errorResponse(res, 'New household head must be an adult (18 years or older)', 400);
+    }
+
+    const candidateId = (newHeadIdNumber || newHead.faydaOrBirthId || '').trim().toUpperCase();
+    if (!candidateId) {
+      return errorResponse(res, 'A valid ID number is required for the new household head', 400);
+    }
+
+    const collision = await checkGlobalIdCollision(candidateId, beneficiary._id);
+    if (collision) {
+      return errorResponse(res, `ID ${candidateId} is already active in another household`, 409);
+    }
+
+    const oldHeadName = beneficiary.headName;
+    beneficiary.headName = newHead.name;
+    beneficiary.gender = newHead.gender || beneficiary.gender;
+    beneficiary.idType = idType || (/^\d{16}$/.test(candidateId) ? 'fayda' : 'kebele');
+    beneficiary.faydaId = candidateId;
+    beneficiary.idNumber = candidateId;
+    beneficiary.normalizedId = normalizeIdKey(candidateId);
+
+    // Mark promoted member entry as removed from dependents list so they are not double-counted
+    newHead.status = 'removed';
+    newHead.removedReason = `Promoted to household head (${reason})`;
+    newHead.removedAt = new Date();
+
+    const oldSize = beneficiary.familySize;
+    const remainingActive = beneficiary.familyMembers.filter(m => m.status !== 'removed');
+    beneficiary.familySize = 1 + remainingActive.length;
+    const diff = beneficiary.familySize - oldSize;
+
+    // Trigger Woreda re-verification
+    beneficiary.status = 'registered';
+    beneficiary.verifiedBy = null;
+    beneficiary.verifiedAt = null;
+    await beneficiary.save();
+
+    if (diff !== 0) {
+      await Location.findByIdAndUpdate(beneficiary.kebeleId, { $inc: { population: diff } });
+      await Location.findByIdAndUpdate(beneficiary.woredaId, { $inc: { population: diff } });
+    }
+
+    if (beneficiary.woredaId) {
+      await notifyUsers({
+        locationId: beneficiary.woredaId,
+        roles: ['woreda_officer'],
+        category: 'workflow',
+        type: 'household_registered',
+        refType: 'Beneficiary',
+        refId: beneficiary._id,
+        message: `Household head reassigned from "${oldHeadName}" to "${beneficiary.headName}" (${beneficiary.rationCardId}). Requires Woreda re-verification.`
+      });
+    }
+
+    await logAudit(req, 'BENEFICIARY_HEAD_REASSIGNED', 'Beneficiary', beneficiary._id, {
+      oldHeadName,
+      newHeadName: beneficiary.headName,
+      reason
+    });
+
+    return successResponse(res, beneficiary, 'Household head reassigned and sent for Woreda re-verification');
+  } catch (err) {
+    return errorResponse(res, err.message || 'Failed to reassign household head', 500);
+  }
+};
+
+/**
+ * W3 Step 2 & BR-11: Only Woreda Officer verifies a registered household.
+ */
 const verifyBeneficiary = async (req, res) => {
   try {
     const beneficiary = await Beneficiary.findById(req.params.id);
@@ -563,15 +850,31 @@ const verifyBeneficiary = async (req, res) => {
       return errorResponse(res, 'Beneficiary not found', 404);
     }
 
-    const canVerify = await canAccessLocation(req.user, [beneficiary.kebeleId, beneficiary.woredaId]);
+    const canVerify = await canAccessLocation(req.user, beneficiary.kebeleId);
     if (!canVerify) {
-      return errorResponse(res, 'Access denied for this household record', 403);
+      return errorResponse(res, 'Access denied: household is outside your Woreda jurisdiction', 403);
+    }
+
+    if (beneficiary.status === 'suspended') {
+      return errorResponse(res, 'Cannot verify a suspended household. Reinstate it first.', 400);
     }
 
     beneficiary.status = 'verified';
+    beneficiary.returnReason = '';
     beneficiary.verifiedBy = req.user._id;
     beneficiary.verifiedAt = new Date();
     await beneficiary.save();
+
+    await notifyUsers({
+      userIds: [beneficiary.registeredBy],
+      locationId: beneficiary.kebeleId,
+      roles: ['kebele_officer'],
+      category: 'workflow',
+      type: 'household_verified',
+      refType: 'Beneficiary',
+      refId: beneficiary._id,
+      message: `Household "${beneficiary.headName}" (${beneficiary.rationCardId}) has been verified by the Woreda Officer.`
+    });
 
     await logAudit(req, 'BENEFICIARY_VERIFY', 'Beneficiary', beneficiary._id, {
       headName: beneficiary.headName,
@@ -581,6 +884,52 @@ const verifyBeneficiary = async (req, res) => {
     return successResponse(res, beneficiary, 'Beneficiary verified successfully');
   } catch (err) {
     return errorResponse(res, 'Failed to verify beneficiary', 500);
+  }
+};
+
+/**
+ * W3 Step 2: Woreda Officer returns a household registration to Kebele Officer with a written reason.
+ */
+const returnBeneficiary = async (req, res) => {
+  try {
+    const { reason } = req.body;
+    const beneficiary = await Beneficiary.findById(req.params.id);
+    if (!beneficiary) {
+      return errorResponse(res, 'Beneficiary not found', 404);
+    }
+
+    const canVerify = await canAccessLocation(req.user, beneficiary.kebeleId);
+    if (!canVerify) {
+      return errorResponse(res, 'Access denied: household is outside your Woreda jurisdiction', 403);
+    }
+
+    beneficiary.status = 'returned';
+    beneficiary.returnReason = reason.trim();
+    beneficiary.returnedBy = req.user._id;
+    beneficiary.returnedAt = new Date();
+    beneficiary.verifiedBy = null;
+    beneficiary.verifiedAt = null;
+    await beneficiary.save();
+
+    await notifyUsers({
+      userIds: [beneficiary.registeredBy],
+      locationId: beneficiary.kebeleId,
+      roles: ['kebele_officer'],
+      category: 'workflow',
+      type: 'household_returned',
+      refType: 'Beneficiary',
+      refId: beneficiary._id,
+      message: `Household "${beneficiary.headName}" (${beneficiary.rationCardId}) was returned by Woreda Officer: ${beneficiary.returnReason}.`
+    });
+
+    await logAudit(req, 'BENEFICIARY_RETURN', 'Beneficiary', beneficiary._id, {
+      headName: beneficiary.headName,
+      reason: beneficiary.returnReason
+    });
+
+    return successResponse(res, beneficiary, 'Household returned to Kebele Officer with reason');
+  } catch (err) {
+    return errorResponse(res, 'Failed to return beneficiary', 500);
   }
 };
 
@@ -602,12 +951,12 @@ const suspendBeneficiary = async (req, res) => {
     }
 
     beneficiary.status = 'suspended';
-    beneficiary.suspendReason = reason;
+    beneficiary.suspendReason = reason.trim();
     await beneficiary.save();
 
     await logAudit(req, 'BENEFICIARY_SUSPEND', 'Beneficiary', beneficiary._id, {
       headName: beneficiary.headName,
-      reason
+      reason: beneficiary.suspendReason
     });
 
     return successResponse(res, beneficiary, 'Beneficiary suspended successfully');
@@ -617,8 +966,52 @@ const suspendBeneficiary = async (req, res) => {
 };
 
 /**
- * Request or approve Inter-Kebele household transfer
+ * Section 9: Suspended -> Registered (reinstated household must be verified again by Woreda Officer).
  */
+const reinstateBeneficiary = async (req, res) => {
+  try {
+    const beneficiary = await Beneficiary.findById(req.params.id);
+    if (!beneficiary) {
+      return errorResponse(res, 'Beneficiary not found', 404);
+    }
+
+    const canAccess = await canAccessLocation(req.user, [beneficiary.kebeleId, beneficiary.woredaId]);
+    if (!canAccess) {
+      return errorResponse(res, 'Access denied for this household record', 403);
+    }
+
+    if (beneficiary.status !== 'suspended') {
+      return errorResponse(res, 'Only suspended households can be reinstated', 400);
+    }
+
+    beneficiary.status = 'registered';
+    beneficiary.suspendReason = '';
+    beneficiary.verifiedBy = null;
+    beneficiary.verifiedAt = null;
+    await beneficiary.save();
+
+    if (beneficiary.woredaId) {
+      await notifyUsers({
+        locationId: beneficiary.woredaId,
+        roles: ['woreda_officer'],
+        category: 'workflow',
+        type: 'household_registered',
+        refType: 'Beneficiary',
+        refId: beneficiary._id,
+        message: `Suspended household "${beneficiary.headName}" (${beneficiary.rationCardId}) was reinstated and awaits Woreda re-verification.`
+      });
+    }
+
+    await logAudit(req, 'BENEFICIARY_REINSTATE', 'Beneficiary', beneficiary._id, {
+      headName: beneficiary.headName
+    });
+
+    return successResponse(res, beneficiary, 'Household reinstated to Registered status (requires Woreda re-verification)');
+  } catch (err) {
+    return errorResponse(res, 'Failed to reinstate beneficiary', 500);
+  }
+};
+
 const requestHouseholdTransfer = async (req, res) => {
   try {
     const { id } = req.params;
@@ -629,14 +1022,6 @@ const requestHouseholdTransfer = async (req, res) => {
       return errorResponse(res, 'Household not found', 404);
     }
 
-    const canTransfer = await canAccessLocation(req.user, [
-      beneficiary.kebeleId?._id || beneficiary.kebeleId,
-      beneficiary.woredaId?._id || beneficiary.woredaId
-    ]);
-    if (!canTransfer) {
-      return errorResponse(res, 'Access denied for this household transfer request', 403);
-    }
-
     if (beneficiary.status === 'suspended') {
       return errorResponse(res, 'Cannot transfer a suspended household. Resolve the suspension before requesting a transfer.', 400);
     }
@@ -644,6 +1029,15 @@ const requestHouseholdTransfer = async (req, res) => {
     const targetKebele = await Location.findById(targetKebeleId).populate('parentId');
     if (!targetKebele || targetKebele.type !== 'kebele') {
       return errorResponse(res, 'Invalid target Kebele selected', 400);
+    }
+
+    const canTransfer = await canAccessLocation(req.user, [
+      beneficiary.kebeleId?._id || beneficiary.kebeleId,
+      targetKebele._id,
+      beneficiary.woredaId?._id || beneficiary.woredaId
+    ]);
+    if (!canTransfer) {
+      return errorResponse(res, 'Access denied for this household transfer request', 403);
     }
 
     const currentKebeleId = (beneficiary.kebeleId?._id || beneficiary.kebeleId || '').toString();
@@ -664,6 +1058,19 @@ const requestHouseholdTransfer = async (req, res) => {
     });
 
     await beneficiary.save();
+
+    const approvingWoredaId = targetKebele.parentId?._id || targetKebele.parentId || beneficiary.woredaId?._id;
+    if (approvingWoredaId) {
+      await notifyUsers({
+        locationId: approvingWoredaId,
+        roles: ['woreda_officer'],
+        category: 'workflow',
+        type: 'household_transfer_requested',
+        refType: 'Beneficiary',
+        refId: beneficiary._id,
+        message: `Household move requested for "${beneficiary.headName}" (${beneficiary.rationCardId}) to ${targetKebele.name}.`
+      });
+    }
 
     await logAudit(req, 'HOUSEHOLD_TRANSFER_REQUEST', 'Beneficiary', beneficiary._id, {
       fromKebele: beneficiary.kebeleId.name,
@@ -697,7 +1104,8 @@ const approveHouseholdTransfer = async (req, res) => {
       return errorResponse(res, 'Transfer blocked: cannot approve transfer for a suspended household.', 400);
     }
 
-    const pendingTransfer = beneficiary.transferHistory[transferIndex] ||
+    const pendingTransfer =
+      beneficiary.transferHistory[transferIndex] ||
       beneficiary.transferHistory.find(t => t.status === 'pending');
 
     if (!pendingTransfer) {
@@ -709,17 +1117,14 @@ const approveHouseholdTransfer = async (req, res) => {
       return errorResponse(res, 'Target Kebele not found', 404);
     }
 
-    // Decrement from old kebele
     await Location.findByIdAndUpdate(beneficiary.kebeleId, {
       $inc: { householdCount: -1, population: -beneficiary.familySize }
     });
 
-    // Generate new Ration ID for the target Kebele
     const targetKebeleCode = targetKebele.code.replace(/[^A-Z0-9-]/gi, '').toUpperCase();
     const newSeq = await Counter.getNextSequence(`RATION-${targetKebeleCode}`);
     const newRationCardId = `${targetKebeleCode}-${String(newSeq).padStart(6, '0')}`;
 
-    // Update household
     beneficiary.kebeleId = targetKebele._id;
     beneficiary.woredaId = targetKebele.parentId;
     beneficiary.rationCardId = newRationCardId;
@@ -731,9 +1136,18 @@ const approveHouseholdTransfer = async (req, res) => {
 
     await beneficiary.save();
 
-    // Increment in new kebele
     await Location.findByIdAndUpdate(targetKebele._id, {
       $inc: { householdCount: 1, population: beneficiary.familySize }
+    });
+
+    await notifyUsers({
+      locationId: targetKebele._id,
+      roles: ['kebele_officer'],
+      category: 'workflow',
+      type: 'household_transfer_approved',
+      refType: 'Beneficiary',
+      refId: beneficiary._id,
+      message: `Household "${beneficiary.headName}" move to ${targetKebele.name} was approved (New Ration ID: ${newRationCardId}).`
     });
 
     await logAudit(req, 'HOUSEHOLD_TRANSFER_APPROVED', 'Beneficiary', beneficiary._id, {
@@ -744,16 +1158,13 @@ const approveHouseholdTransfer = async (req, res) => {
     return successResponse(
       res,
       { beneficiary, newRationCardId },
-      'Transfer approved successfully. New Unique Ration ID generated.'
+      'Transfer approved successfully. Monthly quota usage preserved.'
     );
   } catch (err) {
     return errorResponse(res, 'Failed to approve transfer', 500);
   }
 };
 
-/**
- * Returns formatted slip details for printable physical paper booklet
- */
 const getBookletSlipData = async (req, res) => {
   try {
     const { id } = req.params;
@@ -765,7 +1176,10 @@ const getBookletSlipData = async (req, res) => {
       return errorResponse(res, 'Beneficiary not found', 404);
     }
 
-    const allowed = await canAccessLocation(req.user, [beneficiary.kebeleId?._id || beneficiary.kebeleId, beneficiary.woredaId?._id || beneficiary.woredaId]);
+    const allowed = await canAccessLocation(req.user, [
+      beneficiary.kebeleId?._id || beneficiary.kebeleId,
+      beneficiary.woredaId?._id || beneficiary.woredaId
+    ]);
     if (!allowed) {
       return errorResponse(res, 'Access denied for this household booklet', 403);
     }
@@ -817,8 +1231,8 @@ const bulkImportBeneficiaries = async (req, res) => {
       return errorResponse(res, 'Invalid Kebele office selected', 400);
     }
 
-    const allowed = await canAccessLocation(req.user, kebele._id);
-    if (!allowed) {
+    const callerKebeleId = req.user?.locationId ? (req.user.locationId._id || req.user.locationId) : null;
+    if (!callerKebeleId || callerKebeleId.toString() !== kebele._id.toString()) {
       return errorResponse(res, 'Access denied: cannot import households outside your Kebele office', 403);
     }
 
@@ -901,26 +1315,12 @@ const bulkImportBeneficiaries = async (req, res) => {
         continue;
       }
 
-      const zoneNamePhoneMatch = await Beneficiary.findOne({
-        headName: new RegExp(`^${escapeRegex(headName)}$`, 'i'),
-        phone: cleanPhone
-      }).populate('kebeleId woredaId');
-
-      if (zoneNamePhoneMatch) {
-        skipped.push({
-          row: rowNum,
-          headName,
-          idNumber: primaryId,
-          reason: `Matching name + phone already registered in ${zoneNamePhoneMatch.kebeleId?.name || 'another Kebele'}`
-        });
-        continue;
-      }
-
       seenIdsInBatch.add(cleanIdUpper);
       const seq = await Counter.getNextSequence(counterKey);
       const rationCardId = `${kebeleCode}-${String(seq).padStart(6, '0')}`;
       const isFayda = row.idType === 'fayda' || /^\d{16}$/.test(primaryId);
 
+      // Imported households start as 'registered' and await Woreda Officer verification (BR-11)
       const created = await Beneficiary.create({
         rationCardId,
         faydaId: primaryId,
@@ -938,10 +1338,10 @@ const bulkImportBeneficiaries = async (req, res) => {
         woredaId: kebele.parentId,
         familyMembers: [],
         familySize,
-        status: 'verified',
+        status: 'registered',
         registeredBy: req.user._id,
-        verifiedBy: req.user._id,
-        verifiedAt: new Date()
+        verifiedBy: null,
+        verifiedAt: null
       });
 
       imported.push(created);
@@ -955,6 +1355,17 @@ const bulkImportBeneficiaries = async (req, res) => {
       if (kebele.parentId) {
         await Location.findByIdAndUpdate(kebele.parentId, {
           $inc: { householdCount: imported.length, population: totalNewMembers }
+        });
+      }
+      if (kebele.parentId) {
+        await notifyUsers({
+          locationId: kebele.parentId,
+          roles: ['woreda_officer'],
+          category: 'workflow',
+          type: 'household_registered',
+          refType: 'Location',
+          refId: kebele._id,
+          message: `${imported.length} new household(s) imported in ${kebele.name} and awaiting Woreda verification.`
         });
       }
     }
@@ -973,7 +1384,7 @@ const bulkImportBeneficiaries = async (req, res) => {
         imported,
         skipped
       },
-      `Imported ${imported.length} household(s)${skipped.length > 0 ? `, skipped ${skipped.length} invalid/duplicate row(s)` : ''}`,
+      `Imported ${imported.length} household(s) for Woreda verification${skipped.length > 0 ? `, skipped ${skipped.length} invalid/duplicate row(s)` : ''}`,
       201
     );
   } catch (err) {
@@ -986,10 +1397,15 @@ module.exports = {
   getBeneficiaryById,
   checkIdAvailability,
   registerBeneficiary,
+  resubmitBeneficiary,
   bulkImportBeneficiaries,
   updateFamilyMembers,
+  removeFamilyMember,
+  reassignHead,
   verifyBeneficiary,
+  returnBeneficiary,
   suspendBeneficiary,
+  reinstateBeneficiary,
   requestHouseholdTransfer,
   approveHouseholdTransfer,
   getBookletSlipData

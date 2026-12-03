@@ -14,8 +14,7 @@ const userRoutes = require('./routes/userRoutes');
 const locationRoutes = require('./routes/locationRoutes');
 const goodsRoutes = require('./routes/goodsRoutes');
 const inventoryRoutes = require('./routes/inventoryRoutes');
-const stockRequestRoutes = require('./routes/stockRequestRoutes');
-const transferRoutes = require('./routes/transferRoutes');
+const supplyOrderRoutes = require('./routes/supplyOrderRoutes');
 const beneficiaryRoutes = require('./routes/beneficiaryRoutes');
 const quotaRoutes = require('./routes/quotaRoutes');
 const distributionRoutes = require('./routes/distributionRoutes');
@@ -25,7 +24,6 @@ const alertRoutes = require('./routes/alertRoutes');
 const auditLogRoutes = require('./routes/auditLogRoutes');
 const notificationRoutes = require('./routes/notificationRoutes');
 const settingRoutes = require('./routes/settingRoutes');
-const enterpriseRoutes = require('./routes/enterpriseDistributionRoutes');
 
 const app = express();
 
@@ -64,7 +62,7 @@ app.get('/api/v1/health', (req, res) => {
     {
       status: 'healthy',
       system: 'Essential Goods Distribution and Inventory Management System for North Shewa Zone',
-      version: '1.0.0',
+      version: '2.0.0',
       region: 'North Shewa Zone, Amhara Region, Ethiopia',
       uptime: process.uptime(),
       timestamp: new Date().toISOString()
@@ -79,8 +77,7 @@ app.use('/api/v1/users', userRoutes);
 app.use('/api/v1/locations', locationRoutes);
 app.use('/api/v1/goods', goodsRoutes);
 app.use('/api/v1/inventory', inventoryRoutes);
-app.use('/api/v1/stock-requests', stockRequestRoutes);
-app.use('/api/v1/transfers', transferRoutes);
+app.use('/api/v1/supply-orders', supplyOrderRoutes);
 app.use('/api/v1/beneficiaries', beneficiaryRoutes);
 app.use('/api/v1/quota-rules', quotaRoutes);
 app.use('/api/v1/distributions', distributionRoutes);
@@ -90,7 +87,6 @@ app.use('/api/v1/alerts', alertRoutes);
 app.use('/api/v1/audit-logs', auditLogRoutes);
 app.use('/api/v1/notifications', notificationRoutes);
 app.use('/api/v1/settings', settingRoutes);
-app.use('/api/v1/distribution-management', enterpriseRoutes);
 
 // 404 Handler
 app.use((req, res) => {

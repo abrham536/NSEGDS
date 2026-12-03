@@ -13,10 +13,10 @@ router.get('/', quotaController.getQuotaRules);
 // Check quota balance for specific beneficiary
 router.get('/beneficiary/:beneficiaryId', validate(getBeneficiaryQuotaSchema), quotaController.getBeneficiaryQuota);
 
-// Admin or Zone Officer can set quota rules
+// Zone Officer only can set quota rules (Section 4.2 & Permission Matrix)
 router.post(
   '/',
-  requireRoles('admin', 'zone_officer'),
+  requireRoles('zone_officer'),
   validate(upsertQuotaRuleSchema),
   quotaController.upsertQuotaRule
 );

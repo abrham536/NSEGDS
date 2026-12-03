@@ -27,7 +27,10 @@ const familyMemberInputSchema = z
     idExempt: z.boolean().optional().default(false),
     idExemptReason: z.enum(EXEMPT_REASONS).optional().default(''),
     age: z.coerce.number().int('Age must be a whole number').min(0, 'Age cannot be negative').max(130, 'Invalid age').default(0),
-    gender: z.enum(['male', 'female']).default('male')
+    dateOfBirth: z.coerce.date().optional(),
+    gender: z.enum(['male', 'female']).default('male'),
+    status: z.enum(['active', 'removed']).optional().default('active'),
+    removedReason: z.string().trim().max(200).optional().default('')
   })
   .superRefine((dep, ctx) => {
     if (dep.idExempt) {
@@ -66,7 +69,7 @@ const listBeneficiariesSchema = {
   query: z.object({
     kebeleId: optionalObjectIdSchema('Kebele ID'),
     woredaId: optionalObjectIdSchema('Woreda ID'),
-    status: z.enum(['registered', 'verified', 'transferred', 'suspended']).optional(),
+    status: z.enum(['registered', 'verified', 'returned', 'transferred', 'suspended']).optional(),
     got: z.string().trim().max(100).optional(),
     search: z.string().trim().max(100).optional()
   })
@@ -169,6 +172,53 @@ const updateFamilyMembersSchema = {
   })
 };
 
+const returnBeneficiarySchema = {
+  params: idParamSchema,
+  body: z.object({
+    reason: z
+      .string({ required_error: 'Return reason is required' })
+      .trim()
+      .min(3, 'Return reason must be at least 3 characters')
+      .max(300)
+  })
+};
+
+const resubmitBeneficiarySchema = {
+  params: idParamSchema,
+  body: z.object({
+    headName: personNameSchema('Household head name').optional(),
+    phone: optionalHouseholdPhoneSchema('Phone number'),
+    got: z.string().trim().max(100).optional(),
+    houseNumber: z.string().trim().max(50).optional(),
+    address: z.string().trim().max(200).optional(),
+    maritalStatus: z.enum(['Single', 'Married', 'Divorced', 'Widowed']).optional()
+  })
+};
+
+const removeMemberSchema = {
+  params: z.object({
+    id: objectIdSchema('Beneficiary ID'),
+    memberId: objectIdSchema('Member ID')
+  }),
+  body: z.object({
+    reason: z
+      .string({ required_error: 'Removal reason is required' })
+      .trim()
+      .min(2, 'Removal reason must be at least 2 characters')
+      .max(200)
+  })
+};
+
+const reassignHeadSchema = {
+  params: idParamSchema,
+  body: z.object({
+    newHeadMemberId: objectIdSchema('New household head member'),
+    reason: z.string().trim().max(200).optional(),
+    newHeadIdNumber: z.string().trim().optional(),
+    idType: z.enum(['fayda', 'kebele']).optional()
+  })
+};
+
 const suspendBeneficiarySchema = {
   params: idParamSchema,
   body: z.object({
@@ -204,7 +254,12 @@ module.exports = {
   checkIdQuerySchema,
   registerBeneficiarySchema,
   updateFamilyMembersSchema,
+  returnBeneficiarySchema,
+  resubmitBeneficiarySchema,
+  removeMemberSchema,
+  reassignHeadSchema,
   suspendBeneficiarySchema,
+  reinstateBeneficiarySchema: { params: idParamSchema },
   transferRequestSchema,
   bulkImportSchema
 };

@@ -5,7 +5,7 @@ const stockMovementSchema = new mongoose.Schema(
     type: {
       type: String,
       required: true,
-      enum: ['receipt', 'transfer_out', 'transfer_in', 'distribution', 'adjustment', 'write_off']
+      enum: ['receipt', 'transfer_out', 'transfer_in', 'distribution', 'reversal', 'adjustment', 'write_off']
     },
     locationId: {
       type: mongoose.Schema.Types.ObjectId,
@@ -36,7 +36,7 @@ const stockMovementSchema = new mongoose.Schema(
     },
     refType: {
       type: String,
-      enum: ['supplier_receipt', 'stock_transfer', 'distribution', 'manual_adjustment', 'write_off'],
+      enum: ['supplier_receipt', 'stock_transfer', 'supply_order', 'distribution', 'distribution_reversal', 'manual_adjustment', 'write_off'],
       default: 'manual_adjustment'
     },
     refId: {

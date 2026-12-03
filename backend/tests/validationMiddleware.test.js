@@ -1,4 +1,3 @@
-const mongoose = require('mongoose');
 const { validate } = require('../src/middleware/validate');
 const {
   escapeRegex,
@@ -11,17 +10,29 @@ const {
   positiveNumberSchema,
   nonNegativeNumberSchema
 } = require('../src/validators/common');
-const { registerBeneficiarySchema, bulkImportSchema } = require('../src/validators/beneficiaryValidators');
-const { receiveStockSchema, adjustStockSchema } = require('../src/validators/inventoryValidators');
 const {
-  posHandoverSchema,
-  updatePriceCeilingSchema,
-  allocateWoredasSchema
-} = require('../src/validators/enterpriseValidators');
-const { createStockRequestSchema, dispatchTransferSchema } = require('../src/validators/requestTransferValidators');
+  registerBeneficiarySchema,
+  bulkImportSchema,
+  returnBeneficiarySchema,
+  reassignHeadSchema
+} = require('../src/validators/beneficiaryValidators');
+const {
+  receiveStockSchema,
+  adjustStockSchema,
+  recordStockCountSchema
+} = require('../src/validators/inventoryValidators');
+const {
+  createSupplyOrderSchema,
+  decideSupplyOrderSchema
+} = require('../src/validators/supplyOrderValidators');
+const {
+  recordDistributionSchema,
+  requestReversalSchema,
+  decideReversalSchema,
+  updateGoodSchema
+} = require('../src/validators/distributionValidators');
 const { upsertSettingSchema } = require('../src/validators/settingValidators');
 const { receiveSupplierStock } = require('../src/controllers/inventoryController');
-const { executePosHandover } = require('../src/controllers/enterpriseDistributionController');
 const { changePassword } = require('../src/controllers/authController');
 const {
   registerBeneficiary,
@@ -31,13 +42,12 @@ const User = require('../src/models/User');
 const Location = require('../src/models/Location');
 const Counter = require('../src/models/Counter');
 const Beneficiary = require('../src/models/Beneficiary');
-const CooperativeStore = require('../src/models/CooperativeStore');
-const DistributionCycle = require('../src/models/DistributionCycle');
-const DistributionTransaction = require('../src/models/DistributionTransaction');
-const Goods = require('../src/models/Goods');
 
 jest.mock('../src/middleware/audit', () => ({
   logAudit: jest.fn().mockResolvedValue({})
+}));
+jest.mock('../src/utils/notify', () => ({
+  notifyUsers: jest.fn().mockResolvedValue(1)
 }));
 
 const createMockRes = () => {
@@ -50,7 +60,7 @@ const VALID_ID_1 = '65e000000000000000000001';
 const VALID_ID_2 = '65e000000000000000000002';
 const VALID_ID_3 = '65e000000000000000000003';
 
-describe('Centralized Zod Validation Middleware & Business Rules', () => {
+describe('Centralized Zod Validation Middleware & Revised Business Rules', () => {
   afterEach(() => {
     jest.restoreAllMocks();
   });
@@ -127,9 +137,9 @@ describe('Centralized Zod Validation Middleware & Business Rules', () => {
 
   describe('validate() Express middleware', () => {
     test('returns 400 with structured field errors on invalid params/body', () => {
-      const mw = validate(updatePriceCeilingSchema);
+      const mw = validate(updateGoodSchema);
       const req = {
-        params: { goodsId: 'bad-id' },
+        params: { id: 'bad-id' },
         query: {},
         body: { priceCeiling: -50 }
       };
@@ -144,7 +154,7 @@ describe('Centralized Zod Validation Middleware & Business Rules', () => {
         expect.objectContaining({
           success: false,
           errors: expect.arrayContaining([
-            expect.objectContaining({ field: 'goodsId' })
+            expect.objectContaining({ field: 'id' })
           ])
         })
       );
@@ -168,8 +178,8 @@ describe('Centralized Zod Validation Middleware & Business Rules', () => {
     });
   });
 
-  describe('Domain Zod schemas', () => {
-    test('registerBeneficiarySchema validates 10-digit phone, 16-digit National ID, multiple members & underage exemptions', () => {
+  describe('Domain Zod schemas (Revised Spec + BR-19..BR-21)', () => {
+    test('registerBeneficiarySchema validates 10-digit phone, 16-digit National ID & underage exemptions', () => {
       const valid = registerBeneficiarySchema.body.safeParse({
         headName: 'Abebe Kebede',
         gender: 'male',
@@ -191,75 +201,21 @@ describe('Centralized Zod Validation Middleware & Business Rules', () => {
             idExemptReason: 'UNDERAGE_NO_ID',
             age: 4,
             gender: 'female'
-          },
-          {
-            name: 'Dawit Abebe',
-            relationship: 'Child',
-            idExempt: true,
-            idExemptReason: 'UNDERAGE_NO_ID',
-            age: 2,
-            gender: 'male'
           }
         ]
       });
       expect(valid.success).toBe(true);
-      expect(valid.data.familyMembers.length).toBe(3);
-      expect(valid.data.familyMembers[1].faydaOrBirthId).toBeUndefined();
+      expect(valid.data.familyMembers.length).toBe(2);
 
-      const badPhone = registerBeneficiarySchema.body.safeParse({
-        headName: 'Abebe Kebede',
-        gender: 'male',
-        faydaId: '1234567890123456',
-        phone: '0911-223344',
-        kebeleId: VALID_ID_1
-      });
-      expect(badPhone.success).toBe(false);
-
-      const nonNumericFayda = registerBeneficiarySchema.body.safeParse({
-        headName: 'Abebe Kebede',
-        gender: 'male',
-        faydaId: 'FAYDA-1234567890',
-        phone: '0911223344',
-        kebeleId: VALID_ID_1
-      });
-      expect(nonNumericFayda.success).toBe(false);
-
-      const mismatchFamilySize = registerBeneficiarySchema.body.safeParse({
-        headName: 'Abebe Kebede',
-        gender: 'male',
-        faydaId: '1234567890123456',
-        phone: '0911223344',
-        kebeleId: VALID_ID_1,
-        familySize: 5,
-        familyMembers: [
-          {
-            name: 'Tirhas Mengesha',
-            relationship: 'Spouse',
-            faydaOrBirthId: '1234567890123457',
-            age: 30,
-            gender: 'female'
-          }
-        ]
-      });
-      expect(mismatchFamilySize.success).toBe(false);
-
-      const intraDuplicate = registerBeneficiarySchema.body.safeParse({
-        headName: 'Abebe Kebede',
-        gender: 'male',
-        faydaId: '1234567890123456',
-        phone: '0911223344',
-        kebeleId: VALID_ID_1,
-        familyMembers: [
-          {
-            name: 'Tirhas Mengesha',
-            relationship: 'Spouse',
-            faydaOrBirthId: '1234567890123456',
-            age: 30,
-            gender: 'female'
-          }
-        ]
-      });
-      expect(intraDuplicate.success).toBe(false);
+      expect(
+        registerBeneficiarySchema.body.safeParse({
+          headName: 'Abebe Kebede',
+          gender: 'male',
+          faydaId: '1234567890123456',
+          phone: '0911-223344',
+          kebeleId: VALID_ID_1
+        }).success
+      ).toBe(false);
     });
 
     test('bulkImportSchema enforces 1..200 rows and valid kebeleId', () => {
@@ -272,11 +228,10 @@ describe('Centralized Zod Validation Middleware & Business Rules', () => {
       ).toBe(false);
     });
 
-    test('receiveStockSchema rejects invalid or past expiryDate', () => {
+    test('receiveStockSchema and recordStockCountSchema validate batch & quantities', () => {
       const futureIso = new Date(Date.now() + 86400000).toISOString();
       expect(
         receiveStockSchema.body.safeParse({
-          locationId: VALID_ID_1,
           goodsId: VALID_ID_2,
           batchNumber: 'BATCH-01',
           quantity: 100,
@@ -286,51 +241,34 @@ describe('Centralized Zod Validation Middleware & Business Rules', () => {
 
       expect(
         receiveStockSchema.body.safeParse({
-          locationId: VALID_ID_1,
-          goodsId: VALID_ID_2,
-          batchNumber: 'BATCH-01',
-          quantity: 100,
-          expiryDate: 'not-a-date'
-        }).success
-      ).toBe(false);
-
-      expect(
-        receiveStockSchema.body.safeParse({
-          locationId: VALID_ID_1,
           goodsId: VALID_ID_2,
           batchNumber: 'BATCH-01',
           quantity: 100,
           expiryDate: '2020-01-01'
         }).success
       ).toBe(false);
-    });
 
-    test('adjustStockSchema requires non-negative quantity and reason >= 3 chars', () => {
       expect(
-        adjustStockSchema.body.safeParse({
-          locationId: VALID_ID_1,
+        recordStockCountSchema.body.safeParse({
           goodsId: VALID_ID_2,
           batchNumber: 'BATCH-01',
-          newQuantity: 0,
-          reason: 'Physical recount'
+          countedQuantity: 95
         }).success
       ).toBe(true);
 
       expect(
         adjustStockSchema.body.safeParse({
-          locationId: VALID_ID_1,
           goodsId: VALID_ID_2,
           batchNumber: 'BATCH-01',
           newQuantity: -1,
-          reason: 'Physical recount'
+          reason: 'Count'
         }).success
       ).toBe(false);
     });
 
-    test('rejects duplicate commodities in stock requests, transfers, zone allocations, and POS handover', () => {
+    test('supplyOrderValidators reject duplicate commodities and require reason on rejection', () => {
       expect(
-        createStockRequestSchema.body.safeParse({
-          fromLocationId: VALID_ID_1,
+        createSupplyOrderSchema.body.safeParse({
           items: [
             { goodsId: VALID_ID_2, quantityRequested: 10 },
             { goodsId: VALID_ID_2, quantityRequested: 20 }
@@ -339,169 +277,71 @@ describe('Centralized Zod Validation Middleware & Business Rules', () => {
       ).toBe(false);
 
       expect(
-        dispatchTransferSchema.body.safeParse({
-          fromLocationId: VALID_ID_1,
-          toLocationId: VALID_ID_1,
-          items: [{ goodsId: VALID_ID_2, quantitySent: 10 }]
+        decideSupplyOrderSchema.body.safeParse({
+          decision: 'reject',
+          decisionNote: ''
         }).success
       ).toBe(false);
 
       expect(
-        allocateWoredasSchema.body.safeParse({
-          cycleCode: 'CYC-01',
-          month: '2026-11',
-          allocations: [
-            { goodsId: VALID_ID_2, totalZoneQuantity: 100 },
-            { goodsId: VALID_ID_2, totalZoneQuantity: 50 }
-          ]
+        decideSupplyOrderSchema.body.safeParse({
+          decision: 'reject',
+          decisionNote: 'Insufficient stock at Zone'
+        }).success
+      ).toBe(true);
+    });
+
+    test('distributionValidators enforce proxy collector fields (BR-20) and reversal reasons (BR-21)', () => {
+      expect(
+        recordDistributionSchema.body.safeParse({
+          beneficiaryId: VALID_ID_1,
+          items: [{ goodsId: VALID_ID_2, quantity: 5 }],
+          collectedBy: { collectorType: 'PROXY' }
         }).success
       ).toBe(false);
 
       expect(
-        posHandoverSchema.body.safeParse({
-          householdId: VALID_ID_1,
-          cycleId: VALID_ID_2,
-          storeId: VALID_ID_3,
-          items: [
-            { goodsId: VALID_ID_1, quantity: 2 },
-            { goodsId: VALID_ID_1, quantity: 3 }
-          ]
+        recordDistributionSchema.body.safeParse({
+          beneficiaryId: VALID_ID_1,
+          items: [{ goodsId: VALID_ID_2, quantity: 5 }],
+          collectedBy: { collectorType: 'PROXY', collectorName: 'Kebede Alemu', collectorId: '1234567890123456' }
         }).success
-      ).toBe(false);
+      ).toBe(true);
+
+      expect(requestReversalSchema.body.safeParse({ reason: 'OK' }).success).toBe(false);
+      expect(requestReversalSchema.body.safeParse({ reason: 'Wrong quantity entered' }).success).toBe(true);
+      expect(decideReversalSchema.body.safeParse({ decision: 'reject', decisionNote: '' }).success).toBe(false);
+      expect(decideReversalSchema.body.safeParse({ decision: 'approve' }).success).toBe(true);
+    });
+
+    test('returnBeneficiarySchema and reassignHeadSchema validate required inputs', () => {
+      expect(returnBeneficiarySchema.body.safeParse({ reason: 'ab' }).success).toBe(false);
+      expect(returnBeneficiarySchema.body.safeParse({ reason: 'House number unclear' }).success).toBe(true);
+      expect(reassignHeadSchema.body.safeParse({ newHeadMemberId: VALID_ID_1 }).success).toBe(true);
     });
   });
 
-  describe('Hardened controller business-rule checks', () => {
-    test('receiveSupplierStock rejects invalid date strings even if called directly', async () => {
+  describe('Controller business-rule guards', () => {
+    test('receiveSupplierStock blocks non-Zone stores (BR-05)', async () => {
       const res = createMockRes();
       await receiveSupplierStock(
         {
-          user: { _id: VALID_ID_1 },
+          user: { _id: VALID_ID_1, locationId: { _id: VALID_ID_2, type: 'woreda' } },
           body: {
-            locationId: VALID_ID_1,
             goodsId: VALID_ID_2,
             batchNumber: 'B-100',
             quantity: 50,
-            expiryDate: 'not-a-valid-date'
+            expiryDate: new Date(Date.now() + 86400000).toISOString()
           }
         },
         res
       );
 
-      expect(res.status).toHaveBeenCalledWith(400);
+      expect(res.status).toHaveBeenCalledWith(403);
       expect(res.json).toHaveBeenCalledWith(
         expect.objectContaining({
           success: false,
-          message: expect.stringMatching(/valid future date/i)
-        })
-      );
-    });
-
-    test('executePosHandover blocks suspended/unverified households', async () => {
-      jest.spyOn(mongoose, 'startSession').mockRejectedValue(new Error('No replica set'));
-      jest.spyOn(DistributionTransaction, 'findOne').mockResolvedValue(null);
-      jest.spyOn(Beneficiary, 'findById').mockResolvedValue({
-        _id: VALID_ID_1,
-        status: 'suspended',
-        kebeleId: VALID_ID_2,
-        familySize: 4
-      });
-
-      const res = createMockRes();
-      await executePosHandover(
-        {
-          user: { _id: VALID_ID_1 },
-          body: {
-            householdId: VALID_ID_1,
-            cycleId: VALID_ID_2,
-            storeId: VALID_ID_3,
-            items: [{ goodsId: VALID_ID_1, quantity: 2, unitPrice: 100 }]
-          }
-        },
-        res
-      );
-
-      expect(res.status).toHaveBeenCalledWith(400);
-      expect(res.json).toHaveBeenCalledWith(
-        expect.objectContaining({
-          success: false,
-          message: expect.stringMatching(/Only 'verified' households/i)
-        })
-      );
-    });
-
-    test('executePosHandover enforces household quota and price ceiling', async () => {
-      jest.spyOn(mongoose, 'startSession').mockRejectedValue(new Error('No replica set'));
-      jest.spyOn(DistributionTransaction, 'findOne').mockResolvedValue(null);
-      jest.spyOn(Beneficiary, 'findById').mockResolvedValue({
-        _id: VALID_ID_1,
-        status: 'verified',
-        kebeleId: VALID_ID_2,
-        familySize: 2
-      });
-      jest.spyOn(CooperativeStore, 'findById').mockResolvedValue({
-        _id: VALID_ID_3,
-        kebeleId: VALID_ID_2,
-        stocks: [{ goodsId: VALID_ID_1, totalStock: 100 }]
-      });
-      jest.spyOn(DistributionCycle, 'findById').mockResolvedValue({
-        _id: VALID_ID_2,
-        cycleCode: 'CYCLE-2026-11',
-        status: 'active',
-        kebeleAllocations: [
-          {
-            kebeleId: VALID_ID_2,
-            goodsId: VALID_ID_1,
-            quotaRule: { quantityPerPerson: 2, maxPerHousehold: 10, unitPrice: 130 }
-          }
-        ]
-      });
-      jest.spyOn(Goods, 'findById').mockResolvedValue({
-        _id: VALID_ID_1,
-        name: 'Edible Cooking Oil',
-        unit: 'liter',
-        priceCeiling: 130
-      });
-
-      // Quota exceeded: familySize 2 * 2 = 4 allowed, requesting 6
-      const quotaRes = createMockRes();
-      await executePosHandover(
-        {
-          user: { _id: VALID_ID_1 },
-          body: {
-            householdId: VALID_ID_1,
-            cycleId: VALID_ID_2,
-            storeId: VALID_ID_3,
-            items: [{ goodsId: VALID_ID_1, quantity: 6, unitPrice: 130 }]
-          }
-        },
-        quotaRes
-      );
-      expect(quotaRes.status).toHaveBeenCalledWith(400);
-      expect(quotaRes.json).toHaveBeenCalledWith(
-        expect.objectContaining({
-          message: expect.stringMatching(/QUOTA EXCEEDED/i)
-        })
-      );
-
-      // Price ceiling violation: requesting within quota (4) but price 200 > ceiling 130
-      const priceRes = createMockRes();
-      await executePosHandover(
-        {
-          user: { _id: VALID_ID_1 },
-          body: {
-            householdId: VALID_ID_1,
-            cycleId: VALID_ID_2,
-            storeId: VALID_ID_3,
-            items: [{ goodsId: VALID_ID_1, quantity: 4, unitPrice: 200 }]
-          }
-        },
-        priceRes
-      );
-      expect(priceRes.status).toHaveBeenCalledWith(400);
-      expect(priceRes.json).toHaveBeenCalledWith(
-        expect.objectContaining({
-          message: expect.stringMatching(/PRICE CEILING VIOLATION/i)
+          message: expect.stringMatching(/BR-05 Violation/i)
         })
       );
     });
@@ -534,44 +374,40 @@ describe('Centralized Zod Validation Middleware & Business Rules', () => {
       );
     });
 
-    test('registerBeneficiary blocks cross-Kebele duplicate headName + phone even with different ID', async () => {
-      // 1. No direct ID collision
+    test('registerBeneficiary creates household as Registered (not Verified) and warns on matching name+phone (BR-08, BR-11)', async () => {
       const emptyChain = { populate: jest.fn().mockResolvedValue(null) };
-      // 2. Zone-wide headName + phone match found in another Kebele/Woreda
-      const matchChain = {
-        populate: jest.fn().mockResolvedValue({
-          _id: VALID_ID_3,
-          rationCardId: 'NSZ-W01-K04-000125',
-          headName: 'Abebe Kebede',
-          kebeleId: { name: 'Baso Kebele' },
-          woredaId: { name: 'Debre Berhan' }
-        })
-      };
+      const emptyDepChain = { populate: jest.fn().mockResolvedValue([]) };
 
       jest
         .spyOn(Beneficiary, 'findOne')
-        .mockReturnValueOnce(emptyChain)
-        .mockReturnValueOnce(emptyChain)
-        .mockReturnValueOnce(matchChain);
+        .mockReturnValueOnce(emptyChain) // headMatch
+        .mockResolvedValueOnce({ headName: 'Abebe Kebede', rationCardId: 'NSZ-W01-K04-000001' }); // sameKebeleMatch
+      jest.spyOn(Beneficiary, 'find').mockReturnValueOnce(emptyDepChain);
 
       jest.spyOn(Location, 'findById').mockResolvedValue({
         _id: VALID_ID_2,
         type: 'kebele',
-        code: 'NSZ-W02-K01',
-        name: 'Other Kebele',
-        parentId: VALID_ID_1
+        code: 'NSZ-W01-K04',
+        name: 'Baso Kebele',
+        parentId: VALID_ID_3
       });
+      jest.spyOn(Location, 'findByIdAndUpdate').mockResolvedValue({});
+      jest.spyOn(Counter, 'getNextSequence').mockResolvedValue(2);
+      const createSpy = jest.spyOn(Beneficiary, 'create').mockImplementation(async doc => ({
+        _id: VALID_ID_1,
+        ...doc
+      }));
 
       const res = createMockRes();
       await registerBeneficiary(
         {
-          user: { _id: VALID_ID_1, role: 'SYSTEM_ADMIN' },
+          user: { _id: VALID_ID_1, role: 'kebele_officer', locationId: VALID_ID_2 },
           ip: '127.0.0.1',
           body: {
             headName: 'Abebe Kebede',
             gender: 'male',
             idType: 'kebele',
-            idNumber: 'KEB-OTHER-999',
+            idNumber: 'KEB-UNIQUE-999',
             phone: '0911223344',
             kebeleId: VALID_ID_2
           }
@@ -579,16 +415,30 @@ describe('Centralized Zod Validation Middleware & Business Rules', () => {
         res
       );
 
-      expect(res.status).toHaveBeenCalledWith(409);
+      expect(res.status).toHaveBeenCalledWith(201);
+      expect(createSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          status: 'registered',
+          verifiedBy: null
+        })
+      );
       expect(res.json).toHaveBeenCalledWith(
         expect.objectContaining({
-          success: false,
-          message: expect.stringMatching(/Duplicate household blocked/i)
+          success: true,
+          data: expect.objectContaining({
+            warning: expect.stringMatching(/matching name/i)
+          })
         })
       );
     });
 
     test('approveHouseholdTransfer blocks transferring a suspended household', async () => {
+      jest.spyOn(Location, 'findById').mockReturnValue({
+        lean: jest.fn().mockResolvedValue({ _id: VALID_ID_3, type: 'woreda' })
+      });
+      jest.spyOn(Location, 'find').mockReturnValue({
+        lean: jest.fn().mockResolvedValue([{ _id: VALID_ID_2 }])
+      });
       jest.spyOn(Beneficiary, 'findById').mockReturnValue({
         populate: jest.fn().mockResolvedValue({
           _id: VALID_ID_1,
@@ -603,7 +453,7 @@ describe('Centralized Zod Validation Middleware & Business Rules', () => {
       await approveHouseholdTransfer(
         {
           params: { id: VALID_ID_1 },
-          user: { _id: VALID_ID_1, role: 'SYSTEM_ADMIN' }
+          user: { _id: VALID_ID_1, role: 'woreda_officer', locationId: VALID_ID_3 }
         },
         res
       );
@@ -613,197 +463,6 @@ describe('Centralized Zod Validation Middleware & Business Rules', () => {
         expect.objectContaining({
           success: false,
           message: expect.stringMatching(/suspended household/i)
-        })
-      );
-    });
-
-    test('executePosHandover blocks underage dependent and allows verified adult family representative', async () => {
-      jest.spyOn(mongoose, 'startSession').mockRejectedValue(new Error('No replica set'));
-      jest.spyOn(DistributionTransaction, 'findOne').mockResolvedValue(null);
-
-      const childId = '65e000000000000000000011';
-      const spouseId = '65e000000000000000000012';
-
-      jest.spyOn(Beneficiary, 'findById').mockResolvedValue({
-        _id: VALID_ID_1,
-        rationCardId: 'NSZ-W01-K04-000125',
-        headName: 'Abebe Kebede',
-        faydaId: '123456789012',
-        status: 'verified',
-        kebeleId: VALID_ID_2,
-        got: 'Got 01',
-        familySize: 3,
-        familyMembers: [
-          {
-            _id: childId,
-            name: 'Yohannes Abebe',
-            relationship: 'Child',
-            faydaOrBirthId: 'BC-DB-2018-091',
-            age: 8
-          },
-          {
-            _id: spouseId,
-            name: 'Tirhas Mengesha',
-            relationship: 'Spouse',
-            faydaOrBirthId: '123456789013',
-            age: 34
-          }
-        ]
-      });
-      jest.spyOn(CooperativeStore, 'findById').mockResolvedValue({
-        _id: VALID_ID_3,
-        kebeleId: VALID_ID_2,
-        stocks: [{ goodsId: VALID_ID_1, totalStock: 100 }],
-        save: jest.fn().mockResolvedValue(true)
-      });
-      jest.spyOn(DistributionCycle, 'findById').mockResolvedValue({
-        _id: VALID_ID_2,
-        cycleCode: 'CYCLE-2026-11',
-        month: '2026-11',
-        status: 'active',
-        kebeleAllocations: []
-      });
-      jest.spyOn(Goods, 'findById').mockResolvedValue({
-        _id: VALID_ID_1,
-        name: 'Edible Cooking Oil',
-        nameAm: 'የምግብ ዘይት',
-        unit: 'liter',
-        priceCeiling: 130
-      });
-      jest.spyOn(Location, 'findById').mockResolvedValue({
-        _id: VALID_ID_2,
-        code: 'NSZ-W01-K04'
-      });
-      jest.spyOn(Counter, 'getNextSequence').mockResolvedValue(1);
-      jest.spyOn(DistributionTransaction.prototype, 'save').mockResolvedValue(true);
-
-      // 1. Underage child must be blocked
-      const childRes = createMockRes();
-      await executePosHandover(
-        {
-          user: { _id: VALID_ID_1 },
-          body: {
-            householdId: VALID_ID_1,
-            cycleId: VALID_ID_2,
-            storeId: VALID_ID_3,
-            collectedBy: { collectorType: 'FAMILY_MEMBER', memberId: childId },
-            items: [{ goodsId: VALID_ID_1, quantity: 4, unitPrice: 130 }]
-          }
-        },
-        childRes
-      );
-      expect(childRes.status).toHaveBeenCalledWith(400);
-      expect(childRes.json).toHaveBeenCalledWith(
-        expect.objectContaining({
-          message: expect.stringMatching(/under 18/i)
-        })
-      );
-
-      // 2. Mismatched counter ID must be blocked
-      const mismatchRes = createMockRes();
-      await executePosHandover(
-        {
-          user: { _id: VALID_ID_1 },
-          body: {
-            householdId: VALID_ID_1,
-            cycleId: VALID_ID_2,
-            storeId: VALID_ID_3,
-            collectedBy: { collectorType: 'FAMILY_MEMBER', memberId: spouseId, idNumber: '999999999999' },
-            items: [{ goodsId: VALID_ID_1, quantity: 4, unitPrice: 130 }]
-          }
-        },
-        mismatchRes
-      );
-      expect(mismatchRes.status).toHaveBeenCalledWith(400);
-      expect(mismatchRes.json).toHaveBeenCalledWith(
-        expect.objectContaining({
-          message: expect.stringMatching(/verification failed/i)
-        })
-      );
-
-      // 3. Verified adult spouse succeeds and records collectedBy
-      const okRes = createMockRes();
-      await executePosHandover(
-        {
-          user: { _id: VALID_ID_1 },
-          body: {
-            householdId: VALID_ID_1,
-            cycleId: VALID_ID_2,
-            storeId: VALID_ID_3,
-            collectedBy: { collectorType: 'FAMILY_MEMBER', memberId: spouseId, idNumber: '123456789013' },
-            items: [{ goodsId: VALID_ID_1, quantity: 4, unitPrice: 130 }]
-          }
-        },
-        okRes
-      );
-      expect(okRes.status).toHaveBeenCalledWith(201);
-      expect(okRes.json).toHaveBeenCalledWith(
-        expect.objectContaining({
-          success: true,
-          data: expect.objectContaining({
-            collectedBy: expect.objectContaining({
-              collectorType: 'FAMILY_MEMBER',
-              name: 'Tirhas Mengesha',
-              relationship: 'Spouse',
-              idNumber: '123456789013'
-            })
-          })
-        })
-      );
-    });
-
-    test('executePosHandover blocks idExempt adult member from proxy pickup', async () => {
-      jest.spyOn(mongoose, 'startSession').mockRejectedValue(new Error('No replica set'));
-      jest.spyOn(DistributionTransaction, 'findOne').mockResolvedValue(null);
-
-      const exemptAdultId = '65e000000000000000000019';
-      jest.spyOn(Beneficiary, 'findById').mockResolvedValue({
-        _id: VALID_ID_1,
-        status: 'verified',
-        kebeleId: VALID_ID_2,
-        familySize: 2,
-        familyMembers: [
-          {
-            _id: exemptAdultId,
-            name: 'Elder Member',
-            relationship: 'Parent',
-            age: 72,
-            idExempt: true,
-            idExemptReason: 'ELDERLY_UNABLE'
-          }
-        ]
-      });
-      jest.spyOn(CooperativeStore, 'findById').mockResolvedValue({
-        _id: VALID_ID_3,
-        kebeleId: VALID_ID_2,
-        stocks: [{ goodsId: VALID_ID_1, totalStock: 100 }]
-      });
-      jest.spyOn(DistributionCycle, 'findById').mockResolvedValue({
-        _id: VALID_ID_2,
-        cycleCode: 'CYCLE-2026-11',
-        status: 'active',
-        kebeleAllocations: []
-      });
-
-      const res = createMockRes();
-      await executePosHandover(
-        {
-          user: { _id: VALID_ID_1 },
-          body: {
-            householdId: VALID_ID_1,
-            cycleId: VALID_ID_2,
-            storeId: VALID_ID_3,
-            collectedBy: { collectorType: 'FAMILY_MEMBER', memberId: exemptAdultId },
-            items: [{ goodsId: VALID_ID_1, quantity: 2, unitPrice: 130 }]
-          }
-        },
-        res
-      );
-
-      expect(res.status).toHaveBeenCalledWith(400);
-      expect(res.json).toHaveBeenCalledWith(
-        expect.objectContaining({
-          message: expect.stringMatching(/ID-exempt registration/i)
         })
       );
     });

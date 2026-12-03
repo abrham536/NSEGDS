@@ -35,15 +35,16 @@ const userSchema = new mongoose.Schema(
       type: String,
       required: true,
       enum: [
+        'admin',
+        'zone_officer',
+        'woreda_officer',
+        'kebele_officer',
+        'distributer',
         'SYSTEM_ADMIN',
         'ZONE_EXPERT',
         'WOREDA_OFFICER',
         'KEBELE_OFFICER',
         'STOREKEEPER',
-        'admin',
-        'zone_officer',
-        'woreda_officer',
-        'kebele_officer',
         'store_manager'
       ]
     },

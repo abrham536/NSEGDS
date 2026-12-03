@@ -3,45 +3,150 @@ const Location = require('../models/Location');
 const { successResponse, errorResponse } = require('../utils/response');
 const { logAudit } = require('../middleware/audit');
 const { validatePassword } = require('../utils/passwordValidator');
-const { canAccessLocation } = require('../utils/locationScope');
+const { getAccessibleLocationIds, canAccessLocation } = require('../utils/locationScope');
+const { normalizeRole } = require('../middleware/auth');
 
-const isCallerSystemAdmin = (caller) => {
-  if (!caller) return true;
-  const callerRole = (caller.role || '').toUpperCase();
-  return (
-    callerRole === 'SYSTEM_ADMIN' ||
-    callerRole === 'ADMIN' ||
-    caller.username === 'admin' ||
-    !caller.role
-  );
+const OFFICER_ROLES = ['zone_officer', 'woreda_officer', 'kebele_officer'];
+
+const ROLE_RAW_VALUES = {
+  admin: ['admin', 'SYSTEM_ADMIN'],
+  zone_officer: ['zone_officer', 'ZONE_EXPERT'],
+  woreda_officer: ['woreda_officer', 'WOREDA_OFFICER'],
+  kebele_officer: ['kebele_officer', 'KEBELE_OFFICER'],
+  distributer: ['distributer', 'DISTRIBUTER', 'STOREKEEPER', 'store_manager']
 };
 
-const assertCallerCanManageUser = async (caller, targetUser, newRole = null, newLocationId = null) => {
-  if (!caller || isCallerSystemAdmin(caller)) return null;
+const getCallerLocationId = (user) => {
+  if (!user || !user.locationId) return null;
+  return (user.locationId._id || user.locationId).toString();
+};
 
-  const callerRole = (caller.role || '').toUpperCase();
-  if (callerRole !== 'WOREDA_OFFICER') {
-    return 'Unauthorized to manage staff accounts';
+/**
+ * Validates Who-Creates-Whom rules (Section 3):
+ * - admin -> zone_officer (assigned to Zone office)
+ * - zone_officer -> woreda_officer (Woreda under Zone) OR distributer (Zone office)
+ * - woreda_officer -> kebele_officer (Kebele under Woreda) OR distributer (Woreda office)
+ * - kebele_officer -> distributer (Kebele office)
+ */
+const validateCreationPermission = async (caller, targetRoleRaw, targetLocationId) => {
+  const callerRole = normalizeRole(caller.role);
+  const targetRole = normalizeRole(targetRoleRaw);
+  const callerLocId = getCallerLocationId(caller);
+
+  if (callerRole === 'admin') {
+    if (targetRole !== 'zone_officer') {
+      return { error: 'Admin can only create the first Zone Officer. Woreda, Kebele, and Distributer accounts are created by their parent Officers.', status: 403 };
+    }
+    if (!targetLocationId) {
+      return { error: 'Zone office location is required for Zone Officer', status: 400 };
+    }
+    const loc = await Location.findById(targetLocationId).lean();
+    if (!loc || loc.type !== 'zone') {
+      return { error: 'Zone Officer must be assigned to a Zone office', status: 400 };
+    }
+    return { canonicalRole: targetRole, locationId: loc._id };
   }
 
-  const allowedRoles = ['KEBELE_OFFICER', 'STOREKEEPER', 'STORE_MANAGER'];
-  if (targetUser && !allowedRoles.includes((targetUser.role || '').toUpperCase())) {
-    return 'Woreda Officers can only manage Kebele Record Officers and Cooperative Storekeepers';
-  }
-  if (newRole && !allowedRoles.includes(newRole.toUpperCase())) {
-    return 'Woreda Officers can only assign Kebele Record Officer or Cooperative Storekeeper roles';
+  if (callerRole === 'zone_officer') {
+    if (!['woreda_officer', 'distributer'].includes(targetRole)) {
+      return { error: 'Zone Officer can only create Woreda Officers or Zone Distributers', status: 403 };
+    }
+    if (targetRole === 'distributer') {
+      const assignedLocId = targetLocationId || callerLocId;
+      if (!assignedLocId || (callerLocId && assignedLocId.toString() !== callerLocId)) {
+        return { error: 'Zone Officer can only create Distributers for their own Zone office', status: 403 };
+      }
+      return { canonicalRole: targetRole, locationId: assignedLocId };
+    }
+    // woreda_officer
+    if (!targetLocationId) {
+      return { error: 'Woreda office is required for Woreda Officer', status: 400 };
+    }
+    const loc = await Location.findById(targetLocationId).lean();
+    if (!loc || loc.type !== 'woreda') {
+      return { error: 'Woreda Officer must be assigned to a Woreda office', status: 400 };
+    }
+    if (callerLocId && loc.parentId && loc.parentId.toString() !== callerLocId) {
+      return { error: 'Target Woreda is outside your Zone', status: 403 };
+    }
+    return { canonicalRole: targetRole, locationId: loc._id };
   }
 
-  if (targetUser && targetUser.locationId) {
+  if (callerRole === 'woreda_officer') {
+    if (!['kebele_officer', 'distributer'].includes(targetRole)) {
+      return { error: 'Woreda Officer can only create Kebele Officers or Woreda Distributers', status: 403 };
+    }
+    if (targetRole === 'distributer') {
+      const assignedLocId = targetLocationId || callerLocId;
+      if (!assignedLocId || (callerLocId && assignedLocId.toString() !== callerLocId)) {
+        return { error: 'Woreda Officer can only create Distributers for their own Woreda office', status: 403 };
+      }
+      return { canonicalRole: targetRole, locationId: assignedLocId };
+    }
+    // kebele_officer
+    if (!targetLocationId) {
+      return { error: 'Kebele office is required for Kebele Officer', status: 400 };
+    }
+    const loc = await Location.findById(targetLocationId).lean();
+    if (!loc || loc.type !== 'kebele') {
+      return { error: 'Kebele Officer must be assigned to a Kebele office', status: 400 };
+    }
+    if (!callerLocId || !loc.parentId || loc.parentId.toString() !== callerLocId) {
+      return { error: 'Target Kebele is outside your Woreda jurisdiction', status: 403 };
+    }
+    return { canonicalRole: targetRole, locationId: loc._id };
+  }
+
+  if (callerRole === 'kebele_officer') {
+    if (targetRole !== 'distributer') {
+      return { error: 'Kebele Officer can only create Distributers for their own Kebele', status: 403 };
+    }
+    const assignedLocId = targetLocationId || callerLocId;
+    if (!assignedLocId || (callerLocId && assignedLocId.toString() !== callerLocId)) {
+      return { error: 'Kebele Officer can only create Distributers inside their own Kebele', status: 403 };
+    }
+    return { canonicalRole: targetRole, locationId: assignedLocId };
+  }
+
+  return { error: 'Unauthorized to provision user accounts', status: 403 };
+};
+
+/**
+ * Validates whether caller can manage (reset password / deactivate / update) targetUser.
+ * Rule (Section 3): Only the creator or someone above them in the hierarchy can manage the account.
+ */
+const assertCallerCanManageUser = async (caller, targetUser) => {
+  if (!caller) return 'Authentication required';
+  const callerRole = normalizeRole(caller.role);
+  const targetRole = normalizeRole(targetUser.role);
+
+  if (callerRole === 'admin') {
+    if (targetRole !== 'zone_officer') {
+      return 'Admin can only manage or recover Zone Officer accounts';
+    }
+    return null;
+  }
+
+  if (callerRole === 'zone_officer') {
+    if (!['woreda_officer', 'kebele_officer', 'distributer'].includes(targetRole)) {
+      return 'Zone Officer can only manage Woreda Officers, Kebele Officers, and Distributers';
+    }
+  } else if (callerRole === 'woreda_officer') {
+    if (!['kebele_officer', 'distributer'].includes(targetRole)) {
+      return 'Woreda Officer can only manage Kebele Officers and Distributers in their Woreda';
+    }
+  } else if (callerRole === 'kebele_officer') {
+    if (targetRole !== 'distributer') {
+      return 'Kebele Officer can only manage Distributers in their Kebele';
+    }
+  } else {
+    return 'Unauthorized to manage user accounts';
+  }
+
+  if (targetUser.locationId) {
     const allowed = await canAccessLocation(caller, targetUser.locationId);
     if (!allowed) {
-      return 'Access denied: target staff member is outside your Woreda jurisdiction';
-    }
-  }
-  if (newLocationId) {
-    const allowed = await canAccessLocation(caller, newLocationId);
-    if (!allowed) {
-      return 'Access denied: assigned office is outside your Woreda jurisdiction';
+      return 'Access denied: target account is outside your office jurisdiction';
     }
   }
 
@@ -53,24 +158,26 @@ const getUsers = async (req, res) => {
     const { role, status, locationId } = req.query;
     const filter = {};
 
-    if (role) filter.role = role;
+    if (role) {
+      const canonical = normalizeRole(role);
+      filter.role = { $in: ROLE_RAW_VALUES[canonical] || [role] };
+    }
     if (status) filter.status = status;
     if (locationId) filter.locationId = locationId;
 
-    // Delegated boundary filtering for Woreda Officers
-    if (req.user) {
-      const callerRole = (req.user.role || '').toUpperCase();
-      if (callerRole === 'WOREDA_OFFICER') {
-        const callerWoredaId = req.user.locationId ? (req.user.locationId._id || req.user.locationId) : null;
-        if (callerWoredaId) {
-          const kebeles = await Location.find({ parentId: callerWoredaId });
-          const kebeleIds = kebeles.map(k => k._id);
-          filter.$or = [
-            { locationId: callerWoredaId },
-            { locationId: { $in: kebeleIds } },
-            { createdBy: req.user._id }
-          ];
-        }
+    const callerRole = normalizeRole(req.user?.role);
+
+    if (callerRole === 'admin') {
+      // Admin only oversees Zone Officer (and Admin) accounts
+      if (!role) {
+        filter.role = { $in: [...ROLE_RAW_VALUES.zone_officer, ...ROLE_RAW_VALUES.admin] };
+      }
+    } else if (req.user) {
+      const accessible = await getAccessibleLocationIds(req.user);
+      if (accessible) {
+        filter.locationId = filter.locationId
+          ? { $in: accessible.filter(id => id.toString() === filter.locationId.toString()) }
+          : { $in: accessible };
       }
     }
 
@@ -95,7 +202,13 @@ const getUserById = async (req, res) => {
       return errorResponse(res, 'User not found', 404);
     }
 
-    if (req.user && !isCallerSystemAdmin(req.user) && req.user._id.toString() !== user._id.toString()) {
+    const callerRole = normalizeRole(req.user?.role);
+    if (callerRole === 'admin') {
+      const targetRole = normalizeRole(user.role);
+      if (!['admin', 'zone_officer'].includes(targetRole)) {
+        return errorResponse(res, 'Access denied: Admin only oversees Zone Officer accounts', 403);
+      }
+    } else if (req.user && req.user._id.toString() !== user._id.toString()) {
       const allowed = await canAccessLocation(req.user, user.locationId?._id || user.locationId);
       if (!allowed) {
         return errorResponse(res, 'Access denied for this staff account', 403);
@@ -117,33 +230,16 @@ const createUser = async (req, res) => {
     }
 
     const cleanUsername = username.trim().toLowerCase();
+    let finalRole = normalizeRole(role);
+    let finalLocationId = locationId || null;
 
-    // Delegated Staff Provisioning & RBAC
     if (req.user) {
-      const callerRole = (req.user.role || '').toUpperCase();
-      const isSystemAdmin = callerRole === 'SYSTEM_ADMIN' || callerRole === 'ADMIN' || req.user.username === 'admin' || !req.user.role;
-      const isWoredaOfficer = callerRole === 'WOREDA_OFFICER';
-
-      if (!isSystemAdmin && !isWoredaOfficer) {
-        return errorResponse(res, 'Unauthorized to provision staff accounts', 403);
+      const perm = await validateCreationPermission(req.user, role, locationId);
+      if (perm.error) {
+        return errorResponse(res, perm.error, perm.status || 403);
       }
-
-      if (isWoredaOfficer) {
-        const targetRoleUpper = (role || '').toUpperCase();
-        const allowedRoles = ['KEBELE_OFFICER', 'STOREKEEPER', 'STORE_MANAGER'];
-        if (!allowedRoles.includes(targetRoleUpper)) {
-          return errorResponse(res, 'Woreda Officers can only provision Kebele Record Officers and Cooperative Storekeepers', 403);
-        }
-
-        if (!locationId) {
-          return errorResponse(res, 'Staff account must be assigned to a Kebele or Cooperative Store within your Woreda', 400);
-        }
-
-        const withinScope = await canAccessLocation(req.user, locationId);
-        if (!withinScope) {
-          return errorResponse(res, 'Access denied: assigned office is outside your Woreda jurisdiction', 403);
-        }
-      }
+      finalRole = perm.canonicalRole;
+      finalLocationId = perm.locationId;
     }
 
     // Server-side strong password validation
@@ -161,13 +257,13 @@ const createUser = async (req, res) => {
     const mustChangePassword = req.body.mustChangePassword !== undefined ? !!req.body.mustChangePassword : true;
 
     const newUser = await User.create({
-      fullName,
+      fullName: fullName.trim(),
       username: cleanUsername,
       email: email || '',
       passwordHash,
       phone: phone || '',
-      role,
-      locationId: locationId || null,
+      role: finalRole,
+      locationId: finalLocationId,
       language: language || 'en',
       mustChangePassword,
       createdBy: req.user ? req.user._id : null
@@ -198,20 +294,33 @@ const updateUser = async (req, res) => {
       return errorResponse(res, 'User not found', 404);
     }
 
-    const guardError = await assertCallerCanManageUser(req.user, user, role, locationId);
+    const guardError = await assertCallerCanManageUser(req.user, user);
     if (guardError) {
       return errorResponse(res, guardError, 403);
     }
 
-    if (fullName) user.fullName = fullName;
+    // Section 3: One user has one office and one role. To change role/office, deactivate old account and create a new one.
+    if (role && normalizeRole(role) !== normalizeRole(user.role)) {
+      return errorResponse(
+        res,
+        'One user has one role. To change a role, deactivate this account and create a new one.',
+        400
+      );
+    }
+    if (locationId !== undefined && user.locationId && locationId.toString() !== user.locationId.toString()) {
+      return errorResponse(
+        res,
+        'One user belongs to one office. To move an employee, deactivate this account and create a new one.',
+        400
+      );
+    }
+
+    if (fullName) user.fullName = fullName.trim();
     if (email !== undefined) user.email = email;
     if (phone !== undefined) user.phone = phone;
-    if (role) user.role = role;
-    if (locationId !== undefined) user.locationId = locationId;
     if (language) user.language = language;
 
     if (password) {
-      // Server-side strong password validation
       const validation = validatePassword(password, user.username);
       if (!validation.isValid) {
         return errorResponse(res, validation.message, 400);
@@ -252,7 +361,6 @@ const resetPassword = async (req, res) => {
       return errorResponse(res, guardError, 403);
     }
 
-    // Server-side strong password validation
     const validation = validatePassword(newPassword, user.username);
     if (!validation.isValid) {
       return errorResponse(res, validation.message, 400);
@@ -289,6 +397,30 @@ const updateUserStatus = async (req, res) => {
     const guardError = await assertCallerCanManageUser(req.user, user);
     if (guardError) {
       return errorResponse(res, guardError, 403);
+    }
+
+    if (status === 'inactive') {
+      if (req.user && req.user._id && user._id.toString() === req.user._id.toString()) {
+        return errorResponse(res, 'You cannot deactivate your own account', 400);
+      }
+
+      const targetCanonicalRole = normalizeRole(user.role);
+      if (OFFICER_ROLES.includes(targetCanonicalRole) && user.locationId) {
+        const remainingActiveOfficers = await User.countDocuments({
+          _id: { $ne: user._id },
+          locationId: user.locationId,
+          status: 'active',
+          role: { $in: ROLE_RAW_VALUES[targetCanonicalRole] || [user.role] }
+        });
+
+        if (remainingActiveOfficers === 0) {
+          return errorResponse(
+            res,
+            'An office must always keep at least one active Officer. Cannot deactivate the last active Officer.',
+            400
+          );
+        }
+      }
     }
 
     if (status && ['active', 'inactive'].includes(status)) {

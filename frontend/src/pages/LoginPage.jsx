@@ -63,19 +63,27 @@ export const LoginPage = () => {
       }
 
       // Route operational roles to their respective workstations
-      if (user.role === 'ZONE_EXPERT' || user.role === 'zone_officer') {
+      const roleLower = (user.role || '').toLowerCase();
+      if (roleLower === 'zone_expert' || roleLower === 'zone_officer') {
         navigate('/zone');
-      } else if (user.role === 'WOREDA_OFFICER' || user.role === 'woreda_officer') {
+      } else if (roleLower === 'woreda_officer') {
         navigate('/woreda');
-      } else if (user.role === 'KEBELE_OFFICER' || user.role === 'kebele_officer') {
+      } else if (roleLower === 'kebele_officer') {
         navigate('/kebele');
-      } else if (user.role === 'STOREKEEPER' || user.role === 'store_manager') {
+      } else if (roleLower === 'distributer' || roleLower === 'storekeeper' || roleLower === 'store_manager') {
         navigate('/store');
       } else {
         navigate('/');
       }
     } catch (err) {
-      setError(err.message || 'Login failed. Please check credentials.');
+      const apiMsg = err?.response?.data?.message;
+      if (apiMsg) {
+        setError(apiMsg);
+      } else if (err?.response?.status === 500) {
+        setError('Server error (500): Make sure the backend server is running on http://localhost:5000 (cd backend && npm start).');
+      } else {
+        setError(err.message || 'Login failed. Please check credentials.');
+      }
     } finally {
       setLoading(false);
     }
@@ -353,8 +361,8 @@ export const LoginPage = () => {
             </button>
           ) : (
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.4rem' }}>
-              <button type="button" onClick={() => handleQuickLogin('zone_expert')} className="btn btn-secondary btn-sm" style={{ fontSize: '0.74rem' }}>
-                1. Zone Expert
+              <button type="button" onClick={() => handleQuickLogin('zone_officer')} className="btn btn-secondary btn-sm" style={{ fontSize: '0.74rem' }}>
+                1. Zone Officer
               </button>
               <button type="button" onClick={() => handleQuickLogin('woreda_officer')} className="btn btn-secondary btn-sm" style={{ fontSize: '0.74rem' }}>
                 2. Woreda Officer
@@ -362,8 +370,14 @@ export const LoginPage = () => {
               <button type="button" onClick={() => handleQuickLogin('kebele_officer')} className="btn btn-secondary btn-sm" style={{ fontSize: '0.74rem' }}>
                 3. Kebele Officer
               </button>
-              <button type="button" onClick={() => handleQuickLogin('storekeeper')} className="btn btn-secondary btn-sm" style={{ fontSize: '0.74rem' }}>
-                4. Storekeeper POS
+              <button type="button" onClick={() => handleQuickLogin('kebele_distributer')} className="btn btn-secondary btn-sm" style={{ fontSize: '0.74rem' }}>
+                4. Kebele Distributer
+              </button>
+              <button type="button" onClick={() => handleQuickLogin('zone_distributer')} className="btn btn-secondary btn-sm" style={{ fontSize: '0.74rem' }}>
+                5. Zone Distributer
+              </button>
+              <button type="button" onClick={() => handleQuickLogin('woreda_distributer')} className="btn btn-secondary btn-sm" style={{ fontSize: '0.74rem' }}>
+                6. Woreda Distributer
               </button>
             </div>
           )}

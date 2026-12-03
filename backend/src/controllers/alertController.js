@@ -1,34 +1,35 @@
-const Alert = require('../models/Alert');
+const Notification = require('../models/Notification');
 const { runAlertScans } = require('../jobs/alertJob');
 const { successResponse, errorResponse } = require('../utils/response');
-const { getAccessibleLocationIds, canAccessLocation } = require('../utils/locationScope');
 
 const getAlerts = async (req, res) => {
   try {
     const { type, isDismissed } = req.query;
-    const filter = {};
+    const filter = {
+      userId: req.user._id,
+      category: 'alert'
+    };
 
     if (type) filter.type = type;
     if (isDismissed !== undefined) {
-      filter.isDismissed = isDismissed === 'true';
+      filter.isRead = isDismissed === 'true';
     } else {
-      filter.isDismissed = false;
+      filter.isRead = false;
     }
 
-    const accessible = await getAccessibleLocationIds(req.user);
-    if (accessible) {
-      filter.$or = [
-        { locationId: { $in: accessible } },
-        { locationId: null }
-      ];
-    }
-
-    const alerts = await Alert.find(filter)
+    const alerts = await Notification.find(filter)
       .populate('locationId', 'name nameAm code type')
       .populate('goodsId', 'name nameAm unit')
       .sort({ createdAt: -1 });
 
-    return successResponse(res, alerts, 'Alerts retrieved');
+    // Expose isDismissed alias alongside isRead for UI compatibility
+    const mapped = alerts.map(a => {
+      const obj = a.toObject();
+      obj.isDismissed = obj.isRead;
+      return obj;
+    });
+
+    return successResponse(res, mapped, 'Alerts retrieved');
   } catch (err) {
     return errorResponse(res, 'Failed to fetch alerts', 500);
   }
@@ -36,22 +37,18 @@ const getAlerts = async (req, res) => {
 
 const dismissAlert = async (req, res) => {
   try {
-    const existing = await Alert.findById(req.params.id);
+    const existing = await Notification.findOneAndUpdate(
+      { _id: req.params.id, userId: req.user._id },
+      { isRead: true },
+      { new: true }
+    );
     if (!existing) {
       return errorResponse(res, 'Alert not found', 404);
     }
 
-    if (existing.locationId) {
-      const allowed = await canAccessLocation(req.user, existing.locationId);
-      if (!allowed) {
-        return errorResponse(res, 'Access denied for this office alert', 403);
-      }
-    }
-
-    existing.isDismissed = true;
-    await existing.save();
-
-    return successResponse(res, existing, 'Alert dismissed');
+    const obj = existing.toObject();
+    obj.isDismissed = obj.isRead;
+    return successResponse(res, obj, 'Alert dismissed');
   } catch (err) {
     return errorResponse(res, 'Failed to dismiss alert', 500);
   }
@@ -60,7 +57,7 @@ const dismissAlert = async (req, res) => {
 const triggerAlertScan = async (req, res) => {
   try {
     const count = await runAlertScans();
-    return successResponse(res, { newAlertsGenerated: count }, 'Rule-based alert scan completed');
+    return successResponse(res, { newAlertsGenerated: count }, 'Daily alert scan completed');
   } catch (err) {
     return errorResponse(res, 'Failed to run alert scan', 500);
   }

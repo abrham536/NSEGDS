@@ -1,7 +1,9 @@
 const { createUser, updateUser, resetPassword } = require('../src/controllers/userController');
 const User = require('../src/models/User');
+const Location = require('../src/models/Location');
 
 jest.mock('../src/models/User');
+jest.mock('../src/models/Location');
 jest.mock('../middleware/audit', () => ({
   logAudit: jest.fn().mockResolvedValue({})
 }), { virtual: true });
@@ -99,6 +101,9 @@ describe('Server-side password rules on user creation and reset', () => {
     });
 
     test('accepts strong compliant password and creates user', async () => {
+      Location.findById = jest.fn().mockReturnValue({
+        lean: jest.fn().mockResolvedValue({ _id: 'kebele1', type: 'kebele', parentId: 'woreda1' })
+      });
       User.findOne = jest.fn().mockResolvedValue(null);
       User.hashPassword = jest.fn().mockResolvedValue('hashed_secret_pw');
       User.create = jest.fn().mockResolvedValue({
@@ -119,9 +124,10 @@ describe('Server-side password rules on user creation and reset', () => {
           fullName: 'Abebe Kebede',
           username: 'akebede',
           password: 'Secure#Pass2026!',
-          role: 'kebele_officer'
+          role: 'kebele_officer',
+          locationId: 'kebele1'
         },
-        user: { username: 'admin' },
+        user: { _id: 'wo1', username: 'woreda_officer', role: 'woreda_officer', locationId: 'woreda1' },
         ip: '127.0.0.1'
       };
 
@@ -136,16 +142,18 @@ describe('Server-side password rules on user creation and reset', () => {
   });
 
   describe('resetPassword password validation', () => {
-    test('rejects weak password on admin reset', async () => {
+    test('rejects weak password on officer reset', async () => {
       User.findById = jest.fn().mockResolvedValue({
         _id: 'user456',
-        username: 'store_manager'
+        username: 'kebele_distributer',
+        role: 'distributer',
+        locationId: null
       });
 
       const mockReq = {
         params: { id: 'user456' },
         body: { newPassword: '123' },
-        user: { username: 'admin' }
+        user: { _id: 'ko1', username: 'kebele_officer', role: 'kebele_officer', locationId: 'kebele1' }
       };
 
       await resetPassword(mockReq, mockRes);
@@ -160,13 +168,15 @@ describe('Server-side password rules on user creation and reset', () => {
     test('rejects reset password containing username', async () => {
       User.findById = jest.fn().mockResolvedValue({
         _id: 'user456',
-        username: 'store_manager'
+        username: 'store_manager',
+        role: 'distributer',
+        locationId: null
       });
 
       const mockReq = {
         params: { id: 'user456' },
         body: { newPassword: 'Store_Manager#2026' },
-        user: { username: 'admin' }
+        user: { _id: 'ko1', username: 'kebele_officer', role: 'kebele_officer', locationId: 'kebele1' }
       };
 
       await resetPassword(mockReq, mockRes);
@@ -183,6 +193,8 @@ describe('Server-side password rules on user creation and reset', () => {
       User.findById = jest.fn().mockResolvedValue({
         _id: 'user456',
         username: 'store_manager',
+        role: 'distributer',
+        locationId: null,
         failedLogins: 4,
         lockedUntil: new Date(),
         save: mockSave
@@ -192,7 +204,7 @@ describe('Server-side password rules on user creation and reset', () => {
       const mockReq = {
         params: { id: 'user456' },
         body: { newPassword: 'W@rehouse#2026Key' },
-        user: { username: 'admin' },
+        user: { _id: 'ko1', username: 'kebele_officer', role: 'kebele_officer', locationId: 'kebele1' },
         ip: '127.0.0.1'
       };
 

@@ -45,6 +45,17 @@ const updateLocationSchema = {
   })
 };
 
+const createZoneWithOfficerSchema = {
+  body: z.object({
+    name: z.string({ required_error: 'Zone name is required' }).trim().min(2).max(120),
+    nameAm: z.string().trim().max(120).optional(),
+    code: z.string({ required_error: 'Zone code is required' }).trim().min(2).max(40),
+    population: z.coerce.number().int().min(0).optional(),
+    householdCount: z.coerce.number().int().min(0).optional(),
+    officer: staffPayloadSchema
+  })
+};
+
 const createWoredaWithOfficerSchema = {
   body: z.object({
     name: z.string({ required_error: 'Woreda name is required' }).trim().min(2).max(120),
@@ -86,6 +97,7 @@ module.exports = {
   getLocationByIdSchema: { params: idParamSchema },
   createLocationSchema,
   updateLocationSchema,
+  createZoneWithOfficerSchema,
   createWoredaWithOfficerSchema,
   createKebeleWithOfficerSchema,
   createDistributorWithStorekeeperSchema

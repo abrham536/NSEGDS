@@ -7,10 +7,11 @@ const { idParamSchema } = require('../validators/common');
 
 router.use(authenticate);
 
-router.get('/', alertController.getAlerts);
-router.patch('/:id/dismiss', validate({ params: idParamSchema }), alertController.dismissAlert);
+// Operational staff only (Admin excluded per Section 4.1)
+router.get('/', requireRoles('zone_officer', 'woreda_officer', 'kebele_officer', 'distributer'), alertController.getAlerts);
+router.patch('/:id/dismiss', requireRoles('zone_officer', 'woreda_officer', 'kebele_officer', 'distributer'), validate({ params: idParamSchema }), alertController.dismissAlert);
 
-// Manual scan trigger
-router.post('/scan', requireRoles('admin', 'zone_officer'), alertController.triggerAlertScan);
+// Manual scan trigger (Zone Officer only)
+router.post('/scan', requireRoles('zone_officer'), alertController.triggerAlertScan);
 
 module.exports = router;

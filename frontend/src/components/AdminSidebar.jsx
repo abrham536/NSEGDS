@@ -1,23 +1,10 @@
 import React from 'react';
 import { NavLink, useSearchParams, Link } from 'react-router-dom';
-import { useTranslation } from 'react-i18next';
-import {
-  ShieldCheck,
-  Users,
-  MapPin,
-  Package,
-  Layers,
-  History,
-  Lock,
-  X,
-  Activity,
-  ArrowLeft
-} from 'lucide-react';
+import { ShieldCheck, Users, MapPin, History, X } from 'lucide-react';
 
 export const AdminSidebar = ({ isOpen = false, onClose = () => {} }) => {
-  const { t } = useTranslation();
   const [searchParams] = useSearchParams();
-  const currentTab = searchParams.get('tab') || 'users';
+  const currentTab = searchParams.get('tab') || 'zone';
 
   const handleLinkClick = () => {
     if (onClose) onClose();
@@ -39,7 +26,7 @@ export const AdminSidebar = ({ isOpen = false, onClose = () => {} }) => {
               ADMIN CONSOLE
             </div>
             <div style={{ fontSize: '0.7rem', color: '#38bdf8', fontWeight: 600 }}>
-              IT & System Governance
+              Zone Bootstrap & Audit Log
             </div>
           </div>
         </div>
@@ -56,10 +43,18 @@ export const AdminSidebar = ({ isOpen = false, onClose = () => {} }) => {
       </div>
 
       <nav className="admin-sidebar-nav">
-        {/* Core Administrative Tools */}
         <div className="admin-section-label">
-          IDENTITY & ACCESS
+          SYSTEM GOVERNANCE
         </div>
+
+        <Link
+          to="/admin?tab=zone"
+          className={`admin-nav-link ${isTabActive('zone') ? 'active' : ''}`}
+          onClick={handleLinkClick}
+        >
+          <MapPin size={17} />
+          <span>Zone Bootstrap</span>
+        </Link>
 
         <Link
           to="/admin?tab=users"
@@ -67,52 +62,12 @@ export const AdminSidebar = ({ isOpen = false, onClose = () => {} }) => {
           onClick={handleLinkClick}
         >
           <Users size={17} />
-          <span>{t('nav.users', 'User Accounts & RBAC')}</span>
+          <span>Zone Officer Recovery</span>
         </Link>
 
         <div className="admin-section-label">
-          SYSTEM CONFIGURATION
+          ACCOUNTABILITY
         </div>
-
-        <Link
-          to="/admin?tab=offices"
-          className={`admin-nav-link ${isTabActive('offices') ? 'active' : ''}`}
-          onClick={handleLinkClick}
-        >
-          <MapPin size={17} />
-          <span>{t('nav.offices', 'Administrative Hierarchy')}</span>
-        </Link>
-
-        <Link
-          to="/admin?tab=goods"
-          className={`admin-nav-link ${isTabActive('goods') ? 'active' : ''}`}
-          onClick={handleLinkClick}
-        >
-          <Package size={17} />
-          <span>{t('nav.goods', 'Goods & Price Catalog')}</span>
-        </Link>
-
-        <Link
-          to="/admin?tab=quotas"
-          className={`admin-nav-link ${isTabActive('quotas') ? 'active' : ''}`}
-          onClick={handleLinkClick}
-        >
-          <Layers size={17} />
-          <span>{t('nav.quotaRules', 'Quota Policy Formulas')}</span>
-        </Link>
-
-        <div className="admin-section-label">
-          SECURITY & COMPLIANCE
-        </div>
-
-        <Link
-          to="/admin?tab=security"
-          className={`admin-nav-link ${isTabActive('security') ? 'active' : ''}`}
-          onClick={handleLinkClick}
-        >
-          <Lock size={17} />
-          <span>Security & Backups</span>
-        </Link>
 
         <NavLink
           to="/admin/audit-logs"
@@ -120,33 +75,9 @@ export const AdminSidebar = ({ isOpen = false, onClose = () => {} }) => {
           onClick={handleLinkClick}
         >
           <History size={17} />
-          <span>{t('nav.auditLog', 'Immutable Audit Logs')}</span>
+          <span>Immutable Audit Log</span>
         </NavLink>
-
-        <div className="admin-section-label">
-          CROSS-SYSTEM NAVIGATION
-        </div>
-
-        <Link
-          to="/"
-          className="admin-nav-link"
-          style={{ background: 'rgba(59, 130, 246, 0.1)', color: '#93c5fd' }}
-        >
-          <ArrowLeft size={17} />
-          <span>Civil Service Workspace</span>
-        </Link>
       </nav>
-
-      {/* Admin Status Footer */}
-      <div className="admin-sidebar-footer">
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', marginBottom: '0.3rem' }}>
-          <span style={{ width: '8px', height: '8px', borderRadius: '50%', background: '#10b981', display: 'inline-block' }}></span>
-          <span style={{ fontSize: '0.72rem', color: '#94a3b8', fontWeight: 600 }}>SYSTEM OPERATIONAL</span>
-        </div>
-        <div style={{ fontSize: '0.68rem', color: '#64748b' }}>
-          North Shewa Zone IT Division
-        </div>
-      </div>
     </aside>
   );
 };

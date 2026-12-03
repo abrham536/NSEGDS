@@ -7,49 +7,48 @@ const {
   getLocationByIdSchema,
   createLocationSchema,
   updateLocationSchema,
+  createZoneWithOfficerSchema,
   createWoredaWithOfficerSchema,
-  createKebeleWithOfficerSchema,
-  createDistributorWithStorekeeperSchema
+  createKebeleWithOfficerSchema
 } = require('../validators/locationValidators');
 
 router.use(authenticate);
 
-// Auto-suggest next unique code for Woreda, Kebele, or Distributor
+// Auto-suggest next unique code for Zone, Woreda, or Kebele
 router.get('/next-code', locationController.getNextLocationCode);
 
 // Hierarchy and listings
 router.get('/hierarchy', locationController.getLocationHierarchy);
-router.get('/distributors', locationController.getDistributors);
 router.get('/', locationController.getLocations);
 router.get('/:id', validate(getLocationByIdSchema), locationController.getLocationById);
 
-// Option A: Cascading Atomic Creation Endpoints
-// 1. Zone adds Woreda and provisions Woreda Officer
+// Hierarchical Office + Officer Creation (Section 3: Who Creates Whom)
+// 1. Admin bootstraps Zone and first Zone Officer
+router.post(
+  '/zone-with-officer',
+  requireRoles('admin'),
+  validate(createZoneWithOfficerSchema),
+  locationController.createZoneWithOfficer
+);
+
+// 2. Zone Officer adds Woreda and provisions Woreda Officer
 router.post(
   '/woreda-with-officer',
-  requireRoles('admin', 'SYSTEM_ADMIN', 'zone_officer', 'ZONE_EXPERT'),
+  requireRoles('zone_officer'),
   validate(createWoredaWithOfficerSchema),
   locationController.createWoredaWithOfficer
 );
 
-// 2. Woreda adds Kebele and provisions Kebele Officer
+// 3. Woreda Officer adds Kebele and provisions Kebele Officer
 router.post(
   '/kebele-with-officer',
-  requireRoles('admin', 'SYSTEM_ADMIN', 'woreda_officer', 'WOREDA_OFFICER'),
+  requireRoles('woreda_officer'),
   validate(createKebeleWithOfficerSchema),
   locationController.createKebeleWithOfficer
 );
 
-// 3. Woreda registers Distributor and provisions Storekeeper
-router.post(
-  '/distributor-with-storekeeper',
-  requireRoles('admin', 'SYSTEM_ADMIN', 'woreda_officer', 'WOREDA_OFFICER'),
-  validate(createDistributorWithStorekeeperSchema),
-  locationController.createDistributorWithStorekeeper
-);
-
-// Admin-only standard creation and update
-router.post('/', requireRoles('admin', 'SYSTEM_ADMIN'), validate(createLocationSchema), locationController.createLocation);
-router.put('/:id', requireRoles('admin', 'SYSTEM_ADMIN'), validate(updateLocationSchema), locationController.updateLocation);
+// Direct office creation/update (strictly scoped by role level in controller)
+router.post('/', requireRoles('admin', 'zone_officer', 'woreda_officer'), validate(createLocationSchema), locationController.createLocation);
+router.put('/:id', requireRoles('admin', 'zone_officer', 'woreda_officer'), validate(updateLocationSchema), locationController.updateLocation);
 
 module.exports = router;

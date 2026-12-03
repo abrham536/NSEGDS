@@ -7,7 +7,6 @@ import {
   Package,
   Users,
   ArrowRightLeft,
-  Send,
   AlertTriangle,
   CheckCircle,
   Clock,
@@ -17,13 +16,14 @@ import {
   UserCheck,
   Store,
   FileText,
-  Sparkles
+  Sparkles,
+  Calendar
 } from 'lucide-react';
 import { HorizontalBarChart, DonutStatusChart } from '../components/AnalyticsCharts';
 
 export const DashboardPage = () => {
   const { user, hasRole } = useAuth();
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const [summary, setSummary] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -35,7 +35,7 @@ export const DashboardPage = () => {
         setSummary(res.data.data);
       }
     } catch {
-      setError('Failed to load dashboard metrics');
+      setError('Failed to load live dashboard metrics');
     } finally {
       setLoading(false);
     }
@@ -55,7 +55,7 @@ export const DashboardPage = () => {
   };
 
   if (loading) {
-    return <div style={{ padding: '2rem', textAlign: 'center' }}>Loading dashboard data...</div>;
+    return <div style={{ padding: '2rem', textAlign: 'center' }}>Loading live ledger dashboard...</div>;
   }
 
   if (error) {
@@ -63,18 +63,17 @@ export const DashboardPage = () => {
   }
 
   const metrics = summary?.metrics;
-  const maxStock = Math.max(
-    1,
-    ...(metrics?.totalStockByGoods?.map(g => g.quantity) || [1])
-  );
+  const maxStock = Math.max(1, ...(metrics?.totalStockByGoods?.map(g => g.quantity) || [1]));
+  const ethDate = summary?.ethiopianDate;
+  const ordersByStatus = metrics?.ordersByStatus || {};
 
   const workstations = [
     {
       to: '/zone',
-      show: hasRole('ZONE_EXPERT', 'zone_officer', 'SYSTEM_ADMIN', 'admin'),
-      step: '1. Zone Oversight',
-      title: 'Zone Trade Expert',
-      desc: 'Regional quotas, Woreda allocations & price ceilings',
+      show: hasRole('zone_officer'),
+      step: '1. Zone Level',
+      title: 'Zone Officer',
+      desc: 'Woredas, goods & quota rules, approve Woreda orders, Zone min stock',
       bg: '#eff6ff',
       border: '#bfdbfe',
       color: '#1e3a8a',
@@ -82,10 +81,10 @@ export const DashboardPage = () => {
     },
     {
       to: '/woreda',
-      show: hasRole('WOREDA_OFFICER', 'woreda_officer', 'ZONE_EXPERT', 'zone_officer', 'SYSTEM_ADMIN', 'admin'),
-      step: '2. Woreda Office',
-      title: 'Woreda Trade Officer',
-      desc: 'Approve Kebele requests, issue allocation letters & staff',
+      show: hasRole('woreda_officer'),
+      step: '2. Woreda Level',
+      title: 'Woreda Officer',
+      desc: 'Order from Zone, approve Kebele orders, verify/return households',
       bg: '#fffbeb',
       border: '#fde68a',
       color: '#92400e',
@@ -93,10 +92,10 @@ export const DashboardPage = () => {
     },
     {
       to: '/kebele',
-      show: hasRole('KEBELE_OFFICER', 'kebele_officer', 'SYSTEM_ADMIN', 'admin'),
-      step: '3. Kebele Census',
-      title: 'Kebele Record Officer',
-      desc: 'Verify Fayda IDs, manage households & Got pickup schedules',
+      show: hasRole('kebele_officer'),
+      step: '3. Kebele Level',
+      title: 'Kebele Officer',
+      desc: 'Register households & members, order from Woreda, approve reversals',
       bg: '#f0fdf4',
       border: '#bbf7d0',
       color: '#166534',
@@ -104,10 +103,10 @@ export const DashboardPage = () => {
     },
     {
       to: '/store',
-      show: hasRole('STOREKEEPER', 'store_manager', 'SYSTEM_ADMIN', 'admin'),
-      step: '4. Cooperative Store',
-      title: 'Cooperative Store POS',
-      desc: 'Confirm stock arrival, POS handover & daily cash report',
+      show: hasRole('distributer'),
+      step: '4. Physical Store',
+      title: 'Distributer Workstation',
+      desc: 'FEFO dispatch & receipt, physical stock count, Kebele counter handover',
       bg: '#faf5ff',
       border: '#e9d5ff',
       color: '#6b21a8',
@@ -117,7 +116,7 @@ export const DashboardPage = () => {
 
   return (
     <div>
-      {/* Gradient Welcome Hero Banner */}
+      {/* Hero Banner */}
       <div className="hero-banner">
         <div>
           <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginBottom: '0.65rem' }}>
@@ -125,8 +124,10 @@ export const DashboardPage = () => {
               <Sparkles size={13} /> {summary?.userOffice || 'North Shewa Zone'}
             </span>
             <span className="hero-pill">
-              Cycle: {summary?.currentPeriod}
+              <Calendar size={13} /> EC Period: {summary?.currentPeriod}
+              {ethDate ? ` (${i18n.language === 'am' ? ethDate.formattedAm : ethDate.formattedEn})` : ''}
             </span>
+            <span className="hero-pill">Read-Only Live Ledger (BR-22)</span>
           </div>
           <h2 style={{ fontSize: '1.5rem', fontWeight: 800, marginBottom: '0.25rem' }}>
             {t('dashboard.welcome', 'Welcome back')}, {user?.fullName}
@@ -139,23 +140,23 @@ export const DashboardPage = () => {
         <div style={{ display: 'flex', gap: '0.55rem', flexWrap: 'wrap' }}>
           <Link to="/requests" className="btn" style={{ background: 'rgba(255,255,255,0.16)', color: '#fff', borderColor: 'rgba(255,255,255,0.28)' }}>
             <ArrowRightLeft size={15} />
-            {t('nav.stockRequests', 'Stock Requests & Transfers')}
+            Supply Orders
           </Link>
           <Link to="/reports" className="btn" style={{ background: '#ffffff', color: '#1e3a8a', fontWeight: 700 }}>
             <FileText size={15} />
-            {t('nav.reports', 'Reports & Reconciliation')}
+            Reports
           </Link>
         </div>
       </div>
 
-      {/* Role-Aware Quick Workstations */}
+      {/* Role Workstation Cards */}
       {workstations.length > 0 && (
         <div style={{ marginBottom: '1.5rem' }}>
           <div style={{ fontSize: '0.8rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: '0.65rem' }}>
-            {t('dashboard.quickActions', 'Your Active Governance Workstations')}
+            Your Active Workstation
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))', gap: '0.85rem' }}>
-            {workstations.map((w) => {
+            {workstations.map(w => {
               const Icon = w.icon;
               return (
                 <Link
@@ -177,62 +178,64 @@ export const DashboardPage = () => {
         </div>
       )}
 
-      {/* Clickable Metric Cards */}
+      {/* BR-22 KPI Cards */}
       <div className="grid-cards">
         <Link to="/beneficiaries" className="card card-interactive" style={{ textDecoration: 'none' }}>
           <div className="card-title" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <span>{t('dashboard.beneficiaries', 'Beneficiaries')}</span>
+            <span>Households</span>
             <Users size={16} color="var(--primary-light)" />
           </div>
           <div className="card-value">{metrics?.totalBeneficiaries || 0}</div>
           <div style={{ fontSize: '0.8rem', color: 'var(--success)', marginTop: '0.35rem', fontWeight: 600 }}>
-            {metrics?.verifiedBeneficiaries || 0} {t('dashboard.verifiedHouseholds', 'Verified Households')}
+            {metrics?.verifiedBeneficiaries || 0} Verified • {metrics?.beneficiaryStatusBreakdown?.registered || 0} Pending • {metrics?.beneficiaryStatusBreakdown?.returned || 0} Returned
           </div>
         </Link>
 
         <Link to="/requests" className="card card-interactive" style={{ textDecoration: 'none' }}>
           <div className="card-title" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <span>{t('dashboard.pendingRequests', 'Pending Requests')}</span>
+            <span>Supply Orders</span>
             <Clock size={16} color="var(--warning)" />
           </div>
-          <div className="card-value">{metrics?.pendingRequestsCount || 0}</div>
+          <div className="card-value">{ordersByStatus.pending || 0}</div>
           <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginTop: '0.35rem' }}>
-            {t('dashboard.awaitingReview', 'Awaiting administrative review')}
-          </div>
-        </Link>
-
-        <Link to="/requests" className="card card-interactive" style={{ textDecoration: 'none' }}>
-          <div className="card-title" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <span>{t('dashboard.inTransit', 'In-Transit Transfers')}</span>
-            <ArrowRightLeft size={16} color="var(--primary-light)" />
-          </div>
-          <div className="card-value">{metrics?.inTransitTransfersCount || 0}</div>
-          <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginTop: '0.35rem' }}>
-            {t('dashboard.enRoute', 'En route to receiving offices')}
+            Pending • {ordersByStatus.approved || 0} Approved • {ordersByStatus.dispatched || 0} Dispatched
           </div>
         </Link>
 
         <Link to="/distribution" className="card card-interactive" style={{ textDecoration: 'none' }}>
           <div className="card-title" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <span>{t('dashboard.monthlyDistributions', 'Month Distributions')}</span>
+            <span>Month Distributions</span>
             <CheckCircle size={16} color="var(--success)" />
           </div>
           <div className="card-value">{metrics?.monthlyDistributionsCount || 0}</div>
           <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginTop: '0.35rem' }}>
-            {t('dashboard.completedThisMonth', 'Completed this month')}
+            EC {summary?.currentPeriod} ({metrics?.monthlyReversedCount || 0} reversed)
           </div>
         </Link>
 
-        <Link to="/alerts" className="card card-interactive" style={{ textDecoration: 'none' }}>
+        <Link to="/inventory" className="card card-interactive" style={{ textDecoration: 'none' }}>
           <div className="card-title" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <span>{t('dashboard.activeAlerts', 'Active Alerts')}</span>
-            <AlertTriangle size={16} color="var(--danger)" />
+            <span>Shortages &amp; Variances</span>
+            <AlertTriangle size={16} color="#d97706" />
           </div>
-          <div className="card-value" style={{ color: metrics?.activeAlertsCount > 0 ? 'var(--danger)' : 'var(--text-main)' }}>
-            {metrics?.activeAlertsCount || 0}
+          <div className="card-value" style={{ color: (metrics?.shortagesCount || 0) + (metrics?.openStockVariancesCount || 0) > 0 ? '#d97706' : 'var(--text-main)' }}>
+            {(metrics?.shortagesCount || 0) + (metrics?.openStockVariancesCount || 0)}
           </div>
           <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginTop: '0.35rem' }}>
-            {t('dashboard.thresholdsWarnings', 'Thresholds & Warnings')}
+            {metrics?.shortagesCount || 0} order shortages • {metrics?.openStockVariancesCount || 0} open counts
+          </div>
+        </Link>
+
+        <Link to="/inventory" className="card card-interactive" style={{ textDecoration: 'none' }}>
+          <div className="card-title" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <span>Expiring (&le; 30 Days)</span>
+            <Package size={16} color="var(--danger)" />
+          </div>
+          <div className="card-value" style={{ color: metrics?.expiringSoonCount > 0 ? 'var(--danger)' : 'var(--text-main)' }}>
+            {metrics?.expiringSoonCount || 0}
+          </div>
+          <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginTop: '0.35rem' }}>
+            {metrics?.activeAlertsCount || 0} active unread alerts
           </div>
         </Link>
       </div>
@@ -240,8 +243,8 @@ export const DashboardPage = () => {
       {/* Analytics Charts Grid */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '1.25rem', marginBottom: '1.5rem' }}>
         <HorizontalBarChart
-          title={t('dashboard.stockLevels', 'Available Stock in Office Scope')}
-          subtitle="Live commodity balances across accessible stores"
+          title="Live Unexpired Stock by Commodity"
+          subtitle="Aggregated directly from FEFO Inventory batches in your scope"
           items={(metrics?.totalStockByGoods || []).map((g, idx) => ({
             label: g.name,
             value: g.quantity,
@@ -251,25 +254,67 @@ export const DashboardPage = () => {
         />
 
         <DonutStatusChart
-          title="Beneficiary Verification Overview"
-          subtitle="Registered households by eligibility status"
+          title="Households by Verification Status"
+          subtitle="Live Household Registry Breakdown"
           segments={[
-            { label: 'Verified Eligible', value: metrics?.beneficiaryStatusBreakdown?.verified ?? metrics?.verifiedBeneficiaries ?? 0, color: '#16a34a' },
-            { label: 'Pending Verification', value: metrics?.beneficiaryStatusBreakdown?.registered ?? 0, color: '#f59e0b' },
+            { label: 'Verified', value: metrics?.beneficiaryStatusBreakdown?.verified ?? 0, color: '#16a34a' },
+            { label: 'Registered (Pending)', value: metrics?.beneficiaryStatusBreakdown?.registered ?? 0, color: '#f59e0b' },
+            { label: 'Returned', value: metrics?.beneficiaryStatusBreakdown?.returned ?? 0, color: '#ea580c' },
             { label: 'Suspended', value: metrics?.beneficiaryStatusBreakdown?.suspended ?? 0, color: '#dc2626' }
           ]}
         />
       </div>
 
-      {/* Stock by Commodity Grid with Visual Fill Bars */}
+      {/* Stock by Woreda Table (BR-22) */}
+      {metrics?.stockByWoreda && metrics.stockByWoreda.length > 0 && (
+        <div className="table-container" style={{ marginBottom: '1.5rem' }}>
+          <div style={{ padding: '0.85rem 1rem', background: '#fff', borderBottom: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <h4 style={{ fontSize: '0.95rem', fontWeight: 700 }}>Stock by Woreda (Woreda + Kebele Stores)</h4>
+            <Link to="/inventory" style={{ fontSize: '0.82rem', color: 'var(--primary-light)', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '2px' }}>
+              View Inventory <ArrowUpRight size={14} />
+            </Link>
+          </div>
+          <table>
+            <thead>
+              <tr>
+                <th>Woreda Code</th>
+                <th>Woreda Name</th>
+                <th>Woreda Store Stock</th>
+                <th>Kebele Stores Stock</th>
+                <th>Total Stock</th>
+              </tr>
+            </thead>
+            <tbody>
+              {metrics.stockByWoreda.filter(w => w.totalStock > 0).slice(0, 15).map(w => (
+                <tr key={w.woredaId}>
+                  <td><strong>{w.code}</strong></td>
+                  <td>{w.name}</td>
+                  <td>{w.woredaStoreStock.toLocaleString()}</td>
+                  <td>{w.kebelesStock.toLocaleString()}</td>
+                  <td><strong>{w.totalStock.toLocaleString()}</strong></td>
+                </tr>
+              ))}
+              {metrics.stockByWoreda.every(w => w.totalStock === 0) && (
+                <tr>
+                  <td colSpan="5" style={{ textAlign: 'center', color: 'var(--text-muted)' }}>
+                    No stock currently held at Woreda/Kebele stores yet.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {/* Stock by Commodity Cards */}
       <div style={{ marginBottom: '1.5rem' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem' }}>
           <h3 style={{ fontSize: '1rem', fontWeight: 700, color: '#1e293b', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
             <Package size={18} color="var(--primary)" />
-            {t('dashboard.stockLevels', 'Available Stock in Office Scope')}
+            Available Unexpired Stock in Office Scope
           </h3>
           <Link to="/inventory" style={{ fontSize: '0.82rem', color: 'var(--primary-light)', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '2px' }}>
-            {t('dashboard.manageInventory', 'Manage Inventory')} <ArrowUpRight size={14} />
+            Manage Inventory <ArrowUpRight size={14} />
           </Link>
         </div>
 
@@ -292,19 +337,19 @@ export const DashboardPage = () => {
             })
           ) : (
             <div className="card" style={{ gridColumn: '1 / -1', textAlign: 'center', color: 'var(--text-muted)' }}>
-              No active stock currently registered for this office.
+              No active stock currently held in this office scope.
             </div>
           )}
         </div>
       </div>
 
-      {/* Recent Alerts Section */}
+      {/* Recent Alert Notifications */}
       {summary?.recentAlerts && summary.recentAlerts.length > 0 && (
         <div className="table-container" style={{ marginBottom: '1.5rem' }}>
           <div style={{ padding: '0.85rem 1rem', background: '#fff', borderBottom: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <h4 style={{ fontSize: '0.95rem', fontWeight: 700, color: 'var(--danger)', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
               <AlertTriangle size={16} />
-              {t('alerts.title', 'Attention Needed — Active Alerts')}
+              Attention Needed — Active Alert Notifications
             </h4>
             <Link to="/alerts" style={{ fontSize: '0.82rem', color: 'var(--primary-light)', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '2px' }}>
               View all <ArrowUpRight size={14} />
@@ -315,7 +360,7 @@ export const DashboardPage = () => {
               <tr>
                 <th>Type</th>
                 <th>Office</th>
-                <th>Alert Message</th>
+                <th>Message</th>
                 <th>Date</th>
                 <th>Action</th>
               </tr>
@@ -323,16 +368,12 @@ export const DashboardPage = () => {
             <tbody>
               {summary.recentAlerts.map(a => (
                 <tr key={a._id}>
-                  <td>
-                    <span className="badge badge-danger">{a.type?.replace('_', ' ').toUpperCase()}</span>
-                  </td>
-                  <td><strong>{a.locationId?.name || 'System-Wide'}</strong></td>
+                  <td><span className="badge badge-danger">{a.type?.replace(/_/g, ' ').toUpperCase()}</span></td>
+                  <td><strong>{a.locationId?.name || 'System'}</strong></td>
                   <td>{a.message}</td>
-                  <td>{new Date(a.alertDate || a.createdAt).toLocaleDateString()}</td>
+                  <td>{new Date(a.createdAt).toLocaleDateString()}</td>
                   <td>
-                    <button onClick={() => handleDismissAlert(a._id)} className="btn btn-secondary btn-sm">
-                      Dismiss
-                    </button>
+                    <button onClick={() => handleDismissAlert(a._id)} className="btn btn-secondary btn-sm">Dismiss</button>
                   </td>
                 </tr>
               ))}

@@ -70,11 +70,11 @@ export function App() {
             >
               <Route index element={<DashboardPage />} />
 
-              {/* Governance Workstations */}
+              {/* Governance & Operational Workstations (Strict Separation of Duties) */}
               <Route
                 path="zone"
                 element={
-                  <ProtectedRoute allowedRoles={['ZONE_EXPERT', 'zone_officer', 'SYSTEM_ADMIN', 'admin']}>
+                  <ProtectedRoute allowedRoles={['zone_officer']}>
                     <ZoneExpertPage />
                   </ProtectedRoute>
                 }
@@ -83,7 +83,7 @@ export function App() {
               <Route
                 path="woreda"
                 element={
-                  <ProtectedRoute allowedRoles={['WOREDA_OFFICER', 'woreda_officer', 'ZONE_EXPERT', 'zone_officer', 'SYSTEM_ADMIN', 'admin']}>
+                  <ProtectedRoute allowedRoles={['woreda_officer']}>
                     <WoredaOfficerPage />
                   </ProtectedRoute>
                 }
@@ -92,7 +92,7 @@ export function App() {
               <Route
                 path="kebele"
                 element={
-                  <ProtectedRoute allowedRoles={['KEBELE_OFFICER', 'kebele_officer', 'SYSTEM_ADMIN', 'admin']}>
+                  <ProtectedRoute allowedRoles={['kebele_officer']}>
                     <KebeleOfficerPage />
                   </ProtectedRoute>
                 }
@@ -101,7 +101,7 @@ export function App() {
               <Route
                 path="store"
                 element={
-                  <ProtectedRoute allowedRoles={['STOREKEEPER', 'store_manager', 'SYSTEM_ADMIN', 'admin']}>
+                  <ProtectedRoute allowedRoles={['distributer']}>
                     <StorekeeperPage />
                   </ProtectedRoute>
                 }

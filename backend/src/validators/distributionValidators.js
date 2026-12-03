@@ -5,6 +5,8 @@ const {
   positiveNumberSchema,
   nonNegativeNumberSchema,
   validDateSchema,
+  personNameSchema,
+  beneficiaryIdNumberSchema,
   idParamSchema
 } = require('./common');
 
@@ -15,6 +17,7 @@ const listDistributionsSchema = {
     kebeleId: optionalObjectIdSchema('Kebele ID'),
     beneficiaryId: optionalObjectIdSchema('Beneficiary ID'),
     periodKey: z.string().trim().regex(/^\d{4}-\d{2}$/, 'Period key must be YYYY-MM').optional(),
+    status: z.enum(['Completed', 'Reversal requested', 'Reversed']).optional(),
     startDate: validDateSchema('Start date').optional(),
     endDate: validDateSchema('End date').optional()
   })
@@ -24,15 +27,23 @@ const recordDistributionSchema = {
   body: z
     .object({
       beneficiaryId: objectIdSchema('Beneficiary'),
-      kebeleId: objectIdSchema('Kebele office'),
+      kebeleId: optionalObjectIdSchema('Kebele office'),
       items: z
         .array(
           z.object({
             goodsId: objectIdSchema('Commodity'),
-            quantity: positiveNumberSchema('Distribution quantity')
+            quantity: positiveNumberSchema('Distribution quantity'),
+            unitPrice: nonNegativeNumberSchema('Unit price').optional()
           })
         )
-        .min(1, 'At least one distribution item is required')
+        .min(1, 'At least one distribution item is required'),
+      collectedBy: z
+        .object({
+          collectorType: z.enum(['HEAD', 'PROXY']).optional().default('HEAD'),
+          collectorName: personNameSchema('Collector name').optional(),
+          collectorId: beneficiaryIdNumberSchema('Collector ID').optional()
+        })
+        .optional()
     })
     .superRefine((data, ctx) => {
       const seen = new Set();
@@ -47,6 +58,52 @@ const recordDistributionSchema = {
           return;
         }
         seen.add(id);
+      }
+
+      if (data.collectedBy && data.collectedBy.collectorType === 'PROXY') {
+        if (!data.collectedBy.collectorName) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ['collectedBy', 'collectorName'],
+            message: 'Proxy collector name is required when someone other than the head collects'
+          });
+        }
+        if (!data.collectedBy.collectorId) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ['collectedBy', 'collectorId'],
+            message: 'Proxy collector ID number is required when someone other than the head collects'
+          });
+        }
+      }
+    })
+};
+
+const requestReversalSchema = {
+  params: idParamSchema,
+  body: z.object({
+    reason: z
+      .string({ required_error: 'Reversal reason is required' })
+      .trim()
+      .min(3, 'Reversal reason must be at least 3 characters')
+      .max(300)
+  })
+};
+
+const decideReversalSchema = {
+  params: idParamSchema,
+  body: z
+    .object({
+      decision: z.enum(['approve', 'reject']),
+      decisionNote: z.string().trim().max(300).optional()
+    })
+    .superRefine((data, ctx) => {
+      if (data.decision === 'reject' && (!data.decisionNote || data.decisionNote.trim().length < 3)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['decisionNote'],
+          message: 'A written reason is required when rejecting a reversal request'
+        });
       }
     })
 };
@@ -101,6 +158,8 @@ module.exports = {
   listDistributionsSchema,
   getDistributionByIdSchema: { params: idParamSchema },
   recordDistributionSchema,
+  requestReversalSchema,
+  decideReversalSchema,
   upsertQuotaRuleSchema,
   getBeneficiaryQuotaSchema,
   createGoodSchema,

@@ -1,10 +1,10 @@
 const Location = require('../models/Location');
 const User = require('../models/User');
-const CooperativeStore = require('../models/CooperativeStore');
-const Goods = require('../models/Goods');
 const { successResponse, errorResponse } = require('../utils/response');
 const { logAudit } = require('../middleware/audit');
 const { validatePassword } = require('../utils/passwordValidator');
+const { normalizeRole } = require('../middleware/auth');
+const { canAccessLocation } = require('../utils/locationScope');
 
 const getLocations = async (req, res) => {
   try {
@@ -28,8 +28,7 @@ const getLocations = async (req, res) => {
 const getLocationHierarchy = async (req, res) => {
   try {
     const all = await Location.find({ status: 'active' }).lean();
-    
-    // Group into Zone -> Woredas -> Kebeles
+
     const zones = all.filter(l => l.type === 'zone');
     const woredas = all.filter(l => l.type === 'woreda');
     const kebeles = all.filter(l => l.type === 'kebele');
@@ -37,15 +36,10 @@ const getLocationHierarchy = async (req, res) => {
     const tree = zones.map(zone => {
       const zoneWoredas = woredas
         .filter(w => w.parentId && w.parentId.toString() === zone._id.toString())
-        .map(woreda => {
-          const woredaKebeles = kebeles.filter(
-            k => k.parentId && k.parentId.toString() === woreda._id.toString()
-          );
-          return {
-            ...woreda,
-            kebeles: woredaKebeles
-          };
-        });
+        .map(woreda => ({
+          ...woreda,
+          kebeles: kebeles.filter(k => k.parentId && k.parentId.toString() === woreda._id.toString())
+        }));
 
       return {
         ...zone,
@@ -79,7 +73,26 @@ const createLocation = async (req, res) => {
       return errorResponse(res, 'Location name, code, and type are required', 400);
     }
 
-    if (type !== 'zone' && !parentId) {
+    const callerRole = normalizeRole(req.user?.role);
+    if (callerRole === 'admin' && type !== 'zone') {
+      return errorResponse(res, 'Admin can only create the Zone office. Woredas and Kebeles are created by their parent Officers.', 403);
+    }
+    if (callerRole === 'zone_officer' && type !== 'woreda') {
+      return errorResponse(res, 'Zone Officer can only create Woreda offices.', 403);
+    }
+    if (callerRole === 'woreda_officer' && type !== 'kebele') {
+      return errorResponse(res, 'Woreda Officer can only create Kebele offices.', 403);
+    }
+
+    let resolvedParentId = parentId || null;
+    if (callerRole === 'zone_officer' && !resolvedParentId && req.user.locationId) {
+      resolvedParentId = req.user.locationId._id || req.user.locationId;
+    }
+    if (callerRole === 'woreda_officer' && req.user.locationId) {
+      resolvedParentId = req.user.locationId._id || req.user.locationId;
+    }
+
+    if (type !== 'zone' && !resolvedParentId) {
       return errorResponse(res, `${type.toUpperCase()} must have a parent office assigned`, 400);
     }
 
@@ -93,7 +106,8 @@ const createLocation = async (req, res) => {
       nameAm: nameAm ? nameAm.trim() : '',
       code: code.toUpperCase().trim(),
       type,
-      parentId: parentId || null
+      adminType: type === 'zone' ? 'ZONE' : type === 'kebele' ? 'KEBELE' : 'RURAL_WOREDA',
+      parentId: type === 'zone' ? null : resolvedParentId
     });
 
     await logAudit(req, 'LOCATION_CREATE', 'Location', location._id, {
@@ -117,6 +131,20 @@ const updateLocation = async (req, res) => {
       return errorResponse(res, 'Location not found', 404);
     }
 
+    const callerRole = normalizeRole(req.user?.role);
+    if (callerRole === 'admin' && location.type !== 'zone') {
+      return errorResponse(res, 'Admin can only update the Zone office', 403);
+    }
+    if (callerRole === 'zone_officer' && location.type !== 'woreda') {
+      return errorResponse(res, 'Zone Officer can only update Woreda offices', 403);
+    }
+    if (callerRole === 'woreda_officer') {
+      const allowed = await canAccessLocation(req.user, location._id);
+      if (location.type !== 'kebele' || !allowed) {
+        return errorResponse(res, 'Woreda Officer can only update Kebeles inside their Woreda', 403);
+      }
+    }
+
     if (name) location.name = name.trim();
     if (nameAm !== undefined) location.nameAm = nameAm.trim();
     if (status) location.status = status;
@@ -135,14 +163,17 @@ const updateLocation = async (req, res) => {
   }
 };
 
-/**
- * Auto-suggest next unique code for Woreda, Kebele, or Distributor
- */
 const getNextLocationCode = async (req, res) => {
   try {
-    const { type, parentId, kebeleId } = req.query;
+    const { type, parentId } = req.query;
     if (!type) {
       return errorResponse(res, 'Location type is required', 400);
+    }
+
+    if (type === 'zone') {
+      const zones = await Location.find({ type: 'zone' }).lean();
+      const nextCode = `NSZ-${String(zones.length + 1).padStart(2, '0')}`;
+      return successResponse(res, { nextCode, type }, 'Next Zone code generated');
     }
 
     if (type === 'woreda') {
@@ -155,8 +186,7 @@ const getNextLocationCode = async (req, res) => {
           if (num > maxNum) maxNum = num;
         }
       }
-      const nextNum = maxNum + 1;
-      const nextCode = `NSZ-W${String(nextNum).padStart(2, '0')}`;
+      const nextCode = `NSZ-W${String(maxNum + 1).padStart(2, '0')}`;
       return successResponse(res, { nextCode, type }, 'Next Woreda code generated');
     }
 
@@ -185,22 +215,8 @@ const getNextLocationCode = async (req, res) => {
           if (num > maxNum) maxNum = num;
         }
       }
-      const nextNum = maxNum + 1;
-      const nextCode = `${woredaCode}-K${String(nextNum).padStart(2, '0')}`;
+      const nextCode = `${woredaCode}-K${String(maxNum + 1).padStart(2, '0')}`;
       return successResponse(res, { nextCode, parentCode: woredaCode, woredaId: woreda._id }, 'Next Kebele code generated');
-    }
-
-    if (type === 'distributor') {
-      const targetKebeleId = kebeleId || parentId;
-      if (!targetKebeleId) {
-        return errorResponse(res, 'Kebele ID is required to generate Distributor code', 400);
-      }
-      const kebele = await Location.findById(targetKebeleId);
-      if (!kebele) {
-        return errorResponse(res, 'Kebele not found', 404);
-      }
-      const nextCode = `DIST-${kebele.code}`;
-      return successResponse(res, { nextCode, kebeleCode: kebele.code }, 'Next Distributor code generated');
     }
 
     return errorResponse(res, 'Unsupported type for code generation', 400);
@@ -210,7 +226,80 @@ const getNextLocationCode = async (req, res) => {
 };
 
 /**
- * Atomic Zone -> Woreda creation + Woreda Officer user provisioning
+ * Admin -> Zone creation + First Zone Officer provisioning (Section 3)
+ */
+const createZoneWithOfficer = async (req, res) => {
+  try {
+    const { name, nameAm, code, population = 0, householdCount = 0, officer } = req.body;
+    const { fullName, username, password, phone, email } = officer;
+
+    const cleanCode = code.toUpperCase().trim();
+    const cleanUsername = username.toLowerCase().trim();
+
+    const existingLoc = await Location.findOne({ code: cleanCode });
+    if (existingLoc) {
+      return errorResponse(res, `Location code '${cleanCode}' is already registered`, 409);
+    }
+
+    const existingUser = await User.findOne({ username: cleanUsername });
+    if (existingUser) {
+      return errorResponse(res, `Username '${cleanUsername}' is already taken`, 409);
+    }
+
+    const validation = validatePassword(password, cleanUsername);
+    if (!validation.isValid) {
+      return errorResponse(res, validation.message, 400);
+    }
+
+    const zone = await Location.create({
+      name: name.trim(),
+      nameAm: nameAm ? nameAm.trim() : '',
+      code: cleanCode,
+      type: 'zone',
+      adminType: 'ZONE',
+      parentId: null,
+      population: Number(population) || 0,
+      householdCount: Number(householdCount) || 0,
+      status: 'active'
+    });
+
+    const passwordHash = await User.hashPassword(password);
+    const newOfficer = await User.create({
+      fullName: fullName.trim(),
+      username: cleanUsername,
+      email: email ? email.trim() : '',
+      phone: phone ? phone.trim() : '',
+      passwordHash,
+      role: 'zone_officer',
+      locationId: zone._id,
+      language: 'en',
+      mustChangePassword: true,
+      createdBy: req.user ? req.user._id : null,
+      status: 'active'
+    });
+
+    await logAudit(req, 'PROVISION_ZONE_OFFICER', 'Location', zone._id, {
+      zoneCode: zone.code,
+      zoneName: zone.name,
+      officerUsername: newOfficer.username
+    });
+
+    const officerObj = newOfficer.toObject();
+    delete officerObj.passwordHash;
+
+    return successResponse(
+      res,
+      { zone, officer: officerObj },
+      `Zone '${zone.name}' (${zone.code}) and Zone Officer '${newOfficer.username}' created successfully!`,
+      201
+    );
+  } catch (err) {
+    return errorResponse(res, err.message || 'Failed to create zone and officer', 500);
+  }
+};
+
+/**
+ * Zone Officer -> Woreda creation + Woreda Officer provisioning (Section 3)
  */
 const createWoredaWithOfficer = async (req, res) => {
   try {
@@ -236,25 +325,21 @@ const createWoredaWithOfficer = async (req, res) => {
     const cleanCode = code.toUpperCase().trim();
     const cleanUsername = username.toLowerCase().trim();
 
-    // Check code collision
     const existingLoc = await Location.findOne({ code: cleanCode });
     if (existingLoc) {
       return errorResponse(res, `Location code '${cleanCode}' is already registered`, 409);
     }
 
-    // Check username collision
     const existingUser = await User.findOne({ username: cleanUsername });
     if (existingUser) {
       return errorResponse(res, `Username '${cleanUsername}' is already taken`, 409);
     }
 
-    // Validate password
     const validation = validatePassword(password, cleanUsername);
     if (!validation.isValid) {
       return errorResponse(res, validation.message, 400);
     }
 
-    // Find parent Zone
     let zoneId = null;
     if (req.user && req.user.locationId) {
       const callerLoc = await Location.findById(req.user.locationId._id || req.user.locationId);
@@ -267,7 +352,10 @@ const createWoredaWithOfficer = async (req, res) => {
       if (zone) zoneId = zone._id;
     }
 
-    // 1. Create Location
+    if (!zoneId) {
+      return errorResponse(res, 'Parent Zone office not found', 404);
+    }
+
     const woreda = await Location.create({
       name: name.trim(),
       nameAm: nameAm ? nameAm.trim() : '',
@@ -281,7 +369,6 @@ const createWoredaWithOfficer = async (req, res) => {
       status: 'active'
     });
 
-    // 2. Hash password & create Woreda Officer user
     const passwordHash = await User.hashPassword(password);
     const newOfficer = await User.create({
       fullName: fullName.trim(),
@@ -289,7 +376,7 @@ const createWoredaWithOfficer = async (req, res) => {
       email: email ? email.trim() : '',
       phone: phone ? phone.trim() : '',
       passwordHash,
-      role: 'WOREDA_OFFICER',
+      role: 'woreda_officer',
       locationId: woreda._id,
       language: 'am',
       mustChangePassword: true,
@@ -308,10 +395,7 @@ const createWoredaWithOfficer = async (req, res) => {
 
     return successResponse(
       res,
-      {
-        woreda,
-        officer: officerObj
-      },
+      { woreda, officer: officerObj },
       `Woreda '${woreda.name}' (${woreda.code}) and Woreda Officer '${newOfficer.username}' provisioned successfully!`,
       201
     );
@@ -322,7 +406,7 @@ const createWoredaWithOfficer = async (req, res) => {
 };
 
 /**
- * Atomic Woreda -> Kebele creation + Kebele Officer user provisioning
+ * Woreda Officer -> Kebele creation + Kebele Officer provisioning (Section 3)
  */
 const createKebeleWithOfficer = async (req, res) => {
   try {
@@ -346,15 +430,7 @@ const createKebeleWithOfficer = async (req, res) => {
       return errorResponse(res, 'Officer full name, username, and password are required', 400);
     }
 
-    // Determine woredaId based on caller role
-    const callerRole = (req.user.role || '').toUpperCase();
-    const isWoredaOfficer = callerRole === 'WOREDA_OFFICER';
-    let woredaId = incomingWoredaId;
-
-    if (isWoredaOfficer) {
-      woredaId = req.user.locationId ? (req.user.locationId._id || req.user.locationId) : null;
-    }
-
+    let woredaId = req.user?.locationId ? (req.user.locationId._id || req.user.locationId) : incomingWoredaId;
     if (!woredaId) {
       return errorResponse(res, 'Parent Woreda ID is required', 400);
     }
@@ -367,25 +443,21 @@ const createKebeleWithOfficer = async (req, res) => {
     const cleanCode = code.toUpperCase().trim();
     const cleanUsername = username.toLowerCase().trim();
 
-    // Check code collision
     const existingLoc = await Location.findOne({ code: cleanCode });
     if (existingLoc) {
       return errorResponse(res, `Kebele code '${cleanCode}' is already registered`, 409);
     }
 
-    // Check username collision
     const existingUser = await User.findOne({ username: cleanUsername });
     if (existingUser) {
       return errorResponse(res, `Username '${cleanUsername}' is already taken`, 409);
     }
 
-    // Validate password
     const validation = validatePassword(password, cleanUsername);
     if (!validation.isValid) {
       return errorResponse(res, validation.message, 400);
     }
 
-    // Default Got clusters if not provided
     const defaultGots = [
       'Got 01 (መሀል ሰፈር)',
       'Got 02 (አባይ ማዶ)',
@@ -393,7 +465,6 @@ const createKebeleWithOfficer = async (req, res) => {
       'Got 04 (ብርሃን ሰፈር)'
     ];
 
-    // 1. Create Kebele Location
     const kebele = await Location.create({
       name: name.trim(),
       nameAm: nameAm ? nameAm.trim() : '',
@@ -408,7 +479,6 @@ const createKebeleWithOfficer = async (req, res) => {
       status: 'active'
     });
 
-    // 2. Hash password & create Kebele Officer
     const passwordHash = await User.hashPassword(password);
     const newOfficer = await User.create({
       fullName: fullName.trim(),
@@ -416,7 +486,7 @@ const createKebeleWithOfficer = async (req, res) => {
       email: email ? email.trim() : '',
       phone: phone ? phone.trim() : '',
       passwordHash,
-      role: 'KEBELE_OFFICER',
+      role: 'kebele_officer',
       locationId: kebele._id,
       language: 'am',
       mustChangePassword: true,
@@ -436,182 +506,13 @@ const createKebeleWithOfficer = async (req, res) => {
 
     return successResponse(
       res,
-      {
-        kebele,
-        officer: officerObj
-      },
+      { kebele, officer: officerObj },
       `Kebele '${kebele.name}' (${kebele.code}) and Officer '${newOfficer.username}' created successfully!`,
       201
     );
   } catch (err) {
     console.error('Error creating kebele with officer:', err);
     return errorResponse(res, err.message || 'Failed to create kebele and officer', 500);
-  }
-};
-
-/**
- * Atomic Woreda -> Distributor / Cooperative Store creation + Storekeeper user provisioning
- */
-const createDistributorWithStorekeeper = async (req, res) => {
-  try {
-    const {
-      name,
-      nameAm,
-      code,
-      kebeleId,
-      contactPhone,
-      address,
-      storekeeper
-    } = req.body;
-
-    if (!name || !code || !kebeleId || !storekeeper) {
-      return errorResponse(res, 'Distributor name, code, Kebele, and storekeeper details are required', 400);
-    }
-
-    const { fullName, username, password, phone, email } = storekeeper;
-    if (!fullName || !username || !password) {
-      return errorResponse(res, 'Storekeeper full name, username, and password are required', 400);
-    }
-
-    const kebele = await Location.findById(kebeleId);
-    if (!kebele || kebele.type !== 'kebele') {
-      return errorResponse(res, 'Valid Kebele was not found', 404);
-    }
-
-    // Boundary check for Woreda Officer
-    const callerRole = (req.user.role || '').toUpperCase();
-    if (callerRole === 'WOREDA_OFFICER') {
-      const callerWoredaId = req.user.locationId ? (req.user.locationId._id || req.user.locationId).toString() : null;
-      if (!callerWoredaId || kebele.parentId.toString() !== callerWoredaId) {
-        return errorResponse(res, 'Unauthorized: You can only create distributors for Kebeles inside your Woreda', 403);
-      }
-    }
-
-    const cleanCode = code.toUpperCase().trim();
-    const cleanUsername = username.toLowerCase().trim();
-
-    // Check if kebele already has a cooperative store
-    const existingForKebele = await CooperativeStore.findOne({ kebeleId: kebele._id });
-    if (existingForKebele) {
-      return errorResponse(res, `A primary distributor/store already exists for Kebele '${kebele.name}' (${existingForKebele.code})`, 409);
-    }
-
-    // Check code collision
-    const existingStore = await CooperativeStore.findOne({ code: cleanCode });
-    if (existingStore) {
-      return errorResponse(res, `Distributor code '${cleanCode}' is already registered`, 409);
-    }
-
-    // Check username collision
-    const existingUser = await User.findOne({ username: cleanUsername });
-    if (existingUser) {
-      return errorResponse(res, `Username '${cleanUsername}' is already taken`, 409);
-    }
-
-    // Validate password
-    const validation = validatePassword(password, cleanUsername);
-    if (!validation.isValid) {
-      return errorResponse(res, validation.message, 400);
-    }
-
-    // 1. Hash password & create Storekeeper User
-    const passwordHash = await User.hashPassword(password);
-    const newStorekeeper = await User.create({
-      fullName: fullName.trim(),
-      username: cleanUsername,
-      email: email ? email.trim() : '',
-      phone: phone ? phone.trim() : (contactPhone ? contactPhone.trim() : ''),
-      passwordHash,
-      role: 'STOREKEEPER',
-      locationId: kebele._id,
-      language: 'am',
-      mustChangePassword: true,
-      createdBy: req.user._id,
-      status: 'active'
-    });
-
-    // 2. Fetch active Goods to initialize stock slots
-    const goodsList = await Goods.find({ status: 'active' }).lean();
-    const initialStocks = goodsList.map(g => ({
-      goodsId: g._id,
-      goodsName: g.name,
-      goodsNameAm: g.nameAm || '',
-      unit: g.unit,
-      totalStock: 0,
-      lastReceivedAt: null
-    }));
-
-    // 3. Create CooperativeStore (Distributor)
-    const store = await CooperativeStore.create({
-      name: name.trim(),
-      nameAm: nameAm ? nameAm.trim() : '',
-      code: cleanCode,
-      kebeleId: kebele._id,
-      woredaId: kebele.parentId,
-      storekeeperId: newStorekeeper._id,
-      contactPhone: contactPhone ? contactPhone.trim() : (phone ? phone.trim() : ''),
-      address: address ? address.trim() : '',
-      stocks: initialStocks,
-      status: 'active'
-    });
-
-    await logAudit(req, 'PROVISION_DISTRIBUTOR_STOREKEEPER', 'CooperativeStore', store._id, {
-      distributorCode: store.code,
-      distributorName: store.name,
-      kebeleCode: kebele.code,
-      storekeeperUsername: newStorekeeper.username
-    });
-
-    const storekeeperObj = newStorekeeper.toObject();
-    delete storekeeperObj.passwordHash;
-
-    return successResponse(
-      res,
-      {
-        distributor: store,
-        storekeeper: storekeeperObj
-      },
-      `Distributor '${store.name}' (${store.code}) and Storekeeper '${newStorekeeper.username}' registered successfully!`,
-      201
-    );
-  } catch (err) {
-    console.error('Error creating distributor with storekeeper:', err);
-    return errorResponse(res, err.message || 'Failed to create distributor and storekeeper', 500);
-  }
-};
-
-/**
- * List distributors filtered by woreda or kebele or caller scope
- */
-const getDistributors = async (req, res) => {
-  try {
-    const { woredaId, kebeleId } = req.query;
-    const filter = {};
-
-    if (kebeleId) {
-      filter.kebeleId = kebeleId;
-    } else if (woredaId) {
-      filter.woredaId = woredaId;
-    } else if (req.user) {
-      const callerRole = (req.user.role || '').toUpperCase();
-      if (callerRole === 'WOREDA_OFFICER') {
-        const callerWoredaId = req.user.locationId ? (req.user.locationId._id || req.user.locationId) : null;
-        if (callerWoredaId) filter.woredaId = callerWoredaId;
-      } else if (callerRole === 'KEBELE_OFFICER') {
-        const callerKebeleId = req.user.locationId ? (req.user.locationId._id || req.user.locationId) : null;
-        if (callerKebeleId) filter.kebeleId = callerKebeleId;
-      }
-    }
-
-    const stores = await CooperativeStore.find(filter)
-      .populate('storekeeperId', 'fullName username phone email')
-      .populate('kebeleId', 'name nameAm code gots population householdCount')
-      .populate('woredaId', 'name nameAm code adminType')
-      .sort({ createdAt: -1 });
-
-    return successResponse(res, stores, 'Distributors retrieved successfully');
-  } catch (err) {
-    return errorResponse(res, 'Failed to fetch distributors', 500);
   }
 };
 
@@ -622,8 +523,7 @@ module.exports = {
   createLocation,
   updateLocation,
   getNextLocationCode,
+  createZoneWithOfficer,
   createWoredaWithOfficer,
-  createKebeleWithOfficer,
-  createDistributorWithStorekeeper,
-  getDistributors
+  createKebeleWithOfficer
 };

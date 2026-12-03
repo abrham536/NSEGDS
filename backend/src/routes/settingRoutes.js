@@ -7,7 +7,7 @@ const { upsertSettingSchema } = require('../validators/settingValidators');
 
 router.use(authenticate);
 
-router.get('/', requireRoles('admin', 'SYSTEM_ADMIN', 'zone_officer', 'ZONE_EXPERT'), settingController.getSettings);
-router.put('/:key', requireRoles('admin', 'SYSTEM_ADMIN'), validate(upsertSettingSchema), settingController.upsertSetting);
+router.get('/', requireRoles('zone_officer', 'woreda_officer', 'kebele_officer', 'distributer'), settingController.getSettings);
+router.put('/:key', requireRoles('zone_officer'), validate(upsertSettingSchema), settingController.upsertSetting);
 
 module.exports = router;

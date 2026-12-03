@@ -4,6 +4,23 @@ import { useTranslation } from 'react-i18next';
 
 const AuthContext = createContext(null);
 
+const CANONICAL_ROLE_MAP = {
+  admin: 'admin',
+  system_admin: 'admin',
+  zone_officer: 'zone_officer',
+  zone_expert: 'zone_officer',
+  woreda_officer: 'woreda_officer',
+  kebele_officer: 'kebele_officer',
+  distributer: 'distributer',
+  storekeeper: 'distributer',
+  store_manager: 'distributer'
+};
+
+export const getCanonicalRole = (role) => {
+  if (!role) return '';
+  return CANONICAL_ROLE_MAP[String(role).trim().toLowerCase()] || String(role).trim().toLowerCase();
+};
+
 export const AuthProvider = ({ children }) => {
   const { i18n } = useTranslation();
   const [user, setUser] = useState(() => {
@@ -73,29 +90,14 @@ export const AuthProvider = ({ children }) => {
     localStorage.setItem('language', lng);
   };
 
-  const ROLE_ALIASES = {
-    SYSTEM_ADMIN: ['SYSTEM_ADMIN', 'admin'],
-    admin: ['SYSTEM_ADMIN', 'admin'],
-    ZONE_EXPERT: ['ZONE_EXPERT', 'zone_officer'],
-    zone_officer: ['ZONE_EXPERT', 'zone_officer'],
-    WOREDA_OFFICER: ['WOREDA_OFFICER', 'woreda_officer'],
-    woreda_officer: ['WOREDA_OFFICER', 'woreda_officer'],
-    KEBELE_OFFICER: ['KEBELE_OFFICER', 'kebele_officer'],
-    kebele_officer: ['KEBELE_OFFICER', 'kebele_officer'],
-    STOREKEEPER: ['STOREKEEPER', 'store_manager'],
-    store_manager: ['STOREKEEPER', 'store_manager']
-  };
-
+  // Strict RBAC check (Admin does NOT bypass into operational workflows)
   const hasRole = (...roles) => {
     if (!user) return false;
-    if (user.role === 'admin' || user.role === 'SYSTEM_ADMIN') return true;
-    
-    return roles.some(r => {
-      if (user.role === r) return true;
-      if (ROLE_ALIASES[r] && ROLE_ALIASES[r].includes(user.role)) return true;
-      return false;
-    });
+    const userCanonical = getCanonicalRole(user.role);
+    return roles.some(r => getCanonicalRole(r) === userCanonical);
   };
+
+  const canonicalRole = getCanonicalRole(user?.role);
 
   return (
     <AuthContext.Provider
@@ -107,7 +109,9 @@ export const AuthProvider = ({ children }) => {
         logout,
         changeLanguage,
         currentLanguage: i18n.language || 'en',
-        hasRole
+        hasRole,
+        canonicalRole,
+        isAdmin: canonicalRole === 'admin'
       }}
     >
       {children}

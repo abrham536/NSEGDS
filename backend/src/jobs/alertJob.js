@@ -1,18 +1,22 @@
 const Inventory = require('../models/Inventory');
 const StockLevel = require('../models/StockLevel');
-const StockTransfer = require('../models/StockTransfer');
-const Alert = require('../models/Alert');
+const SupplyOrder = require('../models/SupplyOrder');
 const Setting = require('../models/Setting');
+const { notifyUsers } = require('../utils/notify');
+
+const getTodayKey = () => new Date().toISOString().split('T')[0];
 
 /**
- * Runs rule-based alert scans:
- * 1. Low stock against StockLevel thresholds
- * 2. Expiring batches within warning threshold (default 30 days)
- * 3. Overdue in-transit transfers (default 3 days)
+ * W6 / BR-18 Daily Alert Job:
+ * 1. Batches expiring within expiryWarningDays (default 30 days) -> Officer & Distributer of that office
+ * 2. SupplyOrders in 'dispatched' status over transferOverdueDays (default 3 days) -> Both Distributers + Approver Officer
+ * 3. Low stock (<= minLevel) -> Officer & Distributer of that office
+ * Creates no duplicate notification on the same day (via alertDateKey).
  */
 const runAlertScans = async () => {
-  console.log('[System Job] Running rule-based alert scans...');
-  let alertsCreated = 0;
+  console.log('[System Job] Running daily alert scans...');
+  let notificationsCreated = 0;
+  const todayKey = getTodayKey();
 
   try {
     // 1. Expiring Batches Scan
@@ -29,53 +33,64 @@ const runAlertScans = async () => {
     }).populate('locationId goodsId');
 
     for (const batch of expiringBatches) {
-      const existing = await Alert.findOne({
+      if (!batch.goodsId || !batch.locationId) continue;
+      const daysLeft = Math.ceil((batch.expiryDate - new Date()) / (1000 * 60 * 60 * 24));
+      const created = await notifyUsers({
+        locationId: batch.locationId._id,
+        roles: ['zone_officer', 'woreda_officer', 'kebele_officer', 'distributer'],
+        category: 'alert',
         type: 'expiring',
+        goodsId: batch.goodsId._id,
+        refType: 'Inventory',
         refId: batch._id,
-        isDismissed: false
+        alertDateKey: todayKey,
+        message: `Expiring batch: ${batch.batchNumber} of ${batch.goodsId.name} at ${batch.locationId.name} expires in ${daysLeft} day(s) (${batch.expiryDate.toISOString().split('T')[0]}). Remaining: ${batch.quantity} ${batch.goodsId.unit}.`
       });
-
-      if (!existing && batch.goodsId && batch.locationId) {
-        const daysLeft = Math.ceil((batch.expiryDate - new Date()) / (1000 * 60 * 60 * 24));
-        await Alert.create({
-          type: 'expiring',
-          locationId: batch.locationId._id,
-          goodsId: batch.goodsId._id,
-          refId: batch._id,
-          message: `Batch ${batch.batchNumber} of ${batch.goodsId.name} at ${batch.locationId.name} expires in ${daysLeft} days (${batch.expiryDate.toISOString().split('T')[0]}). Remaining: ${batch.quantity} ${batch.goodsId.unit}.`
-        });
-        alertsCreated++;
-      }
+      notificationsCreated += created;
     }
 
-    // 2. Overdue In-Transit Transfers Scan
+    // 2. Overdue Dispatched Supply Orders Scan
     const overdueSetting = await Setting.findOne({ key: 'transferOverdueDays' });
     const overdueDays = overdueSetting ? Number(overdueSetting.value) : 3;
 
     const overdueThreshold = new Date();
     overdueThreshold.setDate(overdueThreshold.getDate() - overdueDays);
 
-    const overdueTransfers = await StockTransfer.find({
-      status: 'in_transit',
+    const overdueOrders = await SupplyOrder.find({
+      status: 'dispatched',
       dispatchedAt: { $lte: overdueThreshold }
     }).populate('fromLocationId toLocationId');
 
-    for (const transfer of overdueTransfers) {
-      const existing = await Alert.findOne({
+    for (const order of overdueOrders) {
+      if (!order.fromLocationId || !order.toLocationId) continue;
+      const msg = `Overdue transfer: Supply order ${order.orderNo} from ${order.toLocationId.name} to ${order.fromLocationId.name} dispatched on ${order.dispatchedAt.toISOString().split('T')[0]} has been in transit for over ${overdueDays} day(s).`;
+
+      // Notify Approver Officer and Sender Distributer at supplying office
+      const c1 = await notifyUsers({
+        userIds: [order.decidedBy, order.dispatchedBy],
+        locationId: order.toLocationId._id,
+        roles: ['zone_officer', 'woreda_officer', 'distributer'],
+        category: 'alert',
         type: 'transfer_overdue',
-        refId: transfer._id,
-        isDismissed: false
+        refType: 'SupplyOrder',
+        refId: order._id,
+        alertDateKey: todayKey,
+        message: msg
       });
 
-      if (!existing && transfer.fromLocationId && transfer.toLocationId) {
-        await Alert.create({
-          type: 'transfer_overdue',
-          locationId: transfer.toLocationId._id,
-          refId: transfer._id,
-          message: `Transfer ${transfer.transferNo} from ${transfer.fromLocationId.name} to ${transfer.toLocationId.name} dispatched on ${transfer.dispatchedAt.toISOString().split('T')[0]} is overdue for receipt confirmation (> ${overdueDays} days).`
-        });
-        alertsCreated++;
-      }
+      // Notify Receiver Distributer at requesting office
+      const c2 = await notifyUsers({
+        locationId: order.fromLocationId._id,
+        roles: ['distributer'],
+        category: 'alert',
+        type: 'transfer_overdue',
+        refType: 'SupplyOrder',
+        refId: order._id,
+        alertDateKey: todayKey,
+        message: msg
+      });
+
+      notificationsCreated += c1 + c2;
     }
 
     // 3. Low Stock Scan
@@ -93,27 +108,23 @@ const runAlertScans = async () => {
       const totalStock = batches.reduce((acc, b) => acc + b.quantity, 0);
 
       if (totalStock <= sl.minLevel) {
-        const existing = await Alert.findOne({
-          type: 'low_stock',
+        const created = await notifyUsers({
           locationId: sl.locationId._id,
+          roles: ['zone_officer', 'woreda_officer', 'kebele_officer', 'distributer'],
+          category: 'alert',
+          type: 'low_stock',
           goodsId: sl.goodsId._id,
-          isDismissed: false
+          refType: 'StockLevel',
+          refId: sl._id,
+          alertDateKey: todayKey,
+          message: `Low stock alert: ${sl.goodsId.name} at ${sl.locationId.name} is ${totalStock} ${sl.goodsId.unit} (minimum threshold: ${sl.minLevel} ${sl.goodsId.unit}).`
         });
-
-        if (!existing) {
-          await Alert.create({
-            type: 'low_stock',
-            locationId: sl.locationId._id,
-            goodsId: sl.goodsId._id,
-            message: `Low stock alert: ${sl.goodsId.name} at ${sl.locationId.name} current stock (${totalStock} ${sl.goodsId.unit}) is at or below threshold (${sl.minLevel} ${sl.goodsId.unit}).`
-          });
-          alertsCreated++;
-        }
+        notificationsCreated += created;
       }
     }
 
-    console.log(`[System Job] Alert scans completed. New alerts generated: ${alertsCreated}`);
-    return alertsCreated;
+    console.log(`[System Job] Daily alert scan completed. Notifications sent: ${notificationsCreated}`);
+    return notificationsCreated;
   } catch (err) {
     console.error('[System Job] Alert scan error:', err);
     throw err;

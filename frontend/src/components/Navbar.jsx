@@ -85,16 +85,18 @@ export const Navbar = ({ onToggleSidebar = () => {} }) => {
   };
 
   const ROLE_LABELS = {
-    SYSTEM_ADMIN: 'System Administrator',
+    SYSTEM_ADMIN: 'Admin',
     admin: 'Admin',
-    ZONE_EXPERT: 'Zone Trade Expert',
+    ZONE_EXPERT: 'Zone Officer',
     zone_officer: 'Zone Officer',
-    WOREDA_OFFICER: 'Woreda Trade Officer',
+    WOREDA_OFFICER: 'Woreda Officer',
     woreda_officer: 'Woreda Officer',
-    KEBELE_OFFICER: 'Kebele Record Officer',
+    KEBELE_OFFICER: 'Kebele Officer',
     kebele_officer: 'Kebele Officer',
-    STOREKEEPER: 'Cooperative Storekeeper',
-    store_manager: 'Store Manager'
+    distributer: 'Distributer',
+    DISTRIBUTER: 'Distributer',
+    STOREKEEPER: 'Distributer',
+    store_manager: 'Distributer'
   };
 
   const getRoleLabel = (role) => ROLE_LABELS[role] || role;

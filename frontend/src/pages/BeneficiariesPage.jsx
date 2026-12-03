@@ -281,21 +281,108 @@ export const BeneficiariesPage = () => {
 
   const handleVerify = async (id) => {
     try {
-      await api.post(`/beneficiaries/${id}/verify`);
-      fetchData();
+      setErrorMsg('');
+      const res = await api.post(`/beneficiaries/${id}/verify`);
+      if (res.data.success) {
+        setSuccessMsg('Household verified by Woreda Officer.');
+        fetchData();
+      }
     } catch (err) {
-      alert(err.response?.data?.message || 'Failed to verify beneficiary');
+      setErrorMsg(extractApiErrorMessage(err, 'Failed to verify household'));
+    }
+  };
+
+  const handleReturnHousehold = async (id) => {
+    const reason = window.prompt('Return registration to Kebele Officer. Enter mandatory reason:');
+    if (!reason || reason.trim().length < 3) return;
+    try {
+      setErrorMsg('');
+      const res = await api.post(`/beneficiaries/${id}/return`, { reason: reason.trim() });
+      if (res.data.success) {
+        setSuccessMsg('Household returned to Kebele Officer with reason.');
+        fetchData();
+      }
+    } catch (err) {
+      setErrorMsg(extractApiErrorMessage(err, 'Failed to return household'));
+    }
+  };
+
+  const handleResubmit = async (b) => {
+    const updatedPhone = window.prompt('Confirm / update 10-digit phone before resubmitting:', b.phone);
+    if (!updatedPhone) return;
+    try {
+      setErrorMsg('');
+      const res = await api.put(`/beneficiaries/${b._id}/resubmit`, { phone: updatedPhone.trim() });
+      if (res.data.success) {
+        setSuccessMsg('Household corrected and resubmitted for Woreda verification.');
+        fetchData();
+      }
+    } catch (err) {
+      setErrorMsg(extractApiErrorMessage(err, 'Failed to resubmit household'));
     }
   };
 
   const handleSuspend = async (id) => {
-    const reason = window.prompt('Enter reason for beneficiary suspension:', 'Eligibility status change');
+    const reason = window.prompt('Enter reason for household suspension:', 'Eligibility status change');
     if (!reason) return;
     try {
-      await api.post(`/beneficiaries/${id}/suspend`, { reason });
-      fetchData();
+      setErrorMsg('');
+      const res = await api.post(`/beneficiaries/${id}/suspend`, { reason });
+      if (res.data.success) {
+        setSuccessMsg('Household suspended.');
+        fetchData();
+      }
     } catch (err) {
-      alert(err.response?.data?.message || 'Failed to suspend beneficiary');
+      setErrorMsg(extractApiErrorMessage(err, 'Failed to suspend household'));
+    }
+  };
+
+  const handleReinstate = async (id) => {
+    try {
+      setErrorMsg('');
+      const res = await api.post(`/beneficiaries/${id}/reinstate`);
+      if (res.data.success) {
+        setSuccessMsg('Household reinstated to Registered status (awaits Woreda re-verification).');
+        fetchData();
+      }
+    } catch (err) {
+      setErrorMsg(extractApiErrorMessage(err, 'Failed to reinstate household'));
+    }
+  };
+
+  const handleRemoveSavedMember = async (beneficiaryId, memberId, memberName) => {
+    const reason = window.prompt(`Remove "${memberName}"? Enter reason (e.g. deceased, marriage, left):`, 'deceased');
+    if (!reason || reason.trim().length < 2) return;
+    try {
+      setErrorMsg('');
+      const res = await api.post(`/beneficiaries/${beneficiaryId}/members/${memberId}/remove`, { reason: reason.trim() });
+      if (res.data.success) {
+        setSuccessMsg(res.data.message);
+        setHistoryBeneficiary(res.data.data);
+        fetchData();
+      }
+    } catch (err) {
+      setErrorMsg(extractApiErrorMessage(err, 'Failed to remove family member'));
+    }
+  };
+
+  const handleReassignHead = async (beneficiaryId, member) => {
+    const newId = member.faydaOrBirthId || window.prompt(`Enter 16-digit Fayda or Kebele ID for new head "${member.name}":`);
+    if (!newId) return;
+    try {
+      setErrorMsg('');
+      const res = await api.post(`/beneficiaries/${beneficiaryId}/reassign-head`, {
+        newHeadMemberId: member._id,
+        newHeadIdNumber: newId.trim(),
+        reason: 'Head of household deceased'
+      });
+      if (res.data.success) {
+        setSuccessMsg(res.data.message);
+        setHistoryBeneficiary(res.data.data);
+        fetchData();
+      }
+    } catch (err) {
+      setErrorMsg(extractApiErrorMessage(err, 'Failed to reassign household head'));
     }
   };
 
@@ -421,13 +508,16 @@ export const BeneficiariesPage = () => {
   const getStatusBadge = (status) => {
     switch (status) {
       case 'verified': return <span className="badge badge-success">Verified (Eligible)</span>;
-      case 'registered': return <span className="badge badge-warning">Registered (Pending Verification)</span>;
+      case 'registered': return <span className="badge badge-warning">Registered (Pending Woreda)</span>;
+      case 'returned': return <span className="badge badge-danger">Returned (Fix Required)</span>;
       case 'suspended': return <span className="badge badge-danger">Suspended</span>;
       default: return <span className="badge badge-default">{status}</span>;
     }
   };
 
-  const canManage = hasRole('SYSTEM_ADMIN', 'KEBELE_OFFICER');
+  const canManage = hasRole('kebele_officer');
+  const canVerify = hasRole('woreda_officer');
+  const canSuspend = hasRole('kebele_officer', 'woreda_officer');
 
   return (
     <div>
@@ -521,6 +611,7 @@ export const BeneficiariesPage = () => {
           <option value="">All Statuses</option>
           <option value="verified">Verified Only</option>
           <option value="registered">Registered (Pending)</option>
+          <option value="returned">Returned (Fix Required)</option>
           <option value="suspended">Suspended</option>
         </select>
       </div>
@@ -560,41 +651,64 @@ export const BeneficiariesPage = () => {
                   <td>
                     <span style={{ fontWeight: 600 }}>{b.familySize}</span> members
                   </td>
-                  <td>{getStatusBadge(b.status)}</td>
+                  <td>
+                    {getStatusBadge(b.status)}
+                    {b.status === 'returned' && b.returnReason && (
+                      <div style={{ fontSize: '0.73rem', color: 'var(--danger)', marginTop: '2px' }}>{b.returnReason}</div>
+                    )}
+                  </td>
                   <td>
                     <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap' }}>
                       <button
                         onClick={() => handleOpenHistory(b)}
                         className="btn btn-secondary btn-sm"
-                        title="View monthly quota & distribution history (FR-DST-05)"
+                        title="View monthly quota, members & distribution history"
                       >
-                        <History size={14} /> History
+                        <History size={14} /> Details / Members
                       </button>
-                      {b.status === 'registered' && (
+                      {canVerify && b.status === 'registered' && (
+                        <>
+                          <button
+                            onClick={() => handleVerify(b._id)}
+                            className="btn btn-success btn-sm"
+                            title="Woreda Officer: Verify household"
+                          >
+                            <ShieldCheck size={14} /> Verify
+                          </button>
+                          <button
+                            onClick={() => handleReturnHousehold(b._id)}
+                            className="btn btn-secondary btn-sm"
+                            title="Woreda Officer: Return to Kebele with reason"
+                          >
+                            Return
+                          </button>
+                        </>
+                      )}
+                      {canManage && b.status === 'returned' && (
                         <button
-                          onClick={() => handleVerify(b._id)}
-                          className="btn btn-success btn-sm"
-                          title="Verify eligibility to receive goods"
+                          onClick={() => handleResubmit(b)}
+                          className="btn btn-primary btn-sm"
+                          title="Correct and resubmit for Woreda verification"
                         >
-                          <ShieldCheck size={14} /> Verify
+                          Fix &amp; Resubmit
                         </button>
                       )}
-                      {b.status === 'verified' && (
+                      {canSuspend && b.status === 'verified' && (
                         <button
                           onClick={() => handleSuspend(b._id)}
                           className="btn btn-secondary btn-sm"
-                          title="Suspend beneficiary"
+                          title="Suspend household"
                         >
                           <ShieldAlert size={14} /> Suspend
                         </button>
                       )}
-                      {b.status === 'suspended' && (
+                      {canSuspend && b.status === 'suspended' && (
                         <button
-                          onClick={() => handleVerify(b._id)}
+                          onClick={() => handleReinstate(b._id)}
                           className="btn btn-primary btn-sm"
-                          title="Reactivate beneficiary"
+                          title="Reinstate to Registered (requires re-verification)"
                         >
-                          Reactivate
+                          Reinstate
                         </button>
                       )}
                     </div>
@@ -918,6 +1032,67 @@ export const BeneficiariesPage = () => {
                       </div>
                     );
                   })}
+                </div>
+
+                <h4 style={{ fontSize: '0.9rem', fontWeight: 700, marginBottom: '0.65rem', color: '#1e3a8a' }}>
+                  Family Members ({(historyBeneficiary.familyMembers || []).filter(m => m.status !== 'removed').length} Active)
+                </h4>
+                <div className="table-container" style={{ marginBottom: '1.25rem' }}>
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Name</th>
+                        <th>Relation / Age</th>
+                        <th>ID</th>
+                        <th>Status</th>
+                        {canManage && <th>Manage (Section 2)</th>}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {(historyBeneficiary.familyMembers || []).length === 0 ? (
+                        <tr><td colSpan={canManage ? 5 : 4} style={{ textAlign: 'center', color: 'var(--text-muted)' }}>Single-person household.</td></tr>
+                      ) : (
+                        (historyBeneficiary.familyMembers || []).map(m => (
+                          <tr key={m._id}>
+                            <td><strong>{m.name}</strong></td>
+                            <td>{m.relationship} ({m.age} yrs)</td>
+                            <td><code>{m.faydaOrBirthId || (m.idExempt ? m.idExemptReason : 'None')}</code></td>
+                            <td>
+                              {m.status === 'removed' ? (
+                                <span className="badge badge-danger">Removed ({m.removedReason})</span>
+                              ) : (
+                                <span className="badge badge-success">Active</span>
+                              )}
+                            </td>
+                            {canManage && (
+                              <td>
+                                {m.status !== 'removed' && (
+                                  <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap' }}>
+                                    <button
+                                      type="button"
+                                      className="btn btn-secondary btn-sm"
+                                      onClick={() => handleRemoveSavedMember(historyBeneficiary._id, m._id, m.name)}
+                                    >
+                                      Remove
+                                    </button>
+                                    {Number(m.age || 0) >= 18 && (
+                                      <button
+                                        type="button"
+                                        className="btn btn-primary btn-sm"
+                                        onClick={() => handleReassignHead(historyBeneficiary._id, m)}
+                                      >
+                                        Make Head
+                                      </button>
+                                    )}
+                                  </div>
+                                )}
+                              </td>
+                            )}
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
                 </div>
 
                 <h4 style={{ fontSize: '0.9rem', fontWeight: 700, marginBottom: '0.65rem', color: '#1e3a8a' }}>

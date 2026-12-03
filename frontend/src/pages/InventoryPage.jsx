@@ -1,6 +1,5 @@
 import React, { useEffect, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
-import { useTranslation } from 'react-i18next';
 import api from '../api/client';
 import { validateFutureDate, extractApiErrorMessage } from '../utils/formValidators';
 import {
@@ -8,25 +7,31 @@ import {
   PlusCircle,
   AlertTriangle,
   RotateCcw,
-  Check,
+  CheckCircle,
   X,
-  Filter,
   History,
-  Clock
+  ClipboardCheck,
+  Sliders
 } from 'lucide-react';
 
 export const InventoryPage = () => {
   const { user, hasRole } = useAuth();
-  const { t } = useTranslation();
+  const userLocationId = user?.location?._id || user?.locationId?._id || user?.locationId || '';
+  const userLocationType = user?.location?.type || user?.locationId?.type || '';
 
-  const [activeTab, setActiveTab] = useState('batches'); // 'batches' | 'movements'
+  const isDistributer = hasRole('distributer');
+  const isZoneDistributer = isDistributer && userLocationType === 'zone';
+  const isOfficer = hasRole('zone_officer', 'woreda_officer', 'kebele_officer');
+
+  const [activeTab, setActiveTab] = useState('batches'); // 'batches' | 'counts' | 'movements'
   const [inventory, setInventory] = useState([]);
+  const [stockCounts, setStockCounts] = useState([]);
   const [movements, setMovements] = useState([]);
+  const [stockLevels, setStockLevels] = useState([]);
   const [goodsList, setGoodsList] = useState([]);
   const [locations, setLocations] = useState([]);
   const [loading, setLoading] = useState(true);
 
-  // Filters
   const [selectedGood, setSelectedGood] = useState('');
   const [selectedLocation, setSelectedLocation] = useState('');
   const [movementType, setMovementType] = useState('');
@@ -34,20 +39,16 @@ export const InventoryPage = () => {
   // Modals
   const [showReceiveModal, setShowReceiveModal] = useState(false);
   const [showAdjustModal, setShowAdjustModal] = useState(false);
+  const [showCountModal, setShowCountModal] = useState(false);
+  const [showLevelModal, setShowLevelModal] = useState(false);
   const [selectedBatch, setSelectedBatch] = useState(null);
+  const [linkedStockCountId, setLinkedStockCountId] = useState(null);
 
-  // Form states
-  const [receiveForm, setReceiveForm] = useState({
-    locationId: '',
-    goodsId: '',
-    batchNumber: '',
-    quantity: '',
-    expiryDate: ''
-  });
-  const [adjustForm, setAdjustForm] = useState({
-    newQuantity: '',
-    reason: ''
-  });
+  const [receiveForm, setReceiveForm] = useState({ goodsId: '', batchNumber: '', quantity: '', expiryDate: '' });
+  const [adjustForm, setAdjustForm] = useState({ newQuantity: '', reason: '' });
+  const [countForm, setCountForm] = useState({ goodsId: '', batchNumber: '', countedQuantity: '', notes: '' });
+  const [levelForm, setLevelForm] = useState({ goodsId: '', minLevel: '' });
+
   const [errorMsg, setErrorMsg] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
 
@@ -58,24 +59,26 @@ export const InventoryPage = () => {
       if (selectedGood) params.goodsId = selectedGood;
       if (selectedLocation) params.locationId = selectedLocation;
 
-      const movParams = {};
-      if (selectedGood) movParams.goodsId = selectedGood;
-      if (selectedLocation) movParams.locationId = selectedLocation;
+      const movParams = { ...params };
       if (movementType) movParams.type = movementType;
 
-      const [invRes, movRes, goodsRes, locRes] = await Promise.all([
+      const [invRes, cntRes, movRes, lvlRes, goodsRes, locRes] = await Promise.all([
         api.get('/inventory', { params }),
+        api.get('/inventory/stock-counts', { params }),
         api.get('/inventory/movements', { params: movParams }),
+        api.get('/inventory/levels'),
         api.get('/goods'),
         api.get('/locations')
       ]);
 
-      if (invRes.data.success) setInventory(invRes.data.data);
-      if (movRes.data.success) setMovements(movRes.data.data);
-      if (goodsRes.data.success) setGoodsList(goodsRes.data.data);
-      if (locRes.data.success) setLocations(locRes.data.data);
+      if (invRes.data.success) setInventory(invRes.data.data || []);
+      if (cntRes.data.success) setStockCounts(cntRes.data.data || []);
+      if (movRes.data.success) setMovements(movRes.data.data || []);
+      if (lvlRes.data.success) setStockLevels(lvlRes.data.data || []);
+      if (goodsRes.data.success) setGoodsList(goodsRes.data.data || []);
+      if (locRes.data.success) setLocations(locRes.data.data || []);
     } catch (err) {
-      setErrorMsg('Failed to load inventory data');
+      setErrorMsg(extractApiErrorMessage(err, 'Failed to load inventory data'));
     } finally {
       setLoading(false);
     }
@@ -103,53 +106,45 @@ export const InventoryPage = () => {
     }
 
     try {
-      const locId = receiveForm.locationId || (user.location?._id || user.locationId);
       const res = await api.post('/inventory/receive', {
-        ...receiveForm,
-        locationId: locId,
-        quantity: qtyNum
+        locationId: userLocationId,
+        goodsId: receiveForm.goodsId,
+        batchNumber: receiveForm.batchNumber,
+        quantity: qtyNum,
+        expiryDate: receiveForm.expiryDate
       });
-
       if (res.data.success) {
-        setSuccessMsg(`Successfully received batch ${receiveForm.batchNumber}`);
+        setSuccessMsg(`Supplier delivery received into Zone inventory (Batch ${receiveForm.batchNumber.toUpperCase()}).`);
         setShowReceiveModal(false);
-        setReceiveForm({ locationId: '', goodsId: '', batchNumber: '', quantity: '', expiryDate: '' });
+        setReceiveForm({ goodsId: '', batchNumber: '', quantity: '', expiryDate: '' });
         fetchData();
       }
     } catch (err) {
-      setErrorMsg(extractApiErrorMessage(err, 'Failed to record received stock'));
+      setErrorMsg(extractApiErrorMessage(err, 'Failed to receive supplier stock'));
     }
   };
 
   const handleAdjustStock = async (e) => {
     e.preventDefault();
+    if (!selectedBatch) return;
     setErrorMsg('');
     setSuccessMsg('');
 
-    const newQtyNum = Number(adjustForm.newQuantity);
-    if (!Number.isFinite(newQtyNum) || newQtyNum < 0) {
-      setErrorMsg('New quantity must be a valid non-negative number');
-      return;
-    }
-
-    if (!adjustForm.reason || adjustForm.reason.trim().length < 3) {
-      setErrorMsg('Please provide a reason (at least 3 characters) for stock adjustment');
-      return;
-    }
-
     try {
       const res = await api.post('/inventory/adjust', {
-        locationId: selectedBatch.locationId._id || selectedBatch.locationId,
-        goodsId: selectedBatch.goodsId._id || selectedBatch.goodsId,
+        locationId: selectedBatch.locationId?._id || selectedBatch.locationId || userLocationId,
+        goodsId: selectedBatch.goodsId?._id || selectedBatch.goodsId,
         batchNumber: selectedBatch.batchNumber,
-        newQuantity: newQtyNum,
-        reason: adjustForm.reason.trim()
+        newQuantity: Number(adjustForm.newQuantity),
+        reason: adjustForm.reason,
+        stockCountId: linkedStockCountId || undefined
       });
-
       if (res.data.success) {
-        setSuccessMsg(`Batch ${selectedBatch.batchNumber} adjusted successfully`);
+        setSuccessMsg(`Batch ${selectedBatch.batchNumber} adjusted and recorded in permanent ledger.`);
         setShowAdjustModal(false);
         setSelectedBatch(null);
+        setLinkedStockCountId(null);
+        setAdjustForm({ newQuantity: '', reason: '' });
         fetchData();
       }
     } catch (err) {
@@ -157,326 +152,297 @@ export const InventoryPage = () => {
     }
   };
 
-  const handleWriteOff = async (item) => {
-    const reason = window.prompt(`Enter reason to write off batch ${item.batchNumber}:`, 'Expired stock write-off');
-    if (!reason) return;
-
+  const handleWriteOff = async (batch) => {
+    const reason = window.prompt(`Write off batch ${batch.batchNumber}? Enter mandatory reason (e.g. Expired / Damaged):`);
+    if (!reason || reason.trim().length < 3) return;
     try {
-      await api.post('/inventory/write-off', {
-        locationId: item.locationId._id,
-        goodsId: item.goodsId._id,
-        batchNumber: item.batchNumber,
-        reason
+      const res = await api.post('/inventory/write-off', {
+        locationId: batch.locationId?._id || batch.locationId,
+        goodsId: batch.goodsId?._id || batch.goodsId,
+        batchNumber: batch.batchNumber,
+        reason: reason.trim()
       });
-      fetchData();
+      if (res.data.success) {
+        setSuccessMsg(`Batch ${batch.batchNumber} written off permanently.`);
+        fetchData();
+      }
     } catch (err) {
-      alert(err.response?.data?.message || 'Failed to write off batch');
+      setErrorMsg(extractApiErrorMessage(err, 'Failed to write off batch'));
     }
   };
 
-  const getDaysUntilExpiry = (expiryDate) => {
-    const diff = new Date(expiryDate) - new Date();
-    return Math.ceil(diff / (1000 * 60 * 60 * 24));
+  const handleRecordStockCount = async (e) => {
+    e.preventDefault();
+    setErrorMsg('');
+    setSuccessMsg('');
+
+    try {
+      const res = await api.post('/inventory/stock-counts', {
+        locationId: userLocationId,
+        goodsId: countForm.goodsId,
+        batchNumber: countForm.batchNumber,
+        countedQuantity: Number(countForm.countedQuantity),
+        notes: countForm.notes
+      });
+      if (res.data.success) {
+        const c = res.data.data;
+        setSuccessMsg(
+          `Physical count recorded for ${c.batchNumber}: Book=${c.bookQuantity}, Counted=${c.countedQuantity}, Diff=${c.difference}${c.isAboveThreshold ? ' (Officer notified: >5% variance)' : ''}.`
+        );
+        setShowCountModal(false);
+        setCountForm({ goodsId: '', batchNumber: '', countedQuantity: '', notes: '' });
+        fetchData();
+      }
+    } catch (err) {
+      setErrorMsg(extractApiErrorMessage(err, 'Failed to record physical stock count'));
+    }
   };
 
-  const canManageStock = hasRole('SYSTEM_ADMIN', 'STOREKEEPER');
+  const handleSetMinLevel = async (e) => {
+    e.preventDefault();
+    setErrorMsg('');
+    setSuccessMsg('');
+    try {
+      const res = await api.post('/inventory/levels', {
+        locationId: userLocationId,
+        goodsId: levelForm.goodsId,
+        minLevel: Number(levelForm.minLevel)
+      });
+      if (res.data.success) {
+        setSuccessMsg('Minimum stock alert threshold updated for your office.');
+        setShowLevelModal(false);
+        setLevelForm({ goodsId: '', minLevel: '' });
+        fetchData();
+      }
+    } catch (err) {
+      setErrorMsg(extractApiErrorMessage(err, 'Failed to set minimum stock level'));
+    }
+  };
+
+  const openAdjustFromCount = (count) => {
+    const batch = inventory.find(
+      b =>
+        (b.locationId?._id || b.locationId)?.toString() === (count.locationId?._id || count.locationId)?.toString() &&
+        (b.goodsId?._id || b.goodsId)?.toString() === (count.goodsId?._id || count.goodsId)?.toString() &&
+        b.batchNumber === count.batchNumber
+    );
+    if (!batch) {
+      setErrorMsg(`Batch ${count.batchNumber} not found in current inventory list.`);
+      return;
+    }
+    setSelectedBatch(batch);
+    setLinkedStockCountId(count._id);
+    setAdjustForm({
+      newQuantity: String(count.countedQuantity),
+      reason: `Reconcile physical count (${count.difference >= 0 ? '+' : ''}${count.difference})`
+    });
+    setShowAdjustModal(true);
+  };
+
+  const ownBatches = inventory.filter(b => (b.locationId?._id || b.locationId)?.toString() === userLocationId?.toString());
 
   return (
     <div>
-      <div className="page-header-banner">
+      <div className="page-header">
         <div>
-          <h2 style={{ fontSize: '1.3rem', fontWeight: 700 }}>
-            {t('inventory.title', 'Inventory & Stock Management')}
+          <h2 style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+            <Package size={22} color="var(--primary)" />
+            Inventory, FEFO Batches &amp; Physical Stock Counts
           </h2>
-          <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>
-            {t('inventory.subtitle', 'FEFO batch tracking, expiry monitoring, and stock balances')}
+          <p style={{ color: 'var(--text-muted)', fontSize: '0.88rem' }}>
+            Single permanent ledger (BR-05–BR-07, BR-19): Supplier stock enters only at Zone; adjustments require a reason; counts reconcile shelf vs. book balance.
           </p>
         </div>
 
-        {canManageStock && (
-          <button
-            onClick={() => setShowReceiveModal(true)}
-            className="btn btn-primary"
-          >
-            <PlusCircle size={16} />
-            {t('inventory.receiveGoods', 'Receive Supplier Shipment')}
-          </button>
-        )}
-      </div>
-
-      {successMsg && (
-        <div style={{ background: '#dcfce7', color: '#15803d', padding: '0.75rem', borderRadius: '6px', marginBottom: '1rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-          <Check size={18} />
-          {successMsg}
-        </div>
-      )}
-
-      {errorMsg && (
-        <div style={{ background: '#fee2e2', color: '#b91c1c', padding: '0.75rem', borderRadius: '6px', marginBottom: '1rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-          <AlertTriangle size={18} />
-          {errorMsg}
-        </div>
-      )}
-
-      {/* Inventory Health Summary Cards */}
-      <div className="grid-cards" style={{ marginBottom: '1.25rem' }}>
-        <div className="card">
-          <div className="card-title" style={{ display: 'flex', justifyContent: 'space-between' }}>
-            <span>{t('inventory.activeBatches', 'Active Batches')}</span>
-            <Package size={16} color="var(--primary-light)" />
-          </div>
-          <div className="card-value">{inventory.filter(b => b.status === 'available' && b.quantity > 0).length}</div>
-          <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginTop: '0.25rem' }}>FEFO-ordered stock lots</div>
-        </div>
-
-        <div className="card">
-          <div className="card-title" style={{ display: 'flex', justifyContent: 'space-between' }}>
-            <span>{t('inventory.expiringSoon', 'Expiring Soon (<= 30d)')}</span>
-            <Clock size={16} color="var(--warning)" />
-          </div>
-          <div className="card-value" style={{ color: 'var(--warning)' }}>
-            {inventory.filter(b => {
-              const d = getDaysUntilExpiry(b.expiryDate);
-              return b.status === 'available' && b.quantity > 0 && d > 0 && d <= 30;
-            }).length}
-          </div>
-          <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginTop: '0.25rem' }}>Prioritized by FEFO dispatch</div>
-        </div>
-
-        <div className="card">
-          <div className="card-title" style={{ display: 'flex', justifyContent: 'space-between' }}>
-            <span>{t('inventory.expiredBatches', 'Expired Batches')}</span>
-            <AlertTriangle size={16} color="var(--danger)" />
-          </div>
-          <div className="card-value" style={{ color: 'var(--danger)' }}>
-            {inventory.filter(b => b.status === 'available' && b.quantity > 0 && getDaysUntilExpiry(b.expiryDate) <= 0).length}
-          </div>
-          <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginTop: '0.25rem' }}>Blocked from distribution</div>
+        <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+          {isZoneDistributer && (
+            <button className="btn btn-primary" onClick={() => setShowReceiveModal(true)}>
+              <PlusCircle size={16} /> Receive Supplier Stock (Zone)
+            </button>
+          )}
+          {isDistributer && (
+            <button className="btn btn-secondary" onClick={() => setShowCountModal(true)}>
+              <ClipboardCheck size={16} /> Record Physical Count
+            </button>
+          )}
+          {isOfficer && (
+            <button className="btn btn-secondary" onClick={() => setShowLevelModal(true)}>
+              <Sliders size={16} /> Set Office Min Stock
+            </button>
+          )}
         </div>
       </div>
 
-      {/* Segmented Tabs */}
-      <div className="tab-bar">
-        <button
-          type="button"
-          onClick={() => setActiveTab('batches')}
-          className={`tab-pill ${activeTab === 'batches' ? 'active' : ''}`}
-        >
-          <Package size={15} /> {t('inventory.batchTab', 'Batch Inventory (FEFO)')}
+      {successMsg && <div className="alert-banner alert-success" style={{ marginBottom: '1rem' }}><CheckCircle size={16} /> {successMsg}</div>}
+      {errorMsg && <div className="alert-banner alert-danger" style={{ marginBottom: '1rem' }}><AlertTriangle size={16} /> {errorMsg}</div>}
+
+      {/* Tabs */}
+      <div className="tabs" style={{ marginBottom: '1rem' }}>
+        <button className={`tab-btn ${activeTab === 'batches' ? 'active' : ''}`} onClick={() => setActiveTab('batches')}>
+          <Package size={15} /> Batch Inventory ({inventory.length})
         </button>
-        <button
-          type="button"
-          onClick={() => setActiveTab('movements')}
-          className={`tab-pill ${activeTab === 'movements' ? 'active' : ''}`}
-        >
-          <History size={15} /> {t('inventory.movementsTab', 'Stock Movements Ledger')} ({movements.length})
+        <button className={`tab-btn ${activeTab === 'counts' ? 'active' : ''}`} onClick={() => setActiveTab('counts')}>
+          <ClipboardCheck size={15} /> Physical Stock Counts ({stockCounts.length})
+        </button>
+        <button className={`tab-btn ${activeTab === 'movements' ? 'active' : ''}`} onClick={() => setActiveTab('movements')}>
+          <History size={15} /> Permanent Stock Ledger ({movements.length})
         </button>
       </div>
 
-      {/* Filter Toolbar */}
-      <div className="card" style={{ padding: '1rem', marginBottom: '1.25rem', display: 'flex', gap: '1rem', alignItems: 'center', flexWrap: 'wrap' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', color: 'var(--text-muted)', fontSize: '0.85rem', fontWeight: 600 }}>
-          <Filter size={16} /> Filters:
-        </div>
-
-        <select
-          className="form-control"
-          style={{ width: 'auto', minWidth: '180px' }}
-          value={selectedGood}
-          onChange={(e) => setSelectedGood(e.target.value)}
-        >
+      {/* Filters */}
+      <div className="card" style={{ marginBottom: '1rem', display: 'flex', gap: '0.75rem', flexWrap: 'wrap' }}>
+        <select className="form-control" style={{ maxWidth: '220px' }} value={selectedGood} onChange={e => setSelectedGood(e.target.value)}>
           <option value="">All Commodities</option>
-          {goodsList.map(g => (
-            <option key={g._id} value={g._id}>{g.name} {g.nameAm ? `(${g.nameAm})` : ''}</option>
-          ))}
+          {goodsList.map(g => <option key={g._id} value={g._id}>{g.name}</option>)}
         </select>
-
-        <select
-          className="form-control"
-          style={{ width: 'auto', minWidth: '220px' }}
-          value={selectedLocation}
-          onChange={(e) => setSelectedLocation(e.target.value)}
-        >
-          <option value="">All Offices</option>
-          {locations.map(loc => (
-            <option key={loc._id} value={loc._id}>
-              {loc.type.toUpperCase()}: {loc.name}
-            </option>
-          ))}
+        <select className="form-control" style={{ maxWidth: '240px' }} value={selectedLocation} onChange={e => setSelectedLocation(e.target.value)}>
+          <option value="">All Accessible Offices</option>
+          {locations.map(l => <option key={l._id} value={l._id}>{l.name} ({l.type})</option>)}
         </select>
-
         {activeTab === 'movements' && (
-          <select
-            className="form-control"
-            style={{ width: 'auto', minWidth: '180px' }}
-            value={movementType}
-            onChange={(e) => setMovementType(e.target.value)}
-          >
+          <select className="form-control" style={{ maxWidth: '200px' }} value={movementType} onChange={e => setMovementType(e.target.value)}>
             <option value="">All Movement Types</option>
             <option value="receipt">Supplier Receipt</option>
             <option value="transfer_out">Transfer Out</option>
             <option value="transfer_in">Transfer In</option>
             <option value="distribution">Distribution</option>
+            <option value="reversal">Reversal</option>
             <option value="adjustment">Adjustment</option>
             <option value="write_off">Write-Off</option>
           </select>
         )}
-
-        {(selectedGood || selectedLocation || movementType) && (
-          <button
-            onClick={() => { setSelectedGood(''); setSelectedLocation(''); setMovementType(''); }}
-            className="btn btn-secondary btn-sm"
-          >
-            <RotateCcw size={14} /> Reset Filters
-          </button>
-        )}
       </div>
 
-      {/* Tab 1: Inventory Table */}
       {activeTab === 'batches' && (
-      <div className="table-container">
-        <table>
-          <thead>
-            <tr>
-              <th>Office Store</th>
-              <th>Commodity</th>
-              <th>Batch Number</th>
-              <th>Quantity</th>
-              <th>Expiry Date</th>
-              <th>Expiry Status</th>
-              <th>Batch Status</th>
-              {canManageStock && <th>Actions</th>}
-            </tr>
-          </thead>
-          <tbody>
-            {loading ? (
-              <tr>
-                <td colSpan="8" style={{ textAlign: 'center', padding: '2rem' }}>
-                  Loading stock data...
-                </td>
-              </tr>
-            ) : inventory.length === 0 ? (
-              <tr>
-                <td colSpan="8" style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-muted)' }}>
-                  No inventory batches found matching the selected criteria.
-                </td>
-              </tr>
-            ) : (
-              inventory.map((item) => {
-                const daysLeft = getDaysUntilExpiry(item.expiryDate);
-                const isExpiringSoon = daysLeft <= 30 && daysLeft > 0;
-                const isExpired = daysLeft <= 0;
-
-                return (
-                  <tr key={item._id}>
-                    <td>
-                      <strong>{item.locationId?.name}</strong>
-                      <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>{item.locationId?.code}</div>
-                    </td>
-                    <td>
-                      <strong>{item.goodsId?.name}</strong>
-                      {item.goodsId?.nameAm && (
-                        <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>{item.goodsId?.nameAm}</div>
-                      )}
-                    </td>
-                    <td><code>{item.batchNumber}</code></td>
-                    <td>
-                      <span style={{ fontSize: '1rem', fontWeight: 700, color: 'var(--primary)' }}>
-                        {item.quantity.toLocaleString()}
-                      </span>{' '}
-                      <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>{item.goodsId?.unit}</span>
-                    </td>
-                    <td>{new Date(item.expiryDate).toLocaleDateString()}</td>
-                    <td>
-                      {isExpired ? (
-                        <span className="badge badge-danger">Expired ({Math.abs(daysLeft)}d ago)</span>
-                      ) : isExpiringSoon ? (
-                        <span className="badge badge-warning">Expiring in {daysLeft}d</span>
-                      ) : (
-                        <span className="badge badge-success">{daysLeft} days remaining</span>
-                      )}
-                    </td>
-                    <td>
-                      <span className={`badge ${item.status === 'available' ? 'badge-info' : 'badge-danger'}`}>
-                        {item.status?.toUpperCase()}
-                      </span>
-                    </td>
-                    {canManageStock && (
-                      <td>
-                        <div style={{ display: 'flex', gap: '0.4rem' }}>
-                          <button
-                            onClick={() => {
-                              setSelectedBatch(item);
-                              setAdjustForm({ newQuantity: item.quantity, reason: '' });
-                              setShowAdjustModal(true);
-                            }}
-                            className="btn btn-secondary btn-sm"
-                            title="Adjust batch count"
-                          >
-                            Adjust
-                          </button>
-                          {item.quantity > 0 && (
-                            <button
-                              onClick={() => handleWriteOff(item)}
-                              className="btn btn-danger btn-sm"
-                              title="Write off expired batch"
-                            >
-                              Write Off
-                            </button>
+        <>
+          <div className="table-container" style={{ marginBottom: '1.25rem' }}>
+            <table>
+              <thead>
+                <tr>
+                  <th>Office</th>
+                  <th>Commodity</th>
+                  <th>Batch</th>
+                  <th>Quantity</th>
+                  <th>Expiry Date</th>
+                  <th>Status</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {loading ? (
+                  <tr><td colSpan="7" style={{ textAlign: 'center' }}>Loading...</td></tr>
+                ) : inventory.length === 0 ? (
+                  <tr><td colSpan="7" style={{ textAlign: 'center', color: 'var(--text-muted)' }}>No inventory batches found.</td></tr>
+                ) : (
+                  inventory.map(b => {
+                    const isExpired = new Date(b.expiryDate) <= new Date();
+                    const isOwnOffice = (b.locationId?._id || b.locationId)?.toString() === userLocationId?.toString();
+                    return (
+                      <tr key={b._id}>
+                        <td>{b.locationId?.name || '—'}</td>
+                        <td><strong>{b.goodsId?.name}</strong></td>
+                        <td><code>{b.batchNumber}</code></td>
+                        <td><strong>{b.quantity}</strong> {b.goodsId?.unit}</td>
+                        <td style={{ color: isExpired ? 'var(--danger)' : 'inherit', fontWeight: isExpired ? 700 : 400 }}>
+                          {new Date(b.expiryDate).toLocaleDateString()} {isExpired ? '(EXPIRED)' : ''}
+                        </td>
+                        <td>
+                          <span className={`badge ${b.status === 'available' && !isExpired ? 'badge-success' : 'badge-danger'}`}>
+                            {isExpired ? 'expired' : b.status}
+                          </span>
+                        </td>
+                        <td>
+                          {isDistributer && isOwnOffice ? (
+                            <div style={{ display: 'flex', gap: '0.35rem' }}>
+                              <button
+                                className="btn btn-secondary btn-sm"
+                                onClick={() => {
+                                  setSelectedBatch(b);
+                                  setLinkedStockCountId(null);
+                                  setAdjustForm({ newQuantity: String(b.quantity), reason: '' });
+                                  setShowAdjustModal(true);
+                                }}
+                              >
+                                <RotateCcw size={13} /> Adjust
+                              </button>
+                              {b.quantity > 0 && (
+                                <button className="btn btn-secondary btn-sm" onClick={() => handleWriteOff(b)}>
+                                  Write Off
+                                </button>
+                              )}
+                            </div>
+                          ) : (
+                            <span style={{ color: 'var(--text-muted)', fontSize: '0.78rem' }}>Read-only</span>
                           )}
-                        </div>
-                      </td>
-                    )}
-                  </tr>
-                );
-              })
-            )}
-          </tbody>
-        </table>
-      </div>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+
+          {stockLevels.length > 0 && (
+            <div className="card">
+              <h4 style={{ fontSize: '0.95rem', fontWeight: 700, marginBottom: '0.65rem' }}>Configured Office Minimum Stock Thresholds</h4>
+              <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap' }}>
+                {stockLevels.map(sl => (
+                  <div key={sl._id} style={{ padding: '0.5rem 0.75rem', background: '#f8fafc', borderRadius: '8px', border: '1px solid var(--border)', fontSize: '0.82rem' }}>
+                    <strong>{sl.locationId?.name}</strong> &bull; {sl.goodsId?.name}: min <strong>{sl.minLevel} {sl.goodsId?.unit}</strong>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </>
       )}
 
-      {/* Tab 2: Stock Movements Ledger */}
-      {activeTab === 'movements' && (
+      {activeTab === 'counts' && (
         <div className="table-container">
           <table>
             <thead>
               <tr>
-                <th>Timestamp</th>
-                <th>Office Store</th>
-                <th>Commodity</th>
-                <th>Batch</th>
-                <th>Movement</th>
-                <th>Qty Change</th>
-                <th>Balance After</th>
-                <th>Reason & Actor</th>
+                <th>Date</th>
+                <th>Office</th>
+                <th>Commodity / Batch</th>
+                <th>Book</th>
+                <th>Counted</th>
+                <th>Diff</th>
+                <th>Variance</th>
+                <th>Reconciliation</th>
               </tr>
             </thead>
             <tbody>
-              {loading ? (
-                <tr><td colSpan="8" style={{ textAlign: 'center', padding: '2rem' }}>Loading stock movements...</td></tr>
-              ) : movements.length === 0 ? (
-                <tr><td colSpan="8" style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-muted)' }}>No stock movements recorded matching these filters.</td></tr>
+              {stockCounts.length === 0 ? (
+                <tr><td colSpan="8" style={{ textAlign: 'center', color: 'var(--text-muted)' }}>No physical stock counts recorded yet.</td></tr>
               ) : (
-                movements.map(m => (
-                  <tr key={m._id}>
-                    <td style={{ whiteSpace: 'nowrap' }}>{new Date(m.createdAt).toLocaleString()}</td>
-                    <td>
-                      <strong>{m.locationId?.name}</strong>
-                      <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>{m.locationId?.code}</div>
+                stockCounts.map(c => (
+                  <tr key={c._id}>
+                    <td style={{ fontSize: '0.8rem' }}>{new Date(c.countedAt).toLocaleString()}</td>
+                    <td>{c.locationId?.name}</td>
+                    <td><strong>{c.goodsId?.name}</strong> (<code>{c.batchNumber}</code>)</td>
+                    <td>{c.bookQuantity}</td>
+                    <td>{c.countedQuantity}</td>
+                    <td style={{ color: c.difference === 0 ? 'var(--success)' : 'var(--danger)', fontWeight: 700 }}>
+                      {c.difference >= 0 ? `+${c.difference}` : c.difference}
                     </td>
-                    <td><strong>{m.goodsId?.name}</strong></td>
-                    <td><code>{m.batchNumber}</code></td>
-                    <td><span className="badge badge-info">{m.type?.replace(/_/g, ' ').toUpperCase()}</span></td>
-                    <td style={{ fontWeight: 700, color: m.quantityChange >= 0 ? 'var(--success)' : 'var(--danger)' }}>
-                      {m.quantityChange >= 0 ? `+${m.quantityChange}` : m.quantityChange} {m.goodsId?.unit}
-                    </td>
-                    <td><strong>{m.balanceAfter}</strong> {m.goodsId?.unit}</td>
                     <td>
-                      <div style={{ fontSize: '0.82rem' }}>{m.reason || '—'}</div>
-                      <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
-                        By: {m.createdBy?.fullName || m.createdBy?.username || 'System'}
-                      </div>
+                      {c.variancePercentage}%
+                      {c.isAboveThreshold && <span className="badge badge-danger" style={{ marginLeft: '0.35rem' }}>&gt; Limit</span>}
+                    </td>
+                    <td>
+                      {c.difference === 0 ? (
+                        <span className="badge badge-success">Matched</span>
+                      ) : c.closedByAdjustmentId ? (
+                        <span className="badge badge-info">Closed by Adjustment</span>
+                      ) : isDistributer && (c.locationId?._id || c.locationId)?.toString() === userLocationId?.toString() ? (
+                        <button className="btn btn-primary btn-sm" onClick={() => openAdjustFromCount(c)}>
+                          Close via Adjustment
+                        </button>
+                      ) : (
+                        <span className="badge badge-warning">Open Variance</span>
+                      )}
                     </td>
                   </tr>
                 ))
@@ -486,144 +452,178 @@ export const InventoryPage = () => {
         </div>
       )}
 
-      {/* Modal: Receive Supplier Stock */}
-      {showReceiveModal && (
-        <div className="modal-backdrop">
-          <div className="modal-content">
-            <div className="page-header-banner">
-              <h3 style={{ fontSize: '1.1rem', fontWeight: 700 }}>Record Supplier Shipment</h3>
-              <button onClick={() => setShowReceiveModal(false)} className="btn btn-secondary btn-sm"><X size={16} /></button>
-            </div>
+      {activeTab === 'movements' && (
+        <div className="table-container">
+          <table>
+            <thead>
+              <tr>
+                <th>Date</th>
+                <th>Office</th>
+                <th>Type</th>
+                <th>Commodity / Batch</th>
+                <th>Change</th>
+                <th>Balance After</th>
+                <th>Reason &amp; Actor</th>
+              </tr>
+            </thead>
+            <tbody>
+              {movements.length === 0 ? (
+                <tr><td colSpan="7" style={{ textAlign: 'center', color: 'var(--text-muted)' }}>No movements recorded.</td></tr>
+              ) : (
+                movements.map(m => (
+                  <tr key={m._id}>
+                    <td style={{ fontSize: '0.8rem' }}>{new Date(m.createdAt).toLocaleString()}</td>
+                    <td>{m.locationId?.name}</td>
+                    <td><span className="badge badge-info">{m.type}</span></td>
+                    <td>{m.goodsId?.name} (<code>{m.batchNumber}</code>)</td>
+                    <td style={{ color: m.quantityChange >= 0 ? 'var(--success)' : 'var(--danger)', fontWeight: 700 }}>
+                      {m.quantityChange >= 0 ? `+${m.quantityChange}` : m.quantityChange}
+                    </td>
+                    <td><strong>{m.balanceAfter}</strong></td>
+                    <td style={{ fontSize: '0.8rem' }}>{m.reason} — <em>{m.createdBy?.username}</em></td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      )}
 
+      {/* Modal: Receive Supplier Stock (Zone Distributer Only) */}
+      {showReceiveModal && (
+        <div className="modal-overlay">
+          <div className="modal-card" style={{ maxWidth: '480px' }}>
+            <div className="modal-header">
+              <h3>W1: Receive Supplier Stock (Zone Only)</h3>
+              <button className="btn btn-secondary btn-sm" onClick={() => setShowReceiveModal(false)}><X size={16} /></button>
+            </div>
             <form onSubmit={handleReceiveStock}>
               <div className="form-group">
-                <label>Receiving Office</label>
-                <select
-                  className="form-control"
-                  value={receiveForm.locationId}
-                  onChange={(e) => setReceiveForm({ ...receiveForm, locationId: e.target.value })}
-                  required
-                >
-                  <option value="">Select Office Store</option>
-                  {locations.map(loc => (
-                    <option key={loc._id} value={loc._id}>{loc.type.toUpperCase()}: {loc.name}</option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="form-group">
                 <label>Commodity</label>
-                <select
-                  className="form-control"
-                  value={receiveForm.goodsId}
-                  onChange={(e) => setReceiveForm({ ...receiveForm, goodsId: e.target.value })}
-                  required
-                >
-                  <option value="">Select Good</option>
-                  {goodsList.map(g => (
-                    <option key={g._id} value={g._id}>{g.name} ({g.unit})</option>
-                  ))}
+                <select className="form-control" required value={receiveForm.goodsId} onChange={e => setReceiveForm({ ...receiveForm, goodsId: e.target.value })}>
+                  <option value="">Select Commodity...</option>
+                  {goodsList.map(g => <option key={g._id} value={g._id}>{g.name} ({g.unit})</option>)}
                 </select>
               </div>
-
               <div className="form-group">
                 <label>Batch Number</label>
-                <input
-                  type="text"
-                  className="form-control"
-                  placeholder="e.g. SUG-2026-B3"
-                  value={receiveForm.batchNumber}
-                  onChange={(e) => setReceiveForm({ ...receiveForm, batchNumber: e.target.value })}
-                  required
-                />
+                <input className="form-control" required value={receiveForm.batchNumber} onChange={e => setReceiveForm({ ...receiveForm, batchNumber: e.target.value })} placeholder="e.g. SUG-2026-09" />
               </div>
-
               <div className="form-group">
-                <label>Quantity Received</label>
-                <input
-                  type="number"
-                  step="0.01"
-                  min="1"
-                  className="form-control"
-                  placeholder="e.g. 5000"
-                  value={receiveForm.quantity}
-                  onChange={(e) => setReceiveForm({ ...receiveForm, quantity: e.target.value })}
-                  required
-                />
+                <label>Quantity</label>
+                <input type="number" min="0.01" step="0.01" className="form-control" required value={receiveForm.quantity} onChange={e => setReceiveForm({ ...receiveForm, quantity: e.target.value })} />
               </div>
-
               <div className="form-group">
-                <label>Expiry Date</label>
-                <input
-                  type="date"
-                  className="form-control"
-                  value={receiveForm.expiryDate}
-                  onChange={(e) => setReceiveForm({ ...receiveForm, expiryDate: e.target.value })}
-                  required
-                />
+                <label>Expiry Date (Future)</label>
+                <input type="date" className="form-control" required value={receiveForm.expiryDate} onChange={e => setReceiveForm({ ...receiveForm, expiryDate: e.target.value })} />
               </div>
-
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '1.25rem' }}>
-                <button type="button" onClick={() => setShowReceiveModal(false)} className="btn btn-secondary">
-                  Cancel
-                </button>
-                <button type="submit" className="btn btn-primary">
-                  Save Stock Receipt
-                </button>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '1rem' }}>
+                <button type="button" className="btn btn-secondary" onClick={() => setShowReceiveModal(false)}>Cancel</button>
+                <button type="submit" className="btn btn-primary">Record Supplier Receipt</button>
               </div>
             </form>
           </div>
         </div>
       )}
 
-      {/* Modal: Adjust Stock */}
+      {/* Modal: Manual Adjustment (BR-07) */}
       {showAdjustModal && selectedBatch && (
-        <div className="modal-backdrop">
-          <div className="modal-content">
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
-              <h3 style={{ fontSize: '1.1rem', fontWeight: 700 }}>
-                Adjust Stock — {selectedBatch.batchNumber}
-              </h3>
-              <button onClick={() => setShowAdjustModal(false)} className="btn btn-secondary btn-sm"><X size={16} /></button>
+        <div className="modal-overlay">
+          <div className="modal-card" style={{ maxWidth: '460px' }}>
+            <div className="modal-header">
+              <h3>Adjust Batch {selectedBatch.batchNumber}</h3>
+              <button className="btn btn-secondary btn-sm" onClick={() => setShowAdjustModal(false)}><X size={16} /></button>
             </div>
-
-            <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', marginBottom: '1rem' }}>
-              Current recorded balance: <strong>{selectedBatch.quantity} {selectedBatch.goodsId?.unit}</strong>
-            </p>
-
             <form onSubmit={handleAdjustStock}>
               <div className="form-group">
-                <label>New Corrected Quantity</label>
-                <input
-                  type="number"
-                  step="0.01"
-                  min="0"
-                  className="form-control"
-                  value={adjustForm.newQuantity}
-                  onChange={(e) => setAdjustForm({ ...adjustForm, newQuantity: e.target.value })}
-                  required
-                />
+                <label>Current Book Quantity</label>
+                <input className="form-control" disabled value={`${selectedBatch.quantity} ${selectedBatch.goodsId?.unit || ''}`} />
               </div>
-
               <div className="form-group">
-                <label>Mandatory Audit Reason (BR-06)</label>
-                <textarea
-                  className="form-control"
-                  rows="3"
-                  placeholder="State reason for discrepancy (e.g. physical count reconciliation, spoilage, shrinkage)..."
-                  value={adjustForm.reason}
-                  onChange={(e) => setAdjustForm({ ...adjustForm, reason: e.target.value })}
-                  required
-                />
+                <label>New Quantity</label>
+                <input type="number" min="0" step="0.01" className="form-control" required value={adjustForm.newQuantity} onChange={e => setAdjustForm({ ...adjustForm, newQuantity: e.target.value })} />
               </div>
+              <div className="form-group">
+                <label>Mandatory Reason (BR-07)</label>
+                <textarea className="form-control" required rows={2} value={adjustForm.reason} onChange={e => setAdjustForm({ ...adjustForm, reason: e.target.value })} />
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '1rem' }}>
+                <button type="button" className="btn btn-secondary" onClick={() => setShowAdjustModal(false)}>Cancel</button>
+                <button type="submit" className="btn btn-primary">Save Ledger Adjustment</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '1.25rem' }}>
-                <button type="button" onClick={() => setShowAdjustModal(false)} className="btn btn-secondary">
-                  Cancel
-                </button>
-                <button type="submit" className="btn btn-primary">
-                  Confirm Adjustment
-                </button>
+      {/* Modal: Record Physical Stock Count (W7 / BR-19) */}
+      {showCountModal && (
+        <div className="modal-overlay">
+          <div className="modal-card" style={{ maxWidth: '480px' }}>
+            <div className="modal-header">
+              <h3>W7: Record Physical Stock Count</h3>
+              <button className="btn btn-secondary btn-sm" onClick={() => setShowCountModal(false)}><X size={16} /></button>
+            </div>
+            <form onSubmit={handleRecordStockCount}>
+              <div className="form-group">
+                <label>Select Batch from Your Store</label>
+                <select
+                  className="form-control"
+                  required
+                  value={`${countForm.goodsId}|${countForm.batchNumber}`}
+                  onChange={e => {
+                    const [goodsId, batchNumber] = e.target.value.split('|');
+                    setCountForm({ ...countForm, goodsId: goodsId || '', batchNumber: batchNumber || '' });
+                  }}
+                >
+                  <option value="|">Select Batch...</option>
+                  {ownBatches.map(b => (
+                    <option key={b._id} value={`${b.goodsId?._id}|${b.batchNumber}`}>
+                      {b.goodsId?.name} — Batch {b.batchNumber} (Book: {b.quantity} {b.goodsId?.unit})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="form-group">
+                <label>Counted Shelf Quantity</label>
+                <input type="number" min="0" step="0.01" className="form-control" required value={countForm.countedQuantity} onChange={e => setCountForm({ ...countForm, countedQuantity: e.target.value })} />
+              </div>
+              <div className="form-group">
+                <label>Notes</label>
+                <textarea className="form-control" rows={2} value={countForm.notes} onChange={e => setCountForm({ ...countForm, notes: e.target.value })} />
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '1rem' }}>
+                <button type="button" className="btn btn-secondary" onClick={() => setShowCountModal(false)}>Cancel</button>
+                <button type="submit" className="btn btn-primary">Save Physical Count</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Set Minimum Stock Level (Officers) */}
+      {showLevelModal && (
+        <div className="modal-overlay">
+          <div className="modal-card" style={{ maxWidth: '440px' }}>
+            <div className="modal-header">
+              <h3>Set Office Minimum Stock Level</h3>
+              <button className="btn btn-secondary btn-sm" onClick={() => setShowLevelModal(false)}><X size={16} /></button>
+            </div>
+            <form onSubmit={handleSetMinLevel}>
+              <div className="form-group">
+                <label>Commodity</label>
+                <select className="form-control" required value={levelForm.goodsId} onChange={e => setLevelForm({ ...levelForm, goodsId: e.target.value })}>
+                  <option value="">Select Commodity...</option>
+                  {goodsList.map(g => <option key={g._id} value={g._id}>{g.name} ({g.unit})</option>)}
+                </select>
+              </div>
+              <div className="form-group">
+                <label>Minimum Alert Threshold</label>
+                <input type="number" min="0" step="1" className="form-control" required value={levelForm.minLevel} onChange={e => setLevelForm({ ...levelForm, minLevel: e.target.value })} />
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '1rem' }}>
+                <button type="button" className="btn btn-secondary" onClick={() => setShowLevelModal(false)}>Cancel</button>
+                <button type="submit" className="btn btn-primary">Save Threshold</button>
               </div>
             </form>
           </div>

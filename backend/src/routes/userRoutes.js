@@ -14,14 +14,14 @@ const {
 
 router.use(authenticate);
 
-// List and get user
-router.get('/', requireRoles('admin', 'SYSTEM_ADMIN', 'zone_officer', 'ZONE_EXPERT', 'woreda_officer', 'WOREDA_OFFICER'), validate(listUsersSchema), userController.getUsers);
-router.get('/:id', validate(getUserByIdSchema), userController.getUserById);
+// List and get user (Officers see own hierarchy; Admin sees Zone Officers)
+router.get('/', requireRoles('admin', 'zone_officer', 'woreda_officer', 'kebele_officer'), validate(listUsersSchema), userController.getUsers);
+router.get('/:id', requireRoles('admin', 'zone_officer', 'woreda_officer', 'kebele_officer'), validate(getUserByIdSchema), userController.getUserById);
 
-// Admin & Delegated Woreda mutations
-router.post('/', requireRoles('admin', 'SYSTEM_ADMIN', 'woreda_officer', 'WOREDA_OFFICER'), validate(createUserSchema), userController.createUser);
-router.put('/:id', requireRoles('admin', 'SYSTEM_ADMIN', 'woreda_officer', 'WOREDA_OFFICER'), validate(updateUserSchema), userController.updateUser);
-router.post('/:id/reset-password', requireRoles('admin', 'SYSTEM_ADMIN', 'woreda_officer', 'WOREDA_OFFICER'), validate(resetPasswordSchema), userController.resetPassword);
-router.patch('/:id/status', requireRoles('admin', 'SYSTEM_ADMIN', 'woreda_officer', 'WOREDA_OFFICER'), validate(updateUserStatusSchema), userController.updateUserStatus);
+// Hierarchical account provisioning & management (Who Creates Whom - Section 3)
+router.post('/', requireRoles('admin', 'zone_officer', 'woreda_officer', 'kebele_officer'), validate(createUserSchema), userController.createUser);
+router.put('/:id', requireRoles('admin', 'zone_officer', 'woreda_officer', 'kebele_officer'), validate(updateUserSchema), userController.updateUser);
+router.post('/:id/reset-password', requireRoles('admin', 'zone_officer', 'woreda_officer', 'kebele_officer'), validate(resetPasswordSchema), userController.resetPassword);
+router.patch('/:id/status', requireRoles('admin', 'zone_officer', 'woreda_officer', 'kebele_officer'), validate(updateUserStatusSchema), userController.updateUserStatus);
 
 module.exports = router;

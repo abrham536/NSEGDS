@@ -10,75 +10,132 @@ const {
   checkIdQuerySchema,
   registerBeneficiarySchema,
   updateFamilyMembersSchema,
+  returnBeneficiarySchema,
+  resubmitBeneficiarySchema,
+  removeMemberSchema,
+  reassignHeadSchema,
   suspendBeneficiarySchema,
+  reinstateBeneficiarySchema,
   transferRequestSchema,
   bulkImportSchema
 } = require('../validators/beneficiaryValidators');
 
 router.use(authenticate);
 
-// Duplicate check helper
-router.get('/check-id', validate(checkIdQuerySchema), beneficiaryController.checkIdAvailability);
+// Operational staff only (Admin blocked per Section 4.1)
+router.get(
+  '/check-id',
+  requireRoles('zone_officer', 'woreda_officer', 'kebele_officer', 'distributer'),
+  validate(checkIdQuerySchema),
+  beneficiaryController.checkIdAvailability
+);
 
-// Booklet slip data
-router.get('/:id/booklet-slip', validate({ params: idParamSchema }), beneficiaryController.getBookletSlipData);
+router.get(
+  '/:id/booklet-slip',
+  requireRoles('zone_officer', 'woreda_officer', 'kebele_officer', 'distributer'),
+  validate({ params: idParamSchema }),
+  beneficiaryController.getBookletSlipData
+);
 
-// Read beneficiaries (scoped by role/office)
-router.get('/', validate(listBeneficiariesSchema), beneficiaryController.getBeneficiaries);
-router.get('/:id', validate(getBeneficiaryByIdSchema), beneficiaryController.getBeneficiaryById);
+router.get(
+  '/',
+  requireRoles('zone_officer', 'woreda_officer', 'kebele_officer', 'distributer'),
+  validate(listBeneficiariesSchema),
+  beneficiaryController.getBeneficiaries
+);
+router.get(
+  '/:id',
+  requireRoles('zone_officer', 'woreda_officer', 'kebele_officer', 'distributer'),
+  validate(getBeneficiaryByIdSchema),
+  beneficiaryController.getBeneficiaryById
+);
 
-// Register beneficiaries
+// Kebele Officer registers, corrects, updates members, or reassigns head
 router.post(
   '/bulk-import',
-  requireRoles('admin', 'SYSTEM_ADMIN', 'kebele_officer', 'KEBELE_OFFICER'),
+  requireRoles('kebele_officer'),
   validate(bulkImportSchema),
   beneficiaryController.bulkImportBeneficiaries
 );
 
 router.post(
   '/',
-  requireRoles('admin', 'SYSTEM_ADMIN', 'kebele_officer', 'KEBELE_OFFICER'),
+  requireRoles('kebele_officer'),
   validate(registerBeneficiarySchema),
   beneficiaryController.registerBeneficiary
 );
 
-// Update family members and status
+router.put(
+  '/:id/resubmit',
+  requireRoles('kebele_officer'),
+  validate(resubmitBeneficiarySchema),
+  beneficiaryController.resubmitBeneficiary
+);
+
 router.put(
   '/:id/family',
-  requireRoles('admin', 'SYSTEM_ADMIN', 'kebele_officer', 'KEBELE_OFFICER'),
+  requireRoles('kebele_officer'),
   validate(updateFamilyMembersSchema),
   beneficiaryController.updateFamilyMembers
 );
 
-// Inter-Kebele transfers
+router.post(
+  '/:id/members/:memberId/remove',
+  requireRoles('kebele_officer'),
+  validate(removeMemberSchema),
+  beneficiaryController.removeFamilyMember
+);
+
+router.post(
+  '/:id/reassign-head',
+  requireRoles('kebele_officer'),
+  validate(reassignHeadSchema),
+  beneficiaryController.reassignHead
+);
+
+// Inter-Kebele move: Kebele Officer requests, Woreda Officer approves (Section 11)
 router.post(
   '/:id/transfer-request',
-  requireRoles('admin', 'SYSTEM_ADMIN', 'kebele_officer', 'KEBELE_OFFICER', 'woreda_officer', 'WOREDA_OFFICER'),
+  requireRoles('kebele_officer', 'woreda_officer'),
   validate(transferRequestSchema),
   beneficiaryController.requestHouseholdTransfer
 );
 
 router.post(
   '/:id/transfer-approve',
-  requireRoles('admin', 'SYSTEM_ADMIN', 'woreda_officer', 'WOREDA_OFFICER'),
+  requireRoles('woreda_officer'),
   validate({ params: idParamSchema }),
   beneficiaryController.approveHouseholdTransfer
 );
 
-// Verify beneficiary
+// BR-11: Only Woreda Officer verifies or returns households (never Kebele Officer or Admin)
 router.post(
   '/:id/verify',
-  requireRoles('admin', 'SYSTEM_ADMIN', 'kebele_officer', 'KEBELE_OFFICER', 'woreda_officer', 'WOREDA_OFFICER'),
+  requireRoles('woreda_officer'),
   validate({ params: idParamSchema }),
   beneficiaryController.verifyBeneficiary
 );
 
-// Suspend beneficiary
+router.post(
+  '/:id/return',
+  requireRoles('woreda_officer'),
+  validate(returnBeneficiarySchema),
+  beneficiaryController.returnBeneficiary
+);
+
+// Suspend & Reinstate (Section 5 & 9)
 router.post(
   '/:id/suspend',
-  requireRoles('admin', 'SYSTEM_ADMIN', 'kebele_officer', 'KEBELE_OFFICER', 'woreda_officer', 'WOREDA_OFFICER'),
+  requireRoles('kebele_officer', 'woreda_officer'),
   validate(suspendBeneficiarySchema),
   beneficiaryController.suspendBeneficiary
+);
+
+router.post(
+  '/:id/reinstate',
+  requireRoles('kebele_officer', 'woreda_officer'),
+  validate(reinstateBeneficiarySchema),
+  beneficiaryController.reinstateBeneficiary
 );
 
 module.exports = router;

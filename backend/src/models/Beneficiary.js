@@ -46,10 +46,28 @@ const familyMemberSchema = new mongoose.Schema(
       default: 0,
       min: 0
     },
+    dateOfBirth: {
+      type: Date,
+      default: null
+    },
     gender: {
       type: String,
       enum: ['male', 'female'],
       default: 'male'
+    },
+    status: {
+      type: String,
+      enum: ['active', 'removed'],
+      default: 'active'
+    },
+    removedReason: {
+      type: String,
+      trim: true,
+      default: ''
+    },
+    removedAt: {
+      type: Date,
+      default: null
     }
   },
   { _id: true }
@@ -186,8 +204,22 @@ const beneficiarySchema = new mongoose.Schema(
     },
     status: {
       type: String,
-      enum: ['registered', 'verified', 'transferred', 'suspended'],
+      enum: ['registered', 'verified', 'returned', 'suspended', 'transferred'],
       default: 'registered'
+    },
+    returnReason: {
+      type: String,
+      trim: true,
+      default: ''
+    },
+    returnedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null
+    },
+    returnedAt: {
+      type: Date,
+      default: null
     },
     transferHistory: {
       type: [transferHistorySchema],
@@ -225,7 +257,7 @@ beneficiarySchema.pre('save', function (next) {
   next();
 });
 
-beneficiarySchema.index({ 'familyMembers.faydaOrBirthId': 1 }, { unique: true, sparse: true });
+beneficiarySchema.index({ 'familyMembers.faydaOrBirthId': 1 }, { sparse: true });
 beneficiarySchema.index({ kebeleId: 1, headName: 1, phone: 1 });
 beneficiarySchema.index({ headName: 1, phone: 1 });
 beneficiarySchema.index({ phone: 1 });

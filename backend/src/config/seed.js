@@ -1,23 +1,23 @@
 require('dotenv').config();
-const mongoose = require('mongoose');
 const { connectDB, disconnectDB } = require('./database');
 const Location = require('../models/Location');
 const User = require('../models/User');
 const Goods = require('../models/Goods');
 const Setting = require('../models/Setting');
 const QuotaRule = require('../models/QuotaRule');
+const QuotaBalance = require('../models/QuotaBalance');
 const StockLevel = require('../models/StockLevel');
 const Inventory = require('../models/Inventory');
-const Beneficiary = require('../models/Beneficiary');
 const StockMovement = require('../models/StockMovement');
-const CooperativeStore = require('../models/CooperativeStore');
-const DistributionCycle = require('../models/DistributionCycle');
-const DistributionTransaction = require('../models/DistributionTransaction');
-const GotSchedule = require('../models/GotSchedule');
+const StockCount = require('../models/StockCount');
+const SupplyOrder = require('../models/SupplyOrder');
+const Beneficiary = require('../models/Beneficiary');
+const Distribution = require('../models/Distribution');
+const Notification = require('../models/Notification');
+const AuditLog = require('../models/AuditLog');
 const Counter = require('../models/Counter');
 const { NORTH_SHEWA_WOREDAS, INITIAL_KEBELES } = require('../constants/northShewaWoredas');
 
-// Demographics for all 28 North Shewa Woredas (6 City/Town Administrations + 22 Rural Woredas)
 const WOREDA_DEMOGRAPHICS = {
   'NSZ-W01': { population: 185000, householdCount: 45000 },
   'NSZ-W02': { population: 65000, householdCount: 16000 },
@@ -54,38 +54,37 @@ const totalZoneHouseholds = Object.values(WOREDA_DEMOGRAPHICS).reduce((acc, curr
 
 const seedData = async ({ shouldConnect = true, shouldDisconnect = true } = {}) => {
   try {
-    console.log('--- Starting Production-Grade Database Seeding for North Shewa Zone ---');
-    console.log('Case Study: Baso Kebele, Debre Berhan City Administration');
+    console.log('--- Seeding North Shewa Zone Revised Essential Goods System ---');
     if (shouldConnect) {
       await connectDB();
     }
 
-    // Clear existing collections
-    console.log('Clearing existing collections...');
     await Promise.all([
       Location.deleteMany({}),
       User.deleteMany({}),
       Goods.deleteMany({}),
       Setting.deleteMany({}),
       QuotaRule.deleteMany({}),
+      QuotaBalance.deleteMany({}),
       StockLevel.deleteMany({}),
       Inventory.deleteMany({}),
-      Beneficiary.deleteMany({}),
       StockMovement.deleteMany({}),
-      CooperativeStore.deleteMany({}),
-      DistributionCycle.deleteMany({}),
-      DistributionTransaction.deleteMany({}),
-      GotSchedule.deleteMany({}),
+      StockCount.deleteMany({}),
+      SupplyOrder.deleteMany({}),
+      Beneficiary.deleteMany({}),
+      Distribution.deleteMany({}),
+      Notification.deleteMany({}),
+      AuditLog.deleteMany({}),
       Counter.deleteMany({})
     ]);
 
-    // 1. Seed Hierarchical Administrative Offices
-    console.log('Seeding administrative hierarchy for North Shewa Zone...');
+    // 1. Administrative Hierarchy (Zone -> Woredas -> Kebeles)
     const zone = await Location.create({
       name: 'North Shewa Zone Administration',
       nameAm: 'የሰሜን ሸዋ ዞን አስተዳደር',
       code: 'NSZ',
       type: 'zone',
+      adminType: 'ZONE',
       parentId: null,
       population: totalZonePopulation,
       householdCount: totalZoneHouseholds
@@ -108,13 +107,13 @@ const seedData = async ({ shouldConnect = true, shouldDisconnect = true } = {}) 
     const debreBerhan = woredas.find(w => w.code === 'NSZ-W01') || woredas[0];
     const initialBaso = INITIAL_KEBELES[0];
 
-    // Seed Kebeles under Debre Berhan City Administration (NSZ-W01)
     const kebeles = await Location.create([
       {
         name: initialBaso.nameEn,
         nameAm: initialBaso.nameAm,
         code: initialBaso.kebeleCode,
         type: 'kebele',
+        adminType: 'KEBELE',
         parentId: debreBerhan._id,
         population: 18500,
         householdCount: 4200,
@@ -125,6 +124,7 @@ const seedData = async ({ shouldConnect = true, shouldDisconnect = true } = {}) 
         nameAm: 'ቀበሌ 01 (ተግባረዕድ)',
         code: 'NSZ-W01-K01',
         type: 'kebele',
+        adminType: 'KEBELE',
         parentId: debreBerhan._id,
         population: 14200,
         householdCount: 3400,
@@ -135,44 +135,127 @@ const seedData = async ({ shouldConnect = true, shouldDisconnect = true } = {}) 
         nameAm: 'ቀበሌ 02',
         code: 'NSZ-W01-K02',
         type: 'kebele',
+        adminType: 'KEBELE',
         parentId: debreBerhan._id,
         population: 12800,
         householdCount: 3100,
         gots: ['Got 01 (መሀል ከተማ)', 'Got 02 (ሰላም ሰፈር)']
-      },
-      {
-        name: 'Kebele 03',
-        nameAm: 'ቀበሌ 03',
-        code: 'NSZ-W01-K03',
-        type: 'kebele',
-        parentId: debreBerhan._id,
-        population: 15400,
-        householdCount: 3700,
-        gots: ['Got 01 (አራዳ)', 'Got 02 (ማርያም ሰፈር)']
       }
     ]);
 
     const basoKebele = kebeles[0];
 
-    // 2. Seed Subsidized Essential Commodities with Official Price Ceilings
-    console.log('Seeding subsidized essential commodities...');
-    const [oil, sugar, wheat, teff] = await Goods.create([
-      {
-        name: 'Edible Cooking Oil',
-        nameAm: 'የምግብ ዘይት',
-        category: 'Subsidized Essential',
-        unit: 'liter',
-        priceCeiling: 130, // 130 ETB per Liter
-        defaultQuotaPerPerson: 2,
-        defaultMaxPerHousehold: 10,
-        status: 'active'
-      },
+    // 2. Canonical 5-Role Accounts (Who Creates Whom hierarchy)
+    const defaultPassword = await User.hashPassword('Admin@123456');
+
+    const adminUser = await User.create({
+      fullName: 'System Administrator',
+      username: 'admin',
+      email: 'admin@northshewa.gov.et',
+      phone: '0911000001',
+      passwordHash: defaultPassword,
+      role: 'admin',
+      locationId: zone._id,
+      language: 'en',
+      mustChangePassword: false
+    });
+
+    const zoneOfficerUser = await User.create({
+      fullName: 'Abebe Tadesse (Zone Officer)',
+      username: 'zone_officer',
+      email: 'zone.officer@northshewa.gov.et',
+      phone: '0911000002',
+      passwordHash: defaultPassword,
+      role: 'zone_officer',
+      locationId: zone._id,
+      language: 'en',
+      mustChangePassword: false,
+      createdBy: adminUser._id
+    });
+
+    const zoneDistributerUser = await User.create({
+      fullName: 'Tesfaye Mekonnen (Zone Distributer)',
+      username: 'zone_distributer',
+      email: 'zone.store@northshewa.gov.et',
+      phone: '0911000003',
+      passwordHash: defaultPassword,
+      role: 'distributer',
+      locationId: zone._id,
+      language: 'en',
+      mustChangePassword: false,
+      createdBy: zoneOfficerUser._id
+    });
+
+    const woredaOfficerUser = await User.create({
+      fullName: 'Almaz Belay (Woreda Officer)',
+      username: 'woreda_officer',
+      email: 'woreda.officer@northshewa.gov.et',
+      phone: '0911000004',
+      passwordHash: defaultPassword,
+      role: 'woreda_officer',
+      locationId: debreBerhan._id,
+      language: 'en',
+      mustChangePassword: false,
+      createdBy: zoneOfficerUser._id
+    });
+
+    const woredaDistributerUser = await User.create({
+      fullName: 'Berhanu Bekele (Woreda Distributer)',
+      username: 'woreda_distributer',
+      email: 'woreda.store@northshewa.gov.et',
+      phone: '0911000005',
+      passwordHash: defaultPassword,
+      role: 'distributer',
+      locationId: debreBerhan._id,
+      language: 'en',
+      mustChangePassword: false,
+      createdBy: woredaOfficerUser._id
+    });
+
+    const kebeleOfficerUser = await User.create({
+      fullName: 'Kebede Bekele (Baso Kebele Officer)',
+      username: 'kebele_officer',
+      email: 'baso.officer@northshewa.gov.et',
+      phone: '0911000006',
+      passwordHash: defaultPassword,
+      role: 'kebele_officer',
+      locationId: basoKebele._id,
+      language: 'en',
+      mustChangePassword: false,
+      createdBy: woredaOfficerUser._id
+    });
+
+    const kebeleDistributerUser = await User.create({
+      fullName: 'Getachew Alemu (Baso Kebele Distributer)',
+      username: 'kebele_distributer',
+      email: 'baso.distributer@northshewa.gov.et',
+      phone: '0911000007',
+      passwordHash: defaultPassword,
+      role: 'distributer',
+      locationId: basoKebele._id,
+      language: 'en',
+      mustChangePassword: false,
+      createdBy: kebeleOfficerUser._id
+    });
+
+    // 3. Goods & Monthly Quota Rules (matches Defense Plan example: Sugar 3 kg/person, max 10 kg)
+    const [sugar, oil, wheat, teff] = await Goods.create([
       {
         name: 'Sugar',
         nameAm: 'ስኳር',
         category: 'Subsidized Essential',
         unit: 'kg',
-        priceCeiling: 75, // 75 ETB per Kg
+        priceCeiling: 75,
+        defaultQuotaPerPerson: 3,
+        defaultMaxPerHousehold: 10,
+        status: 'active'
+      },
+      {
+        name: 'Edible Cooking Oil',
+        nameAm: 'የምግብ ዘይት',
+        category: 'Subsidized Essential',
+        unit: 'liter',
+        priceCeiling: 130,
         defaultQuotaPerPerson: 2,
         defaultMaxPerHousehold: 10,
         status: 'active'
@@ -182,7 +265,7 @@ const seedData = async ({ shouldConnect = true, shouldDisconnect = true } = {}) 
         nameAm: 'የስንዴ ዱቄት',
         category: 'Subsidized Essential',
         unit: 'kg',
-        priceCeiling: 65, // 65 ETB per Kg
+        priceCeiling: 65,
         defaultQuotaPerPerson: 10,
         defaultMaxPerHousehold: 50,
         status: 'active'
@@ -192,161 +275,140 @@ const seedData = async ({ shouldConnect = true, shouldDisconnect = true } = {}) 
         nameAm: 'ጤፍ',
         category: 'Subsidized Essential',
         unit: 'kg',
-        priceCeiling: 95, // 95 ETB per Kg
+        priceCeiling: 95,
         defaultQuotaPerPerson: 15,
         defaultMaxPerHousehold: 60,
         status: 'active'
       }
     ]);
 
-    // 3. Seed Consumer Cooperative Store for Baso Kebele
-    console.log('Seeding Baso Kebele Consumer Cooperative Store...');
-    const basoStore = await CooperativeStore.create({
-      name: initialBaso.cooperativeStoreNameEn,
-      nameAm: initialBaso.cooperativeStoreNameAm,
-      code: 'COOP-NSZ-W01-K04',
-      kebeleId: basoKebele._id,
-      woredaId: debreBerhan._id,
-      contactPhone: '+251911445566',
-      address: 'Baso Kebele Main Road, Near Kebele Administration Office',
-      stocks: [
-        {
-          goodsId: oil._id,
-          goodsName: oil.name,
-          goodsNameAm: oil.nameAm,
-          unit: oil.unit,
-          totalStock: 5000,
-          lastReceivedAt: new Date()
-        },
-        {
-          goodsId: sugar._id,
-          goodsName: sugar.name,
-          goodsNameAm: sugar.nameAm,
-          unit: sugar.unit,
-          totalStock: 4000,
-          lastReceivedAt: new Date()
-        },
-        {
-          goodsId: wheat._id,
-          goodsName: wheat.name,
-          goodsNameAm: wheat.nameAm,
-          unit: wheat.unit,
-          totalStock: 10000,
-          lastReceivedAt: new Date()
-        },
-        {
-          goodsId: teff._id,
-          goodsName: teff.name,
-          goodsNameAm: teff.nameAm,
-          unit: teff.unit,
-          totalStock: 6000,
-          lastReceivedAt: new Date()
-        }
-      ]
-    });
-
-    // 4. Seed Enterprise Staff Users for All 5 Actors
-    console.log('Seeding staff accounts for all 5 enterprise actors...');
-    const defaultPassword = await User.hashPassword('Admin@123456');
-
-    const users = await User.create([
-      {
-        fullName: 'Zone ICT Administrator',
-        username: 'admin',
-        email: 'ict.admin@northshewa.gov.et',
-        phone: '+251911000001',
-        passwordHash: defaultPassword,
-        role: 'SYSTEM_ADMIN',
-        locationId: zone._id,
-        language: 'en'
-      },
-      {
-        fullName: 'Abebe Tadesse (Zone Trade Expert)',
-        username: 'zone_expert',
-        email: 'trade.expert@northshewa.gov.et',
-        phone: '+251911000002',
-        passwordHash: defaultPassword,
-        role: 'ZONE_EXPERT',
-        locationId: zone._id,
-        language: 'am'
-      },
-      {
-        fullName: 'Almaz Belay (City Trade Officer)',
-        username: 'woreda_officer',
-        email: 'woreda.trade@northshewa.gov.et',
-        phone: '+251911000003',
-        passwordHash: defaultPassword,
-        role: 'WOREDA_OFFICER',
-        locationId: debreBerhan._id,
-        language: 'am'
-      },
-      {
-        fullName: 'Kebede Bekele (Baso Kebele Record Officer)',
-        username: 'kebele_officer',
-        email: 'baso.kebele@northshewa.gov.et',
-        phone: '+251911000004',
-        passwordHash: defaultPassword,
-        role: 'KEBELE_OFFICER',
-        locationId: basoKebele._id,
-        language: 'am'
-      },
-      {
-        fullName: 'Getachew Alemu (Baso Storekeeper)',
-        username: 'storekeeper',
-        email: 'baso.storekeeper@northshewa.gov.et',
-        phone: '+251911000005',
-        passwordHash: defaultPassword,
-        role: 'STOREKEEPER',
-        locationId: basoKebele._id,
-        language: 'am'
-      },
-      // Backward compatibility login aliases
-      {
-        fullName: 'Zone Officer (Legacy Alias)',
-        username: 'zone_officer',
-        email: 'zone.officer@northshewa.gov.et',
-        phone: '+251911000012',
-        passwordHash: defaultPassword,
-        role: 'ZONE_EXPERT',
-        locationId: zone._id,
-        language: 'am'
-      },
-      {
-        fullName: 'Store Manager (Legacy Alias)',
-        username: 'store_manager',
-        email: 'store.manager@northshewa.gov.et',
-        phone: '+251911000015',
-        passwordHash: defaultPassword,
-        role: 'STOREKEEPER',
-        locationId: basoKebele._id,
-        language: 'am'
-      }
-    ]);
-
-    const [adminUser, zoneExpertUser, woredaOfficerUser, kebeleOfficerUser, storekeeperUser] = users;
-    basoStore.storekeeperId = storekeeperUser._id;
-    await basoStore.save();
-
-    // 5. Seed Legacy QuotaRules for backward compatibility
-    console.log('Seeding legacy quota rules...');
     await QuotaRule.create([
-      { goodsId: sugar._id, quantityPerPerson: 2, maxPerHousehold: 10, periodType: 'monthly', active: true },
+      { goodsId: sugar._id, quantityPerPerson: 3, maxPerHousehold: 10, periodType: 'monthly', active: true },
       { goodsId: oil._id, quantityPerPerson: 2, maxPerHousehold: 10, periodType: 'monthly', active: true },
       { goodsId: wheat._id, quantityPerPerson: 10, maxPerHousehold: 50, periodType: 'monthly', active: true },
       { goodsId: teff._id, quantityPerPerson: 15, maxPerHousehold: 60, periodType: 'monthly', active: true }
     ]);
 
-    // 6. Initialize Counter for Hierarchical Ration IDs in Baso Kebele
-    await Counter.create({
-      key: 'RATION-NSZ-W01-K04',
-      seq: 124 // next sequence will be 125 -> NSZ-W01-K04-000125
-    });
-
-    // 7. Seed Sample Households in Baso Kebele (NSZ-W01-K04)
-    console.log('Seeding sample verified households in Baso Kebele...');
+    // 4. FEFO Batch Inventory (Supplier -> Zone -> Woreda -> Kebele)
     const now = new Date();
+    const addDays = d => new Date(Date.now() + d * 24 * 60 * 60 * 1000);
 
-    const sampleHouseholds = [
+    await Inventory.create([
+      // Zone Store (2 batches per commodity for FEFO demonstration + 1 expiring within 20 days)
+      { locationId: zone._id, goodsId: sugar._id, batchNumber: 'SUG-ZONE-01', quantity: 5000, receivedDate: now, expiryDate: addDays(20), status: 'available' },
+      { locationId: zone._id, goodsId: sugar._id, batchNumber: 'SUG-ZONE-02', quantity: 15000, receivedDate: now, expiryDate: addDays(180), status: 'available' },
+      { locationId: zone._id, goodsId: oil._id, batchNumber: 'OIL-ZONE-01', quantity: 12000, receivedDate: now, expiryDate: addDays(120), status: 'available' },
+      { locationId: zone._id, goodsId: wheat._id, batchNumber: 'WHT-ZONE-01', quantity: 25000, receivedDate: now, expiryDate: addDays(150), status: 'available' },
+
+      // Debre Berhan Woreda Store
+      { locationId: debreBerhan._id, goodsId: sugar._id, batchNumber: 'SUG-WOR-01', quantity: 2500, receivedDate: now, expiryDate: addDays(90), status: 'available' },
+      { locationId: debreBerhan._id, goodsId: oil._id, batchNumber: 'OIL-WOR-01', quantity: 3000, receivedDate: now, expiryDate: addDays(100), status: 'available' },
+
+      // Baso Kebele Store
+      { locationId: basoKebele._id, goodsId: sugar._id, batchNumber: 'SUG-KEB-01', quantity: 400, receivedDate: now, expiryDate: addDays(45), status: 'available' },
+      { locationId: basoKebele._id, goodsId: sugar._id, batchNumber: 'SUG-KEB-02', quantity: 800, receivedDate: now, expiryDate: addDays(140), status: 'available' },
+      { locationId: basoKebele._id, goodsId: oil._id, batchNumber: 'OIL-KEB-01', quantity: 900, receivedDate: now, expiryDate: addDays(110), status: 'available' },
+      { locationId: basoKebele._id, goodsId: wheat._id, batchNumber: 'WHT-KEB-01', quantity: 2000, receivedDate: now, expiryDate: addDays(130), status: 'available' }
+    ]);
+
+    await StockMovement.create([
+      {
+        type: 'receipt',
+        locationId: zone._id,
+        goodsId: sugar._id,
+        batchNumber: 'SUG-ZONE-01',
+        expiryDate: addDays(20),
+        quantityChange: 5000,
+        balanceAfter: 5000,
+        refType: 'supplier_receipt',
+        reason: 'Initial supplier delivery to Zone',
+        createdBy: zoneDistributerUser._id
+      },
+      {
+        type: 'receipt',
+        locationId: zone._id,
+        goodsId: sugar._id,
+        batchNumber: 'SUG-ZONE-02',
+        expiryDate: addDays(180),
+        quantityChange: 15000,
+        balanceAfter: 20000,
+        refType: 'supplier_receipt',
+        reason: 'Second supplier delivery to Zone',
+        createdBy: zoneDistributerUser._id
+      },
+      {
+        type: 'transfer_in',
+        locationId: basoKebele._id,
+        goodsId: sugar._id,
+        batchNumber: 'SUG-KEB-01',
+        expiryDate: addDays(45),
+        quantityChange: 400,
+        balanceAfter: 400,
+        refType: 'supply_order',
+        reason: 'Confirmed receipt from Debre Berhan Woreda store',
+        createdBy: kebeleDistributerUser._id
+      }
+    ]);
+
+    await StockLevel.create([
+      { locationId: zone._id, goodsId: sugar._id, minLevel: 2000 },
+      { locationId: debreBerhan._id, goodsId: sugar._id, minLevel: 500 },
+      { locationId: basoKebele._id, goodsId: sugar._id, minLevel: 200 },
+      { locationId: basoKebele._id, goodsId: oil._id, minLevel: 150 }
+    ]);
+
+    // 5. Sample SupplyOrder History
+    await SupplyOrder.create([
+      {
+        orderNo: 'ORD-2026-0001',
+        fromLocationId: basoKebele._id,
+        toLocationId: debreBerhan._id,
+        items: [
+          {
+            goodsId: sugar._id,
+            quantityRequested: 500,
+            quantityApproved: 500,
+            quantitySent: 500,
+            quantityReceived: 400,
+            shortageQuantity: 100,
+            dispatchedBatches: [{ batchNumber: 'SUG-KEB-01', expiryDate: addDays(45), quantitySent: 500 }]
+          }
+        ],
+        status: 'received_with_shortage',
+        requestedBy: kebeleOfficerUser._id,
+        decidedBy: woredaOfficerUser._id,
+        decisionNote: 'Approved in full for Baso Kebele monthly supply',
+        decidedAt: addDays(-5),
+        dispatchedBy: woredaDistributerUser._id,
+        dispatchedAt: addDays(-4),
+        receivedBy: kebeleDistributerUser._id,
+        receivedAt: addDays(-3),
+        shortageNote: '2 bags (100 kg) damaged/missing in transit'
+      },
+      {
+        orderNo: 'ORD-2026-0002',
+        fromLocationId: debreBerhan._id,
+        toLocationId: zone._id,
+        items: [
+          {
+            goodsId: oil._id,
+            quantityRequested: 2000,
+            quantityApproved: 0,
+            quantitySent: 0,
+            quantityReceived: 0,
+            shortageQuantity: 0
+          }
+        ],
+        status: 'pending',
+        requestedBy: woredaOfficerUser._id
+      }
+    ]);
+
+    await Counter.create({ key: `ORD-${now.getFullYear()}`, seq: 2 });
+    await Counter.create({ key: 'RATION-NSZ-W01-K04', seq: 128 });
+
+    // 6. Households (BR-11: verified by Woreda Officer, registered & returned samples)
+    await Beneficiary.create([
       {
         rationCardId: 'NSZ-W01-K04-000125',
         faydaId: '1234567890123456',
@@ -358,37 +420,19 @@ const seedData = async ({ shouldConnect = true, shouldDisconnect = true } = {}) 
         phone: '0911223344',
         got: 'Got 01 (መሀል ሰፈር)',
         houseNumber: 'H-104',
-        address: 'Baso Kebele, Got 01, Near Primary School',
+        address: 'Baso Kebele, Got 01',
         kebeleId: basoKebele._id,
         woredaId: debreBerhan._id,
-        familySize: 4,
+        familySize: 5,
         familyMembers: [
-          {
-            name: 'Tirhas Mengesha',
-            relationship: 'Spouse',
-            faydaOrBirthId: '1234567890123457',
-            age: 34,
-            gender: 'female'
-          },
-          {
-            name: 'Yohannes Abebe',
-            relationship: 'Child',
-            faydaOrBirthId: 'BC-DB-2018-091',
-            age: 8,
-            gender: 'male'
-          },
-          {
-            name: 'Selam Abebe',
-            relationship: 'Child',
-            idExempt: true,
-            idExemptReason: 'UNDERAGE_NO_ID',
-            age: 5,
-            gender: 'female'
-          }
+          { name: 'Tirhas Mengesha', relationship: 'Spouse', faydaOrBirthId: '1234567890123457', age: 34, gender: 'female', status: 'active' },
+          { name: 'Yohannes Abebe', relationship: 'Child', faydaOrBirthId: 'BC-DB-2018-091', age: 19, gender: 'male', status: 'active' },
+          { name: 'Selam Abebe', relationship: 'Child', idExempt: true, idExemptReason: 'UNDERAGE_NO_ID', age: 8, gender: 'female', status: 'active' },
+          { name: 'Dawit Abebe', relationship: 'Child', idExempt: true, idExemptReason: 'UNDERAGE_NO_ID', age: 4, gender: 'male', status: 'active' }
         ],
         status: 'verified',
         registeredBy: kebeleOfficerUser._id,
-        verifiedBy: kebeleOfficerUser._id,
+        verifiedBy: woredaOfficerUser._id,
         verifiedAt: now
       },
       {
@@ -402,29 +446,17 @@ const seedData = async ({ shouldConnect = true, shouldDisconnect = true } = {}) 
         phone: '0922334455',
         got: 'Got 02 (አባይ ማዶ)',
         houseNumber: 'H-215',
-        address: 'Baso Kebele, Got 02, Behind Health Post',
+        address: 'Baso Kebele, Got 02',
         kebeleId: basoKebele._id,
         woredaId: debreBerhan._id,
         familySize: 3,
         familyMembers: [
-          {
-            name: 'Dawit Girma',
-            relationship: 'Child',
-            faydaOrBirthId: '1234567890123461',
-            age: 16,
-            gender: 'male'
-          },
-          {
-            name: 'Bethlehem Girma',
-            relationship: 'Child',
-            faydaOrBirthId: 'BC-DB-2015-882',
-            age: 12,
-            gender: 'female'
-          }
+          { name: 'Dawit Girma', relationship: 'Child', faydaOrBirthId: '1234567890123461', age: 21, gender: 'male', status: 'active' },
+          { name: 'Bethlehem Girma', relationship: 'Child', idExempt: true, idExemptReason: 'UNDERAGE_NO_ID', age: 12, gender: 'female', status: 'active' }
         ],
         status: 'verified',
         registeredBy: kebeleOfficerUser._id,
-        verifiedBy: kebeleOfficerUser._id,
+        verifiedBy: woredaOfficerUser._id,
         verifiedAt: now
       },
       {
@@ -438,15 +470,13 @@ const seedData = async ({ shouldConnect = true, shouldDisconnect = true } = {}) 
         phone: '0933445566',
         got: 'Got 01 (መሀል ሰፈር)',
         houseNumber: 'H-034',
-        address: 'Baso Kebele, Got 01, Commercial Area',
+        address: 'Baso Kebele, Got 01',
         kebeleId: basoKebele._id,
         woredaId: debreBerhan._id,
         familySize: 1,
         familyMembers: [],
-        status: 'verified',
-        registeredBy: kebeleOfficerUser._id,
-        verifiedBy: kebeleOfficerUser._id,
-        verifiedAt: now
+        status: 'registered',
+        registeredBy: kebeleOfficerUser._id
       },
       {
         rationCardId: 'NSZ-W01-K04-000128',
@@ -464,227 +494,35 @@ const seedData = async ({ shouldConnect = true, shouldDisconnect = true } = {}) 
         woredaId: debreBerhan._id,
         familySize: 2,
         familyMembers: [
-          {
-            name: 'Kalkidan Berhanu',
-            relationship: 'Child',
-            faydaOrBirthId: 'BC-DB-2019-331',
-            age: 7,
-            gender: 'female'
-          }
+          { name: 'Kalkidan Berhanu', relationship: 'Child', idExempt: true, idExemptReason: 'UNDERAGE_NO_ID', age: 7, gender: 'female', status: 'active' }
         ],
-        status: 'verified',
-        registeredBy: kebeleOfficerUser._id,
-        verifiedBy: kebeleOfficerUser._id,
-        verifiedAt: now
-      }
-    ];
-
-    await Beneficiary.create(sampleHouseholds);
-
-    // Update location live counts
-    await Location.findByIdAndUpdate(basoKebele._id, {
-      householdCount: 4204,
-      population: 18510
-    });
-
-    // 8. Seed Active Distribution Cycle with Proportional Allocations
-    console.log('Seeding active distribution cycle and allocations...');
-    const currentMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
-    const letterNo = 'AL-NSZ-W01-2026-004';
-
-    await DistributionCycle.create({
-      cycleCode: `CYCLE-${currentMonth}`,
-      title: `Subsidized Essential Commodities Distribution Cycle - ${currentMonth}`,
-      titleAm: `የ${currentMonth} የድጎማ መሰረታዊ ሸቀጦች የስርጭት ዙር`,
-      month: currentMonth,
-      status: 'active',
-      createdBy: zoneExpertUser._id,
-      zoneAllocations: [
-        {
-          woredaId: debreBerhan._id,
-          goodsId: oil._id,
-          goodsName: oil.name,
-          goodsNameAm: oil.nameAm,
-          unit: oil.unit,
-          allocatedQuantity: 28000,
-          populationSharePercentage: 36.1,
-          status: 'allocated'
-        },
-        {
-          woredaId: debreBerhan._id,
-          goodsId: sugar._id,
-          goodsName: sugar.name,
-          goodsNameAm: sugar.nameAm,
-          unit: sugar.unit,
-          allocatedQuantity: 25000,
-          populationSharePercentage: 36.1,
-          status: 'allocated'
-        },
-        {
-          woredaId: (woredas.find(w => w.code === 'NSZ-W02') || woredas[1])._id, // Shewa Robit Town Administration (NSZ-W02)
-          goodsId: oil._id,
-          goodsName: oil.name,
-          goodsNameAm: oil.nameAm,
-          unit: oil.unit,
-          allocatedQuantity: 22000,
-          populationSharePercentage: 27.8,
-          status: 'allocated'
-        }
-      ],
-      kebeleAllocations: [
-        {
-          kebeleId: basoKebele._id,
-          storeId: basoStore._id,
-          goodsId: oil._id,
-          goodsName: oil.name,
-          goodsNameAm: oil.nameAm,
-          unit: oil.unit,
-          allocatedQuantity: 5000,
-          receivedQuantity: 5000,
-          isReceived: true,
-          receivedAt: now,
-          receivedBy: storekeeperUser._id,
-          allocationLetterNo: letterNo,
-          allocationLetterDate: now,
-          quotaRule: {
-            quantityPerPerson: 2,
-            maxPerHousehold: 10,
-            unitPrice: 130
-          },
-          distributionWindow: {
-            startDate: now,
-            endDate: new Date(Date.now() + 14 * 24 * 60 * 60 * 1000)
-          }
-        },
-        {
-          kebeleId: basoKebele._id,
-          storeId: basoStore._id,
-          goodsId: sugar._id,
-          goodsName: sugar.name,
-          goodsNameAm: sugar.nameAm,
-          unit: sugar.unit,
-          allocatedQuantity: 4000,
-          receivedQuantity: 4000,
-          isReceived: true,
-          receivedAt: now,
-          receivedBy: storekeeperUser._id,
-          allocationLetterNo: letterNo,
-          allocationLetterDate: now,
-          quotaRule: {
-            quantityPerPerson: 2,
-            maxPerHousehold: 10,
-            unitPrice: 75
-          },
-          distributionWindow: {
-            startDate: now,
-            endDate: new Date(Date.now() + 14 * 24 * 60 * 60 * 1000)
-          }
-        },
-        {
-          kebeleId: basoKebele._id,
-          storeId: basoStore._id,
-          goodsId: wheat._id,
-          goodsName: wheat.name,
-          goodsNameAm: wheat.nameAm,
-          unit: wheat.unit,
-          allocatedQuantity: 10000,
-          receivedQuantity: 10000,
-          isReceived: true,
-          receivedAt: now,
-          receivedBy: storekeeperUser._id,
-          allocationLetterNo: letterNo,
-          allocationLetterDate: now,
-          quotaRule: {
-            quantityPerPerson: 10,
-            maxPerHousehold: 50,
-            unitPrice: 65
-          },
-          distributionWindow: {
-            startDate: now,
-            endDate: new Date(Date.now() + 14 * 24 * 60 * 60 * 1000)
-          }
-        }
-      ]
-    });
-
-    // 9. Seed Got Pickup Schedules for Baso Kebele
-    console.log('Seeding village block (Got) pickup schedules...');
-    const day = ms => new Date(Date.now() + ms);
-
-    await GotSchedule.create([
-      {
-        cycleId: (await DistributionCycle.findOne())._id,
-        kebeleId: basoKebele._id,
-        got: 'Got 01 (መሀል ሰፈር)',
-        distributionDate: now,
-        timeSlot: '08:30 AM - 12:30 PM',
-        status: 'active_today',
-        targetHouseholds: 950,
-        notes: 'Priority service for senior citizens and disabled residents in the morning slot.',
-        createdBy: kebeleOfficerUser._id
-      },
-      {
-        cycleId: (await DistributionCycle.findOne())._id,
-        kebeleId: basoKebele._id,
-        got: 'Got 02 (አባይ ማዶ)',
-        distributionDate: day(24 * 60 * 60 * 1000),
-        timeSlot: '08:30 AM - 04:30 PM',
-        status: 'scheduled',
-        targetHouseholds: 1100,
-        notes: 'Residents please bring original ration booklets.',
-        createdBy: kebeleOfficerUser._id
-      },
-      {
-        cycleId: (await DistributionCycle.findOne())._id,
-        kebeleId: basoKebele._id,
-        got: 'Got 03 (ወይራ ሰፈር)',
-        distributionDate: day(2 * 24 * 60 * 60 * 1000),
-        timeSlot: '08:30 AM - 04:30 PM',
-        status: 'scheduled',
-        targetHouseholds: 1050,
-        createdBy: kebeleOfficerUser._id
-      },
-      {
-        cycleId: (await DistributionCycle.findOne())._id,
-        kebeleId: basoKebele._id,
-        got: 'Got 04 (ብርሃን ሰፈር)',
-        distributionDate: day(3 * 24 * 60 * 60 * 1000),
-        timeSlot: '08:30 AM - 04:30 PM',
-        status: 'scheduled',
-        targetHouseholds: 1104,
-        createdBy: kebeleOfficerUser._id
+        status: 'returned',
+        returnReason: 'House number does not match Kebele registry; please verify and resubmit.',
+        returnedBy: woredaOfficerUser._id,
+        returnedAt: now,
+        registeredBy: kebeleOfficerUser._id
       }
     ]);
 
-    // 10. Seed System Settings
-    console.log('Seeding system settings...');
+    // 7. System Settings (BR-18, BR-19, BR-20, BR-21)
     await Setting.create([
-      {
-        key: 'systemScope',
-        value: 'North Shewa Zone - Amhara Region',
-        description: 'Administrative operational jurisdiction'
-      },
-      {
-        key: 'caseStudyKebele',
-        value: 'Baso Kebele, Debre Berhan City Administration',
-        description: 'Demonstration and case study kebele'
-      },
-      {
-        key: 'calendar',
-        value: 'ethiopian',
-        description: 'Active calendar formatting system'
-      }
+      { key: 'expiryWarningDays', value: 30, description: 'Days before batch expiry to alert' },
+      { key: 'transferOverdueDays', value: 3, description: 'Days in transit before transfer is overdue' },
+      { key: 'stockCountVariancePct', value: 5, description: 'Physical stock count variance % threshold to notify Officer' },
+      { key: 'proxyHouseholdWarningLimit', value: 3, description: 'Distinct households per month before proxy collector warning' },
+      { key: 'reversalWindowDays', value: 7, description: 'Maximum days after distribution to request reversal' },
+      { key: 'calendar', value: 'ethiopian', description: 'Active monthly quota calendar system' }
     ]);
 
-    console.log('--- Production-Grade Database Seeding Completed Successfully! ---');
-    console.log('Case Study: Baso Kebele (NSZ-W01-K04), Debre Berhan City Administration (NSZ-W01)');
-    console.log('Demo Credentials for All 5 Enterprise Actors:');
-    console.log('  1. SYSTEM_ADMIN:    Username: admin          / Password: Admin@123456');
-    console.log('  2. ZONE_EXPERT:     Username: zone_expert    / Password: Admin@123456');
-    console.log('  3. WOREDA_OFFICER:  Username: woreda_officer / Password: Admin@123456');
-    console.log('  4. KEBELE_OFFICER:  Username: kebele_officer / Password: Admin@123456');
-    console.log('  5. STOREKEEPER:     Username: storekeeper    / Password: Admin@123456');
-    console.log('  6. PUBLIC PORTAL:   Route:    /public        (Zero Login Required)');
+    console.log('--- Seeding Completed Successfully ---');
+    console.log('Accounts (Password for all: Admin@123456):');
+    console.log('  admin              (Admin)');
+    console.log('  zone_officer       (Zone Officer)');
+    console.log('  zone_distributer   (Zone Distributer)');
+    console.log('  woreda_officer     (Woreda Officer - Debre Berhan)');
+    console.log('  woreda_distributer (Woreda Distributer - Debre Berhan)');
+    console.log('  kebele_officer     (Kebele Officer - Baso Kebele)');
+    console.log('  kebele_distributer (Kebele Distributer - Baso Kebele)');
   } catch (error) {
     console.error('Seeding failed:', error);
     process.exitCode = 1;

@@ -93,7 +93,7 @@ export const AlertsPage = () => {
           </p>
         </div>
 
-        {hasRole('SYSTEM_ADMIN', 'ZONE_EXPERT') && (
+        {hasRole('zone_officer') && (
           <button
             onClick={handleTriggerScan}
             disabled={scanning}
@@ -124,7 +124,9 @@ export const AlertsPage = () => {
           <option value="low_stock">Low Stock Threshold</option>
           <option value="expiring">Expiring Batches (30 Days)</option>
           <option value="transfer_overdue">Overdue Transfers (&gt;3 Days)</option>
-          <option value="discrepancy">Transfer Discrepancies</option>
+          <option value="order_shortage">Supply Order Shortages</option>
+          <option value="stock_count_variance">Physical Count Variance (&gt;5%)</option>
+          <option value="proxy_collector_warning">Proxy Collector Warning (&gt;3 Households)</option>
           <option value="quota_blocked">Quota Over-Limit Blocked</option>
         </select>
 

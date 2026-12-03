@@ -1,144 +1,85 @@
 # Web-Based Essential Goods Distribution and Inventory Management System
 ### North Shewa Zone Administration — Amhara National Regional State, Ethiopia
 
-A full-stack, role-based inventory management and essential goods distribution platform built for the administrative offices (Zone, Woredas, Kebeles, and Cooperative Stores) of North Shewa Zone, Amhara Region, Ethiopia.
-
-The system replaces legacy paper-based ledgers with a centralized, transparent platform providing multi-tier inventory tracking, First-Expiry-First-Out (FEFO) batch issuing, duplicate beneficiary prevention, family-based quota enforcement, and ACID transaction distribution recording with official printable receipts and transfer notes.
+A full-stack, role-based inventory management and essential goods distribution platform built for the administrative hierarchy (**Zone → Woreda → Kebele → Household**) of North Shewa Zone, Amhara Region, Ethiopia.
 
 ---
 
-## Administrative Hierarchy & Role-Based Access Control (RBAC)
+## Core Design Principles
 
-The system enforces strict multi-tier hierarchy and office-level scoping:
-
-```
-North Shewa Zone Administration (Zone Store & Oversight)
-  │
-  ├── Debre Berhan City Administration (Woreda Store & Approval)
-  │     ├── Baso Kebele (Case Study) & Cooperative Store
-  │     ├── Kebele 01 (Tegbared)
-  │     ├── Kebele 02
-  │     └── Kebele 03
-  └── 27 Additional Woredas / City Administrations across North Shewa Zone
-```
-
-### System Actors & Permissions
-
-| Role | Administrative Scope | Primary Responsibilities |
-|---|---|---|
-| **System Administrator (`SYSTEM_ADMIN` / `admin`)** | System-Wide | Dedicated Admin Console (`/admin`): user accounts, administrative offices, goods catalog, quota rules, alert thresholds, backup snapshots, and immutable audit logs. |
-| **Zone Trade Expert (`ZONE_EXPERT` / `zone_officer`)** | Zone-Wide | Reviews & approves Woreda stock requests, sets price ceilings, allocates Woreda shares, monitors zone inventory, triggers alert scans. |
-| **Woreda Trade Officer (`WOREDA_OFFICER` / `woreda_officer`)** | Woreda + Kebeles | Submits requests to Zone, approves Kebele requests, provisions Kebele/Storekeeper accounts, issues allocation letters. |
-| **Kebele Record Officer (`KEBELE_OFFICER` / `kebele_officer`)** | Kebele Level | Registers & verifies household beneficiaries (Fayda ID duplicate prevention), schedules Got pickups, executes subsidized distributions, issues receipts. |
-| **Cooperative Storekeeper (`STOREKEEPER` / `store_manager`)** | Warehouse / Store | Receives supplier shipments, dispatches transfers via FEFO, confirms receipts & logs discrepancies, operates POS handover & daily cash report. |
+1. **One Owner Per Step (Strict Separation of Duties)**:
+   - Nobody verifies or approves their own work.
+   - **Admin** only bootstraps the Zone office & first Zone Officer, helps recover locked Zone Officer accounts, and reads the immutable Audit Log—Admin cannot touch stock, orders, goods, quotas, households, or distributions.
+   - **Officers** (`Zone Officer`, `Woreda Officer`, `Kebele Officer`) manage child offices/accounts, rules, approvals, and household verification—never physical stock.
+   - **Distributers** *(Zone, Woreda, Kebele)* are the sole handlers of physical goods (`receive` from supplier at Zone only, `FEFO dispatch`, `confirm receipt`, `adjust/write-off`, `StockCount`, and at Kebele only: `distribute` to households).
+2. **One Permanent Ledger**:
+   - All physical inventory lives in one FEFO-ordered `Inventory` + immutable `StockMovement` ledger. Nothing is edited or deleted; counter errors are corrected by Kebele Officer-approved **Distribution Reversals**, and shelf discrepancies are reconciled via **Physical Stock Counts** + reasoned adjustments.
+3. **System-Driven Communication**:
+   - Every status transition (`SupplyOrder`, household registration/verification/return, quota blocks, reversal requests, and daily alerts) creates targeted in-app `Notification` records for the next responsible actor.
 
 ---
 
-## Core Business Rules & Features
+## Actors & Hierarchy ("Who Creates Whom")
 
-- **Duplicate Prevention (`FR-BEN-02`, `FR-BEN-03`)**: System-wide unique ID validation (Fayda / Kebele / Dependent IDs) and soft duplicate warnings for matching name + phone in the same Kebele.
-- **Family Quota Allocation (`FR-QTA-01`, `FR-QTA-02`)**:
-  `Allowed Quota = min(QuantityPerPerson * FamilySize, MaxPerHousehold)`
-  `Remaining Quota = Allowed Quota - UsedInPeriod`
-- **First-Expiry-First-Out (FEFO) (`FR-INV-05`)**: Earliest expiring available non-expired batch is automatically deducted first on transfers and distributions. Expired batches are blocked.
-- **ACID Atomic Transactions (`FR-DST-03`)**: Kebele store inventory deduction, beneficiary quota balance update, and distribution record creation execute inside a single MongoDB replica-set transaction.
-- **Official Printable Documents (`FR-DST-04`, `FR-TRF-04`)**: Generates unique receipt codes (e.g. `RC-NSZW01K04-2026-11-0001`), printable household booklets, allocation letters, Got notices, and Stock Transfer Notes.
-- **Discrepancy Reporting & In-App Notifications (`FR-TRF-03`, `FR-ALT-01`)**: Detects sent vs. received mismatches upon arrival, alerts oversight officers, and pushes workflow notifications to the header bell.
-- **Rule-Based Automated Alerts & Configurable Thresholds (`FR-ALT-01` to `FR-ALT-05`, `BR-14`)**: Daily cron job and manual scanner check low stock, expiring batches, and overdue in-transit transfers using configurable thresholds in Admin Settings.
-- **Filterable Reports & CSV/PDF Exports (`FR-RPT-02`, `FR-RPT-03`)**: Filter by office, commodity, date range, status, and movement type across Inventory, Distribution, Beneficiaries, and Stock Movements reports with UTF-8 BOM CSV (Excel) and print/PDF export.
-- **Bilingual Interface (`FR-I18N-01`)**: English and Amharic (`አማርኛ`) translation switcher.
-- **Immutable Audit Trail & Security Hardening (`FR-AUD-01`, `FR-AUD-02`)**: Tamper-proof logging (including login and logout), account lockout after 5 failed attempts, `express-rate-limit` protection, strong password rules, and object-level office scoping.
+| Role | Scope | Creates / Manages | Core Responsibilities |
+|---|---|---|---|
+| **Admin (`admin`)** | System | Zone office + first `zone_officer` | Bootstraps Zone, recovers locked Zone Officer accounts, reads immutable `AuditLog`. |
+| **Zone Officer (`zone_officer`)** | Zone | Woredas + `woreda_officer` + Zone `distributer` | Manages Goods & Quota Rules, approves/rejects Woreda `SupplyOrder`s, sets Zone min stock, monitors Zone live dashboard (`BR-22`). |
+| **Woreda Officer (`woreda_officer`)** | Woreda + Kebeles | Kebeles + `kebele_officer` + Woreda `distributer` | Submits orders to Zone, approves Kebele orders, **verifies or returns households** (`BR-11`), approves inter-Kebele household moves. |
+| **Kebele Officer (`kebele_officer`)** | Kebele | Kebele `distributer` | Registers/corrects households & members, reassigns head, submits orders to Woreda, sets Kebele min stock, **approves distribution reversals** (`W8`). |
+| **Distributer (`distributer`)** | Zone, Woreda, or Kebele | — | Zone supplier receipts (`BR-05`), FEFO dispatch & receipt confirmation (`W2`), Physical Stock Counts (`W7`), and at Kebele: household handover (`W4`) + proxy capture (`BR-20`). |
 
 ---
 
-## Technology Stack
+## Key Business Rules (`BR-01` – `BR-22`)
 
-- **Frontend**: React 18, React Router v7 (lazy route code splitting), Axios, Lucide React Icons, i18next & react-i18next, Vite.
-- **Backend**: Node.js & Express.js, MongoDB (Mongoose with replica set transaction support), JWT authentication, bcryptjs, Helmet, `express-rate-limit`, Morgan, Node-Cron.
-- **Testing**: Jest, Supertest, MongoDB-Memory-Server.
+- **`BR-01`–`BR-04` Unified `SupplyOrder`**: `pending → approved | rejected | cancelled → dispatched → received | received_with_shortage`. Approval is capped at parent office's available unexpired stock and does not reserve stock; shortages at arrival are permanently logged and flagged to both Requester and Approver Officers.
+- **`BR-05`–`BR-07` Stock & FEFO**: Stock enters **only** from suppliers at the Zone store. Earliest-expiry-first (`FEFO`) batch issuing blocks expired stock. Corrections occur strictly via permanent ledger adjustments with mandatory reasons.
+- **`BR-08`–`BR-11` Households**: System-wide unique ID numbers (16-digit Fayda / Kebele ID) with soft warnings for matching name + phone in the same Kebele. Adding a member or reassigning head triggers Woreda re-verification; removing a member (e.g., `"deceased"`, `"marriage"`) applies immediately.
+- **`BR-12`–`BR-15` Ethiopian Calendar Quotas & Atomic Distribution**:
+  `Allowed = min(QuantityPerPerson × ActiveFamilySize, MaxPerHousehold)` per Ethiopian Calendar month (`YYYY-MM` E.C., folding 5–6 day *Pagume* into *Nehase*). Multiple visits per month are allowed until quota is exhausted (`BR-15`).
+- **`BR-19` Physical Stock Count (`W7`)**: Immutable shelf counts vs. book balance; differences > 5% notify the office Officer and are closed via reasoned adjustments.
+- **`BR-20` Proxy Collector**: Records proxy collector name & ID on `Distribution` and receipt; warns Kebele Officer if the same collector ID collects for > 3 households in a month.
+- **`BR-21` Distribution Reversal (`W8`)**: Kebele Distributer requests reversal with reason within 7 days (once per receipt); Kebele Officer approves/rejects; approval atomically restores batch stock, reduces quota used, and writes a linked reversal record.
 
 ---
 
 ## Quick Start Guide
 
-### Prerequisites
-- Node.js (v18+)
-- npm (v9+)
-
-### 1. Backend Setup & Database Seeding
-
+### 1. Backend Setup & Seed
 ```bash
 cd backend
 npm install
 npm run seed
+npm start
+# API runs at http://localhost:5000 (Health: /api/v1/health)
 ```
 
 ### 2. Run Tests
-
 ```bash
 cd backend
 npm test
 ```
 
-*(Note: Integration suites use `mongodb-memory-server`, which requires local loopback port binding.)*
-
-### 3. Start Backend Server
-
-```bash
-cd backend
-npm start
-# Server starts at http://localhost:5000
-# Health check: http://localhost:5000/api/v1/health
-```
-
-### 4. Start Frontend Client
-
+### 3. Start Frontend Client
 ```bash
 cd frontend
 npm install
 npm run dev
-# Vite dev server starts at http://localhost:5173
+# Vite runs at http://localhost:5173
 ```
 
 ---
 
-## Demo Credentials
+## Seeded Demo Credentials
+All seeded accounts share the default password **`Admin@123456`**:
 
-All seeded demo accounts share the default password: **`Admin@123456`**
-
-| Username | Role | Office Location |
+| Username | Role | Office |
 |---|---|---|
-| `admin` | System Administrator (`SYSTEM_ADMIN`) | North Shewa Zone Administration |
-| `zone_expert` | Zone Trade Expert (`ZONE_EXPERT`) | North Shewa Zone Administration |
-| `woreda_officer` | Woreda Trade Officer (`WOREDA_OFFICER`) | Debre Berhan City Administration |
-| `kebele_officer` | Kebele Record Officer (`KEBELE_OFFICER`) | Baso Kebele |
-| `storekeeper` | Cooperative Storekeeper (`STOREKEEPER`) | Baso Kebele Cooperative Store |
-
-*(Legacy aliases `zone_officer` and `store_manager` are also seeded; quick-login buttons are available on `/login`.)*
-
----
-
-## Key API Endpoints (`/api/v1`)
-
-| Category | Endpoint | Method | Description |
-|---|---|---|---|
-| **Auth** | `/auth/login`, `/auth/logout` | POST | Authenticates user (JWT) and records login/logout audit logs |
-| | `/auth/me` | GET | Returns authenticated user profile |
-| | `/auth/change-password` | POST | Updates current user password with strength validation |
-| **Inventory** | `/inventory`, `/inventory/movements`, `/inventory/expiring` | GET | Lists FEFO stock batches, immutable movements ledger, and expiring stock |
-| | `/inventory/receive`, `/inventory/adjust`, `/inventory/write-off` | POST | Records supplier deliveries, audited adjustments, and expired write-offs |
-| **Requests & Transfers** | `/stock-requests`, `/stock-requests/:id/decide`, `/stock-requests/:id/cancel` | GET, POST | Hierarchical stock requests, approvals, and cancellations |
-| | `/transfers`, `/transfers/dispatch`, `/transfers/:id/receive` | GET, POST | Dispatches transfers via FEFO, confirms receipts, logs discrepancies |
-| **Beneficiaries & Distribution** | `/beneficiaries`, `/beneficiaries/check-id`, `/beneficiaries/:id/verify` | GET, POST | Register, check global ID uniqueness, and verify households |
-| | `/quota-rules/beneficiary/:id`, `/distributions`, `/distributions/:id/receipt` | GET, POST | Calculates monthly family quota, executes atomic distribution & receipt |
-| **Enterprise Workstations** | `/distribution-management/zone/*`, `/woreda/*`, `/store/*`, `/schedules` | GET, POST, PUT | Zone allocations, price ceilings, Woreda dashboards, POS handover, Got schedules |
-| **Monitoring & Admin** | `/dashboard/summary`, `/reports/inventory`, `/reports/distribution`, `/reports/beneficiaries`, `/reports/movements` | GET | Scoped dashboard metrics and filterable reports |
-| | `/alerts`, `/alerts/:id/dismiss`, `/alerts/scan` | GET, PATCH, POST | Rule-based alerts and manual scan trigger |
-| | `/notifications`, `/notifications/:id/read`, `/notifications/read-all` | GET, PATCH | In-app workflow notifications |
-| | `/settings`, `/settings/:key` | GET, PUT | Configurable alert thresholds (`expiryWarningDays`, `transferOverdueDays`) |
-| | `/audit-logs` | GET | Immutable audit log (`SYSTEM_ADMIN` only) |
-
----
-
-## Architecture & UML Diagrams
-See [docs/specification.md](docs/specification.md) for the full project specification and [docs/diagrams.md](docs/diagrams.md) for Mermaid architecture, use-case, sequence, and ER diagrams.
+| `admin` | Admin | System Governance (`/admin`) |
+| `zone_officer` | Zone Officer | North Shewa Zone |
+| `zone_distributer` | Distributer | North Shewa Zone Store |
+| `woreda_officer` | Woreda Officer | Debre Berhan City Administration |
+| `woreda_distributer` | Distributer | Debre Berhan Woreda Store |
+| `kebele_officer` | Kebele Officer | Baso Kebele |
+| `kebele_distributer` | Distributer | Baso Kebele Store |

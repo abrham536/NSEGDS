@@ -1,23 +1,22 @@
 const mongoose = require('mongoose');
 const Distribution = require('../models/Distribution');
 const Beneficiary = require('../models/Beneficiary');
+const Goods = require('../models/Goods');
 const QuotaRule = require('../models/QuotaRule');
 const QuotaBalance = require('../models/QuotaBalance');
-const Inventory = require('../models/Inventory');
 const Location = require('../models/Location');
 const Counter = require('../models/Counter');
-const Alert = require('../models/Alert');
+const Setting = require('../models/Setting');
 const inventoryService = require('./inventoryService');
+const { getEthiopianPeriodKey } = require('../utils/ethiopianDate');
+const { notifyUsers } = require('../utils/notify');
 
-const getCurrentPeriodKey = () => {
-  const d = new Date();
-  const year = d.getFullYear();
-  const month = String(d.getMonth() + 1).padStart(2, '0');
-  return `${year}-${month}`;
-};
+const normalizeId = val => String(val || '').replace(/[^A-Z0-9]/gi, '').toUpperCase();
+
+const getCurrentPeriodKey = () => getEthiopianPeriodKey(new Date());
 
 /**
- * Calculates quota status for a beneficiary in a given period.
+ * Calculates quota status for a beneficiary in a given Ethiopian-calendar month.
  */
 const getBeneficiaryQuotaStatus = async (beneficiaryId, periodKey = getCurrentPeriodKey()) => {
   const beneficiary = await Beneficiary.findById(beneficiaryId);
@@ -61,10 +60,10 @@ const getBeneficiaryQuotaStatus = async (beneficiaryId, periodKey = getCurrentPe
 
 /**
  * Generate sequential receipt number:
- * RC-<KEBELE_CODE>-<PERIOD>-<SEQ>
+ * RC-<KEBELE_CODE>-<EC_PERIOD>-<SEQ>
  */
 const generateReceiptNo = async (kebeleId, periodKey, session = null) => {
-  const kebele = await Location.findById(kebeleId);
+  const kebele = await Location.findById(kebeleId).session(session || null);
   const kebeleCode = kebele ? kebele.code.replace(/[^A-Z0-9]/gi, '') : 'KEB';
   const counterKey = `RC-${kebeleCode}-${periodKey}`;
   const seq = await Counter.getNextSequence(counterKey, session);
@@ -72,21 +71,27 @@ const generateReceiptNo = async (kebeleId, periodKey, session = null) => {
 };
 
 /**
- * Executes atomic distribution within an ACID transaction:
- * 1. Validates beneficiary status ('verified').
- * 2. Checks and reserves quota balance.
- * 3. Deducts stock from Kebele inventory using FEFO.
- * 4. Creates immutable distribution record and generates receipt.
+ * W4 (BR-09, BR-12, BR-13, BR-14, BR-15, BR-20):
+ * Atomic distribution by Kebele Distributer:
+ * 1. Validates household is verified, not suspended, and belongs to this Kebele.
+ * 2. Validates collector (Head or Proxy with name + ID).
+ * 3. Checks remaining Ethiopian-month quota (allows split visits until used up).
+ * 4. Enforces optional Goods.priceCeiling.
+ * 5. Deducts Kebele Inventory via FEFO (expired blocked), updates QuotaBalance, saves Distribution.
+ * 6. Notifies Kebele Officer on quota block or if same proxy collects for > 3 households in a month.
  */
 const executeDistribution = async ({
   beneficiaryId,
   kebeleId,
-  items, // [{ goodsId, quantity }]
+  items,
+  collectedBy = null,
   userId
 }) => {
   const periodKey = getCurrentPeriodKey();
   const session = await mongoose.startSession();
   session.startTransaction();
+
+  let quotaBlockPayload = null;
 
   try {
     const beneficiary = await Beneficiary.findById(beneficiaryId).session(session);
@@ -95,27 +100,60 @@ const executeDistribution = async ({
     }
 
     if (beneficiary.status !== 'verified') {
-      throw new Error(`Distribution blocked: Beneficiary status is '${beneficiary.status}'. Only 'verified' households can receive goods.`);
+      throw new Error(
+        `Distribution blocked: Household status is '${beneficiary.status}'. Only 'verified' households can receive goods.`
+      );
     }
 
     if (beneficiary.kebeleId.toString() !== kebeleId.toString()) {
-      throw new Error('Distribution blocked: Beneficiary does not belong to this Kebele office.');
+      throw new Error('Distribution blocked: Household does not belong to this Kebele office.');
+    }
+
+    // BR-20: Resolve Head or Proxy Collector
+    const isProxy = collectedBy && collectedBy.collectorType === 'PROXY';
+    const collectorType = isProxy ? 'PROXY' : 'HEAD';
+    const collectorName = isProxy
+      ? String(collectedBy.collectorName || '').trim()
+      : beneficiary.headName;
+    const collectorId = isProxy
+      ? String(collectedBy.collectorId || '').trim().toUpperCase()
+      : String(beneficiary.faydaId || beneficiary.idNumber || '').trim().toUpperCase();
+
+    if (isProxy && (!collectorName || !collectorId)) {
+      throw new Error('Proxy collector name and ID number are required when someone other than the head collects.');
     }
 
     const distributionItems = [];
+    let totalCash = 0;
 
     for (const item of items) {
       const goodsId = item.goodsId;
       const requestedQty = Number(item.quantity);
 
-      if (requestedQty <= 0) {
+      if (!Number.isFinite(requestedQty) || requestedQty <= 0) {
         throw new Error('Quantity to distribute must be greater than zero');
       }
 
-      // Check Quota Rule
+      const goods = await Goods.findById(goodsId).session(session);
+      if (!goods) {
+        throw new Error('Commodity not found');
+      }
+
+      // Check optional price ceiling
+      const unitPrice = item.unitPrice !== undefined ? Number(item.unitPrice) : Number(goods.priceCeiling || 0);
+      if (!Number.isFinite(unitPrice) || unitPrice < 0) {
+        throw new Error(`Invalid unit price for ${goods.name}`);
+      }
+      if (goods.priceCeiling > 0 && unitPrice > goods.priceCeiling) {
+        throw new Error(
+          `Price ceiling violation: Charged price (${unitPrice}) exceeds official ceiling (${goods.priceCeiling}) for ${goods.name}.`
+        );
+      }
+
+      // Check active Quota Rule (BR-12)
       const rule = await QuotaRule.findOne({ goodsId, active: true }).session(session);
       if (!rule) {
-        throw new Error('No active quota rule configured for this commodity');
+        throw new Error(`No active quota rule configured for ${goods.name}`);
       }
 
       const allowedTotal = Math.min(
@@ -123,7 +161,6 @@ const executeDistribution = async ({
         rule.maxPerHousehold
       );
 
-      // Find or create QuotaBalance
       let balance = await QuotaBalance.findOne({
         beneficiaryId,
         goodsId,
@@ -144,30 +181,26 @@ const executeDistribution = async ({
           { session }
         );
         balance = created[0];
+      } else if (balance.allowed !== allowedTotal) {
+        // Keep allowed synced with current active familySize / updated rule if needed
+        balance.allowed = allowedTotal;
       }
 
       const newUsed = balance.used + requestedQty;
       if (newUsed > balance.allowed) {
-        // Log alert for quota blocked attempt
-        await Alert.create(
-          [
-            {
-              type: 'quota_blocked',
-              locationId: kebeleId,
-              goodsId,
-              refId: beneficiaryId,
-              message: `Attempted distribution of ${requestedQty} units to ${beneficiary.headName} exceeds remaining quota of ${balance.allowed - balance.used} units.`
-            }
-          ],
-          { session }
-        );
+        quotaBlockPayload = {
+          locationId: kebeleId,
+          goodsId,
+          refId: beneficiaryId,
+          message: `Quota block: Attempted ${requestedQty} ${goods.unit} of ${goods.name} for "${beneficiary.headName}" exceeds remaining quota (${Math.max(0, balance.allowed - balance.used)} ${goods.unit}).`
+        };
 
         throw new Error(
-          `Distribution exceeds monthly quota. Allowed: ${balance.allowed}, Already used: ${balance.used}, Attempted: ${requestedQty}`
+          `Distribution exceeds monthly quota for ${goods.name}. Allowed: ${balance.allowed}, Already used: ${balance.used}, Remaining: ${Math.max(0, balance.allowed - balance.used)}, Attempted: ${requestedQty}`
         );
       }
 
-      // Deduct stock via FEFO
+      // Deduct stock via FEFO (BR-06)
       const consumedBatches = await inventoryService.deductStockFEFO({
         locationId: kebeleId,
         goodsId,
@@ -180,19 +213,21 @@ const executeDistribution = async ({
       });
 
       for (const c of consumedBatches) {
+        const subtotal = Number((c.quantity * unitPrice).toFixed(2));
+        totalCash += subtotal;
         distributionItems.push({
           goodsId,
           batchNumber: c.batchNumber,
-          quantity: c.quantity
+          quantity: c.quantity,
+          unitPrice,
+          subtotal
         });
       }
 
-      // Update QuotaBalance
       balance.used = newUsed;
       await balance.save({ session });
     }
 
-    // Generate unique receipt number
     const receiptNo = await generateReceiptNo(kebeleId, periodKey, session);
 
     const [distribution] = await Distribution.create(
@@ -203,6 +238,12 @@ const executeDistribution = async ({
           kebeleId,
           periodKey,
           items: distributionItems,
+          totalCash: Number(totalCash.toFixed(2)),
+          collectorType,
+          collectorName,
+          collectorId,
+          normalizedCollectorId: normalizeId(collectorId),
+          status: 'Completed',
           distributedBy: userId,
           distributedAt: new Date()
         }
@@ -211,7 +252,240 @@ const executeDistribution = async ({
     );
 
     await session.commitTransaction();
+
+    // BR-20 Warning (post-commit, non-blocking): same proxy collector for > 3 households in 1 month
+    if (collectorType === 'PROXY' && distribution.normalizedCollectorId) {
+      const limitSetting = await Setting.findOne({ key: 'proxyHouseholdWarningLimit' });
+      const warningLimit = limitSetting ? Number(limitSetting.value) : 3;
+
+      const distinctHouseholds = await Distribution.distinct('beneficiaryId', {
+        kebeleId,
+        periodKey,
+        collectorType: 'PROXY',
+        normalizedCollectorId: distribution.normalizedCollectorId,
+        isReversalRecord: { $ne: true },
+        status: { $ne: 'Reversed' }
+      });
+
+      if (distinctHouseholds.length > warningLimit) {
+        await notifyUsers({
+          locationId: kebeleId,
+          roles: ['kebele_officer'],
+          category: 'alert',
+          type: 'proxy_collector_warning',
+          refType: 'Distribution',
+          refId: distribution._id,
+          message: `Warning: Proxy collector "${collectorName}" (ID: ${collectorId}) has collected for ${distinctHouseholds.length} different households in ${periodKey} (threshold: ${warningLimit}).`
+        });
+      }
+    }
+
     return distribution;
+  } catch (err) {
+    await session.abortTransaction();
+
+    // BR-13: Send notification to Kebele Officer after abort so it persists
+    if (quotaBlockPayload) {
+      await notifyUsers({
+        locationId: quotaBlockPayload.locationId,
+        roles: ['kebele_officer'],
+        category: 'alert',
+        type: 'quota_blocked',
+        goodsId: quotaBlockPayload.goodsId,
+        refType: 'Beneficiary',
+        refId: quotaBlockPayload.refId,
+        message: quotaBlockPayload.message
+      });
+    }
+
+    throw err;
+  } finally {
+    session.endSession();
+  }
+};
+
+/**
+ * W8 Step 1 (BR-21): Kebele Distributer requests reversal within 7 days (once per distribution).
+ */
+const requestDistributionReversal = async ({ distributionId, reason, kebeleId, userId }) => {
+  const distribution = await Distribution.findById(distributionId);
+  if (!distribution) {
+    throw new Error('Distribution record not found');
+  }
+  if (distribution.kebeleId.toString() !== kebeleId.toString()) {
+    throw new Error('Access denied: distribution belongs to another Kebele');
+  }
+  if (distribution.isReversalRecord) {
+    throw new Error('Cannot reverse a reversal record');
+  }
+  if (distribution.status === 'Reversed') {
+    throw new Error('BR-21: A distribution can be reversed only once');
+  }
+  if (distribution.status === 'Reversal requested') {
+    throw new Error('A reversal request is already pending for this distribution');
+  }
+  if (distribution.reversalDecidedAt) {
+    throw new Error('BR-21: A reversal was already processed for this distribution');
+  }
+
+  const windowSetting = await Setting.findOne({ key: 'reversalWindowDays' });
+  const maxDays = windowSetting ? Number(windowSetting.value) : 7;
+  const ageDays = (Date.now() - new Date(distribution.distributedAt).getTime()) / (1000 * 60 * 60 * 24);
+  if (ageDays > maxDays) {
+    throw new Error(`BR-21: Distributions can only be reversed within ${maxDays} days of issue`);
+  }
+
+  distribution.status = 'Reversal requested';
+  distribution.reversalReason = reason.trim();
+  distribution.reversalRequestedBy = userId;
+  distribution.reversalRequestedAt = new Date();
+  await distribution.save();
+
+  await notifyUsers({
+    locationId: distribution.kebeleId,
+    roles: ['kebele_officer'],
+    category: 'workflow',
+    type: 'reversal_requested',
+    refType: 'Distribution',
+    refId: distribution._id,
+    message: `Reversal requested for receipt ${distribution.receiptNo}: ${distribution.reversalReason}.`
+  });
+
+  return distribution;
+};
+
+/**
+ * W8 Step 2 (BR-21, BR-14): Kebele Officer approves or rejects distribution reversal.
+ * On approval in one transaction: restores stock to exact batch, reduces QuotaBalance.used, creates linked reversal record.
+ */
+const decideDistributionReversal = async ({ distributionId, decision, decisionNote = '', kebeleId, userId }) => {
+  const session = await mongoose.startSession();
+  session.startTransaction();
+
+  try {
+    const distribution = await Distribution.findById(distributionId).session(session);
+    if (!distribution) {
+      throw new Error('Distribution record not found');
+    }
+    if (distribution.kebeleId.toString() !== kebeleId.toString()) {
+      throw new Error('Access denied: distribution belongs to another Kebele');
+    }
+    if (distribution.status !== 'Reversal requested') {
+      throw new Error(`Cannot decide reversal for distribution with status '${distribution.status}'`);
+    }
+
+    if (decision === 'reject') {
+      if (!decisionNote || !decisionNote.trim()) {
+        throw new Error('A written reason is required to reject a reversal request');
+      }
+      distribution.status = 'Completed';
+      distribution.reversalDecidedBy = userId;
+      distribution.reversalDecidedAt = new Date();
+      distribution.reversalDecisionNote = decisionNote.trim();
+      await distribution.save({ session });
+      await session.commitTransaction();
+
+      await notifyUsers({
+        userIds: [distribution.reversalRequestedBy, distribution.distributedBy],
+        locationId: distribution.kebeleId,
+        roles: ['distributer'],
+        category: 'workflow',
+        type: 'reversal_rejected',
+        refType: 'Distribution',
+        refId: distribution._id,
+        message: `Reversal request for receipt ${distribution.receiptNo} was rejected: ${distribution.reversalDecisionNote}.`
+      });
+
+      return { original: distribution, reversalRecord: null };
+    }
+
+    if (decision === 'approve') {
+      // 1. Restore stock to exact same batch(es) and reduce QuotaBalance per goodsId
+      const qtyByGoods = {};
+      for (const item of distribution.items) {
+        await inventoryService.restoreStockToBatch({
+          locationId: distribution.kebeleId,
+          goodsId: item.goodsId,
+          batchNumber: item.batchNumber,
+          quantity: item.quantity,
+          refType: 'distribution_reversal',
+          refId: distribution._id,
+          reason: `Reversal of ${distribution.receiptNo}: ${distribution.reversalReason}`,
+          userId,
+          session
+        });
+
+        const gid = item.goodsId.toString();
+        qtyByGoods[gid] = (qtyByGoods[gid] || 0) + item.quantity;
+      }
+
+      for (const [gid, qty] of Object.entries(qtyByGoods)) {
+        const balance = await QuotaBalance.findOne({
+          beneficiaryId: distribution.beneficiaryId,
+          goodsId: gid,
+          periodKey: distribution.periodKey
+        }).session(session);
+
+        if (balance) {
+          balance.used = Math.max(0, Number((balance.used - qty).toFixed(4)));
+          await balance.save({ session });
+        }
+      }
+
+      // 2. Mark original distribution as Reversed (never edited/deleted)
+      distribution.status = 'Reversed';
+      distribution.reversalDecidedBy = userId;
+      distribution.reversalDecidedAt = new Date();
+      distribution.reversalDecisionNote = (decisionNote || 'Approved by Kebele Officer').trim();
+      await distribution.save({ session });
+
+      // 3. Create linked reversal record pointing to original receipt
+      const [reversalRecord] = await Distribution.create(
+        [
+          {
+            receiptNo: `REV-${distribution.receiptNo}`,
+            beneficiaryId: distribution.beneficiaryId,
+            kebeleId: distribution.kebeleId,
+            periodKey: distribution.periodKey,
+            items: distribution.items,
+            totalCash: distribution.totalCash,
+            collectorType: distribution.collectorType,
+            collectorName: distribution.collectorName,
+            collectorId: distribution.collectorId,
+            normalizedCollectorId: distribution.normalizedCollectorId,
+            status: 'Reversed',
+            isReversalRecord: true,
+            reversalOf: distribution._id,
+            reversalReason: distribution.reversalReason,
+            reversalRequestedBy: distribution.reversalRequestedBy,
+            reversalRequestedAt: distribution.reversalRequestedAt,
+            reversalDecidedBy: userId,
+            reversalDecidedAt: new Date(),
+            reversalDecisionNote: distribution.reversalDecisionNote,
+            distributedBy: userId,
+            distributedAt: new Date()
+          }
+        ],
+        { session }
+      );
+
+      await session.commitTransaction();
+
+      await notifyUsers({
+        userIds: [distribution.reversalRequestedBy, distribution.distributedBy],
+        locationId: distribution.kebeleId,
+        roles: ['distributer'],
+        category: 'workflow',
+        type: 'reversal_approved',
+        refType: 'Distribution',
+        refId: distribution._id,
+        message: `Reversal approved for receipt ${distribution.receiptNo}. Stock and household quota restored.`
+      });
+
+      return { original: distribution, reversalRecord };
+    }
+
+    throw new Error(`Invalid decision: ${decision}`);
   } catch (err) {
     await session.abortTransaction();
     throw err;
@@ -223,5 +497,7 @@ const executeDistribution = async ({
 module.exports = {
   getCurrentPeriodKey,
   getBeneficiaryQuotaStatus,
-  executeDistribution
+  executeDistribution,
+  requestDistributionReversal,
+  decideDistributionReversal
 };

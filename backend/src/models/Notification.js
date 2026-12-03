@@ -7,9 +7,24 @@ const notificationSchema = new mongoose.Schema(
       ref: 'User',
       required: true
     },
+    category: {
+      type: String,
+      enum: ['workflow', 'alert'],
+      default: 'workflow'
+    },
     type: {
       type: String,
       required: true
+    },
+    locationId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Location',
+      default: null
+    },
+    goodsId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Goods',
+      default: null
     },
     message: {
       type: String,
@@ -23,6 +38,10 @@ const notificationSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       default: null
     },
+    alertDateKey: {
+      type: String,
+      default: ''
+    },
     isRead: {
       type: Boolean,
       default: false
@@ -34,5 +53,7 @@ const notificationSchema = new mongoose.Schema(
 );
 
 notificationSchema.index({ userId: 1, isRead: 1, createdAt: -1 });
+notificationSchema.index({ userId: 1, type: 1, refId: 1, alertDateKey: 1 });
+notificationSchema.index({ category: 1, locationId: 1, isRead: 1, createdAt: -1 });
 
 module.exports = mongoose.model('Notification', notificationSchema);

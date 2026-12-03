@@ -26,7 +26,7 @@ const movementsQuerySchema = {
   query: z.object({
     locationId: optionalObjectIdSchema('Location ID'),
     goodsId: optionalObjectIdSchema('Goods ID'),
-    type: z.enum(['receipt', 'transfer_in', 'transfer_out', 'distribution', 'adjustment', 'write_off']).optional(),
+    type: z.enum(['receipt', 'transfer_in', 'transfer_out', 'distribution', 'reversal', 'adjustment', 'write_off']).optional(),
     startDate: validDateSchema('Start date').optional(),
     endDate: validDateSchema('End date').optional()
   })
@@ -34,7 +34,7 @@ const movementsQuerySchema = {
 
 const receiveStockSchema = {
   body: z.object({
-    locationId: objectIdSchema('Location'),
+    locationId: optionalObjectIdSchema('Location'),
     goodsId: objectIdSchema('Goods'),
     batchNumber: z
       .string({ required_error: 'Batch number is required' })
@@ -51,7 +51,7 @@ const receiveStockSchema = {
 
 const adjustStockSchema = {
   body: z.object({
-    locationId: objectIdSchema('Location'),
+    locationId: optionalObjectIdSchema('Location'),
     goodsId: objectIdSchema('Goods'),
     batchNumber: z
       .string({ required_error: 'Batch number is required' })
@@ -63,13 +63,14 @@ const adjustStockSchema = {
       .string({ required_error: 'A mandatory reason is required for stock adjustment' })
       .trim()
       .min(3, 'Adjustment reason must be at least 3 characters')
-      .max(300)
+      .max(300),
+    stockCountId: optionalObjectIdSchema('Stock count ID')
   })
 };
 
 const writeOffStockSchema = {
   body: z.object({
-    locationId: objectIdSchema('Location'),
+    locationId: optionalObjectIdSchema('Location'),
     goodsId: objectIdSchema('Goods'),
     batchNumber: z
       .string({ required_error: 'Batch number is required' })
@@ -84,9 +85,23 @@ const writeOffStockSchema = {
   })
 };
 
+const recordStockCountSchema = {
+  body: z.object({
+    locationId: optionalObjectIdSchema('Location'),
+    goodsId: objectIdSchema('Goods'),
+    batchNumber: z
+      .string({ required_error: 'Batch number is required' })
+      .trim()
+      .min(1, 'Batch number is required')
+      .max(60),
+    countedQuantity: nonNegativeNumberSchema('Counted quantity'),
+    notes: z.string().trim().max(300).optional()
+  })
+};
+
 const setStockLevelSchema = {
   body: z.object({
-    locationId: objectIdSchema('Location'),
+    locationId: optionalObjectIdSchema('Location'),
     goodsId: objectIdSchema('Goods'),
     minLevel: nonNegativeNumberSchema('Minimum stock level')
   })
@@ -99,5 +114,6 @@ module.exports = {
   receiveStockSchema,
   adjustStockSchema,
   writeOffStockSchema,
+  recordStockCountSchema,
   setStockLevelSchema
 };

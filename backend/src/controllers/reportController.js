@@ -62,9 +62,10 @@ const getDistributionReport = async (req, res) => {
       .populate('distributedBy', 'fullName username')
       .sort({ distributedAt: -1 });
 
-    // Calculate aggregated totals by good
+    // Calculate aggregated totals by good (excluding reversed and reversal records)
     const totalsByGoods = {};
     distributions.forEach(d => {
+      if (d.status === 'Reversed' || d.isReversalRecord) return;
       d.items.forEach(item => {
         if (!item.goodsId) return;
         if (goodsId && item.goodsId._id.toString() !== goodsId.toString()) return;
@@ -82,7 +83,7 @@ const getDistributionReport = async (req, res) => {
     });
 
     return successResponse(res, {
-      totalDistributions: distributions.length,
+      totalDistributions: distributions.filter(d => d.status !== 'Reversed' && !d.isReversalRecord).length,
       totalsByGoods: Object.values(totalsByGoods),
       distributions
     }, 'Distribution report generated');
@@ -119,6 +120,7 @@ const getBeneficiariesReport = async (req, res) => {
     const byStatus = {
       registered: list.filter(b => b.status === 'registered').length,
       verified: list.filter(b => b.status === 'verified').length,
+      returned: list.filter(b => b.status === 'returned').length,
       suspended: list.filter(b => b.status === 'suspended').length
     };
 

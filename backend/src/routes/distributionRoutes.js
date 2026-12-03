@@ -3,26 +3,61 @@ const router = express.Router();
 const distributionController = require('../controllers/distributionController');
 const { authenticate, requireRoles } = require('../middleware/auth');
 const { validate } = require('../middleware/validate');
-const { idParamSchema } = require('../validators/common');
 const {
   listDistributionsSchema,
   getDistributionByIdSchema,
-  recordDistributionSchema
+  recordDistributionSchema,
+  requestReversalSchema,
+  decideReversalSchema
 } = require('../validators/distributionValidators');
 
 router.use(authenticate);
 
-router.get('/', validate(listDistributionsSchema), distributionController.getDistributions);
-router.get('/verify/:receiptNo', distributionController.verifyReceiptByNumber);
-router.get('/:id', validate(getDistributionByIdSchema), distributionController.getDistributionById);
-router.get('/:id/receipt', validate({ params: idParamSchema }), distributionController.getDistributionReceipt);
+// Operational staff only (Admin excluded per Section 4.1)
+router.get(
+  '/',
+  requireRoles('zone_officer', 'woreda_officer', 'kebele_officer', 'distributer'),
+  validate(listDistributionsSchema),
+  distributionController.getDistributions
+);
+router.get(
+  '/verify/:receiptNo',
+  requireRoles('zone_officer', 'woreda_officer', 'kebele_officer', 'distributer'),
+  distributionController.verifyReceiptCode
+);
+router.get(
+  '/:id',
+  requireRoles('zone_officer', 'woreda_officer', 'kebele_officer', 'distributer'),
+  validate(getDistributionByIdSchema),
+  distributionController.getDistributionById
+);
+router.get(
+  '/:id/receipt',
+  requireRoles('zone_officer', 'woreda_officer', 'kebele_officer', 'distributer'),
+  validate(getDistributionByIdSchema),
+  distributionController.getDistributionReceipt
+);
 
-// Only Kebele Officers and Admin can execute distributions
+// W4: Only Kebele Distributer executes counter distributions
 router.post(
   '/',
-  requireRoles('admin', 'kebele_officer'),
+  requireRoles('distributer'),
   validate(recordDistributionSchema),
   distributionController.recordDistribution
+);
+
+// W8 / BR-21: Kebele Distributer requests reversal; Kebele Officer approves/rejects
+router.post(
+  '/:id/request-reversal',
+  requireRoles('distributer'),
+  validate(requestReversalSchema),
+  distributionController.requestReversal
+);
+router.post(
+  '/:id/decide-reversal',
+  requireRoles('kebele_officer'),
+  validate(decideReversalSchema),
+  distributionController.decideReversal
 );
 
 module.exports = router;

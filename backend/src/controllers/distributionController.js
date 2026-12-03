@@ -1,26 +1,42 @@
 const Distribution = require('../models/Distribution');
-const DistributionTransaction = require('../models/DistributionTransaction');
 const distributionService = require('../services/distributionService');
 const { successResponse, errorResponse } = require('../utils/response');
 const { getAccessibleLocationIds, canAccessLocation } = require('../utils/locationScope');
 const { logAudit } = require('../middleware/audit');
 
+const getUserLocationId = (user) => {
+  if (!user || !user.locationId) return null;
+  return (user.locationId._id || user.locationId).toString();
+};
+
+const populateDistribution = (query) =>
+  query
+    .populate('beneficiaryId', 'headName idNumber faydaId rationCardId phone familySize')
+    .populate('kebeleId', 'name nameAm code')
+    .populate('items.goodsId', 'name nameAm unit category priceCeiling')
+    .populate('distributedBy', 'fullName username')
+    .populate('reversalOf', 'receiptNo distributedAt')
+    .populate('reversalRequestedBy', 'fullName username')
+    .populate('reversalDecidedBy', 'fullName username');
+
 const getDistributions = async (req, res) => {
   try {
-    const { kebeleId, beneficiaryId, periodKey, startDate, endDate } = req.query;
+    const { kebeleId, beneficiaryId, periodKey, status, startDate, endDate } = req.query;
     const filter = {};
 
+    const accessible = await getAccessibleLocationIds(req.user);
     if (kebeleId) {
-      filter.kebeleId = kebeleId;
-    } else {
-      const accessible = await getAccessibleLocationIds(req.user);
-      if (accessible) {
-        filter.kebeleId = { $in: accessible };
+      if (accessible && !accessible.some(id => id.toString() === kebeleId.toString())) {
+        return errorResponse(res, 'Access denied for this Kebele distributions', 403);
       }
+      filter.kebeleId = kebeleId;
+    } else if (accessible) {
+      filter.kebeleId = { $in: accessible };
     }
 
     if (beneficiaryId) filter.beneficiaryId = beneficiaryId;
     if (periodKey) filter.periodKey = periodKey;
+    if (status) filter.status = status;
 
     if (startDate || endDate) {
       filter.distributedAt = {};
@@ -28,13 +44,9 @@ const getDistributions = async (req, res) => {
       if (endDate) filter.distributedAt.$lte = new Date(endDate);
     }
 
-    const distributions = await Distribution.find(filter)
-      .populate('beneficiaryId', 'headName idNumber phone familySize')
-      .populate('kebeleId', 'name nameAm code')
-      .populate('items.goodsId', 'name nameAm unit category')
-      .populate('distributedBy', 'fullName username')
-      .sort({ distributedAt: -1 })
-      .limit(100);
+    const distributions = await populateDistribution(
+      Distribution.find(filter).sort({ distributedAt: -1 }).limit(150)
+    );
 
     return successResponse(res, distributions, 'Distributions retrieved successfully');
   } catch (err) {
@@ -44,12 +56,7 @@ const getDistributions = async (req, res) => {
 
 const getDistributionById = async (req, res) => {
   try {
-    const distribution = await Distribution.findById(req.params.id)
-      .populate('beneficiaryId')
-      .populate('kebeleId')
-      .populate('items.goodsId')
-      .populate('distributedBy', 'fullName username role');
-
+    const distribution = await populateDistribution(Distribution.findById(req.params.id));
     if (!distribution) {
       return errorResponse(res, 'Distribution record not found', 404);
     }
@@ -65,23 +72,27 @@ const getDistributionById = async (req, res) => {
   }
 };
 
+/**
+ * W4: Kebele Distributer records distribution to a verified household in their Kebele.
+ */
 const recordDistribution = async (req, res) => {
   try {
-    const { beneficiaryId, kebeleId, items } = req.body;
-
-    if (!beneficiaryId || !kebeleId || !items || !Array.isArray(items) || items.length === 0) {
-      return errorResponse(res, 'Beneficiary, Kebele office, and items array are required', 400);
+    const userLocId = getUserLocationId(req.user);
+    if (!userLocId || req.user.locationId?.type !== 'kebele') {
+      return errorResponse(res, 'Only a Kebele-level Distributer can distribute goods to households', 403);
     }
 
-    const allowed = await canAccessLocation(req.user, kebeleId);
-    if (!allowed) {
-      return errorResponse(res, 'Access denied: cannot record distribution outside your Kebele office', 403);
+    const kebeleId = req.body.kebeleId || userLocId;
+    if (kebeleId.toString() !== userLocId) {
+      return errorResponse(res, 'Access denied: cannot record distribution outside your Kebele store', 403);
     }
 
+    const { beneficiaryId, items, collectedBy } = req.body;
     const distribution = await distributionService.executeDistribution({
       beneficiaryId,
       kebeleId,
       items,
+      collectedBy,
       userId: req.user._id
     });
 
@@ -90,19 +101,78 @@ const recordDistribution = async (req, res) => {
       beneficiaryId,
       kebeleId,
       periodKey: distribution.periodKey,
+      collectorType: distribution.collectorType,
+      collectorName: distribution.collectorName,
+      collectorId: distribution.collectorId,
       itemsCount: items.length
     });
 
-    // Populate for response
-    const populated = await Distribution.findById(distribution._id)
-      .populate('beneficiaryId')
-      .populate('kebeleId')
-      .populate('items.goodsId')
-      .populate('distributedBy', 'fullName username');
-
+    const populated = await populateDistribution(Distribution.findById(distribution._id));
     return successResponse(res, populated, 'Distribution recorded successfully and receipt generated', 201);
   } catch (err) {
     return errorResponse(res, err.message || 'Failed to record distribution', 400);
+  }
+};
+
+const requestReversal = async (req, res) => {
+  try {
+    const userLocId = getUserLocationId(req.user);
+    if (!userLocId || req.user.locationId?.type !== 'kebele') {
+      return errorResponse(res, 'Only a Kebele Distributer can request a distribution reversal', 403);
+    }
+
+    const updated = await distributionService.requestDistributionReversal({
+      distributionId: req.params.id,
+      reason: req.body.reason,
+      kebeleId: userLocId,
+      userId: req.user._id
+    });
+
+    await logAudit(req, 'DISTRIBUTION_REVERSAL_REQUEST', 'Distribution', updated._id, {
+      receiptNo: updated.receiptNo,
+      reason: updated.reversalReason
+    });
+
+    const populated = await populateDistribution(Distribution.findById(updated._id));
+    return successResponse(res, populated, 'Distribution reversal requested; awaiting Kebele Officer approval');
+  } catch (err) {
+    return errorResponse(res, err.message || 'Failed to request distribution reversal', 400);
+  }
+};
+
+const decideReversal = async (req, res) => {
+  try {
+    const userLocId = getUserLocationId(req.user);
+    if (!userLocId || req.user.locationId?.type !== 'kebele') {
+      return errorResponse(res, 'Only the Kebele Officer of that Kebele can decide reversal requests', 403);
+    }
+
+    const { decision, decisionNote } = req.body;
+    const result = await distributionService.decideDistributionReversal({
+      distributionId: req.params.id,
+      decision,
+      decisionNote,
+      kebeleId: userLocId,
+      userId: req.user._id
+    });
+
+    await logAudit(req, `DISTRIBUTION_REVERSAL_${decision.toUpperCase()}`, 'Distribution', result.original._id, {
+      receiptNo: result.original.receiptNo,
+      decision,
+      decisionNote: result.original.reversalDecisionNote,
+      reversalReceiptNo: result.reversalRecord?.receiptNo || null
+    });
+
+    const populated = await populateDistribution(Distribution.findById(result.original._id));
+    return successResponse(
+      res,
+      { distribution: populated, reversalRecord: result.reversalRecord },
+      decision === 'approve'
+        ? 'Distribution reversed atomically: stock and quota restored'
+        : 'Distribution reversal request rejected'
+    );
+  } catch (err) {
+    return errorResponse(res, err.message || 'Failed to process reversal decision', 400);
   }
 };
 
@@ -120,161 +190,51 @@ const getDistributionReceipt = async (req, res) => {
 
     const allowed = await canAccessLocation(req.user, distribution.kebeleId?._id || distribution.kebeleId);
     if (!allowed) {
-      return errorResponse(res, 'Access denied for this distribution receipt', 403);
+      return errorResponse(res, 'Access denied for this receipt', 403);
     }
 
-    const receipt = {
-      receiptNumber: distribution.receiptNo,
-      distributionDate: distribution.distributedAt,
-      period: distribution.periodKey,
-      office: {
-        name: distribution.kebeleId.name,
-        nameAm: distribution.kebeleId.nameAm,
-        code: distribution.kebeleId.code
-      },
-      beneficiary: {
-        headName: distribution.beneficiaryId.headName,
-        idType: distribution.beneficiaryId.idType,
-        idNumber: distribution.beneficiaryId.idNumber,
-        phone: distribution.beneficiaryId.phone,
-        familySize: distribution.beneficiaryId.familySize,
-        address: distribution.beneficiaryId.address
-      },
-      items: distribution.items.map(item => ({
-        goodsName: item.goodsId.name,
-        goodsNameAm: item.goodsId.nameAm,
-        batchNumber: item.batchNumber,
-        quantity: item.quantity,
-        unit: item.goodsId.unit
-      })),
-      issuer: {
-        name: distribution.distributedBy.fullName,
-        username: distribution.distributedBy.username
-      },
-      verificationNote: 'Official Subsidy Distribution Record — North Shewa Zone Administration'
-    };
-
-    return successResponse(res, receipt, 'Receipt generated successfully');
+    return successResponse(res, distribution, 'Official distribution receipt retrieved');
   } catch (err) {
-    return errorResponse(res, 'Failed to generate receipt', 500);
+    return errorResponse(res, 'Failed to fetch receipt', 500);
   }
 };
 
-const verifyReceiptByNumber = async (req, res) => {
+const verifyReceiptCode = async (req, res) => {
   try {
-    const rawReceipt = (req.params.receiptNo || '').trim().toUpperCase();
-    if (!rawReceipt) {
+    const rawCode = (req.params.receiptNo || '').trim().toUpperCase();
+    if (!rawCode) {
       return errorResponse(res, 'Receipt number is required', 400);
     }
 
-    const legacyDist = await Distribution.findOne({ receiptNo: rawReceipt })
-      .populate('beneficiaryId', 'headName idType idNumber phone familySize rationCardId')
-      .populate('kebeleId', 'name nameAm code')
-      .populate('items.goodsId', 'name nameAm unit')
-      .populate('distributedBy', 'fullName username');
-
-    if (legacyDist) {
-      const allowed = await canAccessLocation(req.user, legacyDist.kebeleId?._id || legacyDist.kebeleId);
-      if (!allowed) {
-        return errorResponse(res, 'Access denied: receipt belongs to another office jurisdiction', 403);
-      }
-
-      await logAudit(req, 'RECEIPT_VERIFIED', 'Distribution', legacyDist._id, {
-        receiptNo: rawReceipt,
-        source: 'distribution'
-      });
-
-      return successResponse(res, {
-        valid: true,
-        source: 'distribution',
-        receiptNumber: legacyDist.receiptNo,
-        issuedAt: legacyDist.distributedAt,
-        period: legacyDist.periodKey,
-        status: 'VERIFIED',
-        office: legacyDist.kebeleId ? {
-          name: legacyDist.kebeleId.name,
-          nameAm: legacyDist.kebeleId.nameAm,
-          code: legacyDist.kebeleId.code
-        } : null,
-        beneficiary: legacyDist.beneficiaryId ? {
-          headName: legacyDist.beneficiaryId.headName,
-          idNumber: legacyDist.beneficiaryId.idNumber,
-          rationCardId: legacyDist.beneficiaryId.rationCardId,
-          familySize: legacyDist.beneficiaryId.familySize
-        } : null,
-        items: (legacyDist.items || []).map(item => ({
-          goodsName: item.goodsId?.name || 'Commodity',
-          goodsNameAm: item.goodsId?.nameAm || '',
-          batchNumber: item.batchNumber,
-          quantity: item.quantity,
-          unit: item.goodsId?.unit || ''
-        })),
-        issuer: legacyDist.distributedBy ? {
-          name: legacyDist.distributedBy.fullName,
-          username: legacyDist.distributedBy.username
-        } : null
-      }, 'Official receipt verified successfully');
+    const distribution = await populateDistribution(Distribution.findOne({ receiptNo: rawCode }));
+    if (!distribution) {
+      return errorResponse(res, `No distribution receipt matches code '${rawCode}'`, 404);
     }
 
-    const posTx = await DistributionTransaction.findOne({ receiptNo: rawReceipt })
-      .populate('kebeleId', 'name nameAm code')
-      .populate('storeId', 'name nameAm code')
-      .populate('storekeeperId', 'fullName username')
-      .populate('cycleId', 'title month');
-
-    if (posTx) {
-      const allowed = await canAccessLocation(req.user, posTx.kebeleId?._id || posTx.kebeleId);
-      if (!allowed) {
-        return errorResponse(res, 'Access denied: receipt belongs to another office jurisdiction', 403);
-      }
-
-      await logAudit(req, 'RECEIPT_VERIFIED', 'DistributionTransaction', posTx._id, {
-        receiptNo: rawReceipt,
-        source: 'pos'
-      });
-
-      return successResponse(res, {
-        valid: true,
-        source: 'pos',
-        receiptNumber: posTx.receiptNo,
-        issuedAt: posTx.collectedAt,
-        period: posTx.cycleId?.month || '',
-        status: posTx.status,
-        totalCash: posTx.totalCash,
-        office: posTx.kebeleId ? {
-          name: posTx.kebeleId.name,
-          nameAm: posTx.kebeleId.nameAm,
-          code: posTx.kebeleId.code
-        } : null,
-        storeName: posTx.storeId?.name || '',
-        beneficiary: {
-          headName: posTx.headName,
-          idNumber: posTx.faydaId,
-          rationCardId: posTx.rationCardId,
-          familySize: posTx.familySize
-        },
-        collectedBy: posTx.collectedBy || null,
-        items: (posTx.items || []).map(item => ({
-          goodsName: item.goodsName,
-          goodsNameAm: item.goodsNameAm,
-          quantity: item.quantity,
-          unit: item.unit,
-          unitPrice: item.unitPrice,
-          subtotal: item.subtotal
-        })),
-        issuer: posTx.storekeeperId ? {
-          name: posTx.storekeeperId.fullName,
-          username: posTx.storekeeperId.username
-        } : null
-      }, 'Official POS receipt verified successfully');
+    const allowed = await canAccessLocation(req.user, distribution.kebeleId?._id || distribution.kebeleId);
+    if (!allowed) {
+      return errorResponse(res, 'Access denied for this receipt verification', 403);
     }
 
-    await logAudit(req, 'RECEIPT_VERIFY_NOT_FOUND', 'Distribution', null, { receiptNo: rawReceipt });
-    return successResponse(res, {
-      valid: false,
-      receiptNumber: rawReceipt,
-      message: `No official distribution receipt found matching "${rawReceipt}".`
-    }, 'Receipt not found');
+    return successResponse(
+      res,
+      {
+        valid: true,
+        receiptNo: distribution.receiptNo,
+        status: distribution.status,
+        issuedAt: distribution.distributedAt,
+        periodKey: distribution.periodKey,
+        kebele: distribution.kebeleId,
+        beneficiary: distribution.beneficiaryId,
+        collectorType: distribution.collectorType,
+        collectorName: distribution.collectorName,
+        collectorId: distribution.collectorId,
+        items: distribution.items,
+        totalCash: distribution.totalCash,
+        distributedBy: distribution.distributedBy
+      },
+      'Receipt verified in official ledger'
+    );
   } catch (err) {
     return errorResponse(res, 'Failed to verify receipt', 500);
   }
@@ -284,6 +244,8 @@ module.exports = {
   getDistributions,
   getDistributionById,
   recordDistribution,
+  requestReversal,
+  decideReversal,
   getDistributionReceipt,
-  verifyReceiptByNumber
+  verifyReceiptCode
 };

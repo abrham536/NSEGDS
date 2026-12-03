@@ -40,6 +40,8 @@ export const AdminProtectedRoute = ({ children }) => {
           return '/kebele';
         case 'STOREKEEPER':
         case 'store_manager':
+        case 'distributer':
+        case 'DISTRIBUTER':
           return '/store';
         default:
           return '/';

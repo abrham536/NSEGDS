@@ -8,15 +8,16 @@ const {
 } = require('./common');
 
 const USER_ROLES = [
+  'admin',
+  'zone_officer',
+  'woreda_officer',
+  'kebele_officer',
+  'distributer',
   'SYSTEM_ADMIN',
   'ZONE_EXPERT',
   'WOREDA_OFFICER',
   'KEBELE_OFFICER',
   'STOREKEEPER',
-  'admin',
-  'zone_officer',
-  'woreda_officer',
-  'kebele_officer',
   'store_manager'
 ];
 

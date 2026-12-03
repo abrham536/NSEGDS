@@ -10,8 +10,8 @@ router.use(authenticate);
 router.get('/', goodsController.getGoods);
 router.get('/:id', validate(getGoodByIdSchema), goodsController.getGoodById);
 
-// Admin-only catalog modifications
-router.post('/', requireRoles('admin'), validate(createGoodSchema), goodsController.createGood);
-router.put('/:id', requireRoles('admin'), validate(updateGoodSchema), goodsController.updateGood);
+// Zone Officer only catalog modifications (Section 4.2 & Permission Matrix)
+router.post('/', requireRoles('zone_officer'), validate(createGoodSchema), goodsController.createGood);
+router.put('/:id', requireRoles('zone_officer'), validate(updateGoodSchema), goodsController.updateGood);
 
 module.exports = router;

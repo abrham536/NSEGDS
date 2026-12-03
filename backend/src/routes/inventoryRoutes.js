@@ -10,21 +10,26 @@ const {
   receiveStockSchema,
   adjustStockSchema,
   writeOffStockSchema,
+  recordStockCountSchema,
   setStockLevelSchema
 } = require('../validators/inventoryValidators');
 
 router.use(authenticate);
 
-// Public inventory reading (scoped to office)
-router.get('/', validate(listInventorySchema), inventoryController.getInventory);
-router.get('/expiring', validate(expiringQuerySchema), inventoryController.getExpiringBatches);
-router.get('/movements', validate(movementsQuerySchema), inventoryController.getStockMovements);
-router.get('/levels', inventoryController.getStockLevels);
+// Operational inventory read endpoints (Admin excluded per Section 4.1)
+router.get('/', requireRoles('zone_officer', 'woreda_officer', 'kebele_officer', 'distributer'), validate(listInventorySchema), inventoryController.getInventory);
+router.get('/expiring', requireRoles('zone_officer', 'woreda_officer', 'kebele_officer', 'distributer'), validate(expiringQuerySchema), inventoryController.getExpiringBatches);
+router.get('/movements', requireRoles('zone_officer', 'woreda_officer', 'kebele_officer', 'distributer'), validate(movementsQuerySchema), inventoryController.getStockMovements);
+router.get('/levels', requireRoles('zone_officer', 'woreda_officer', 'kebele_officer', 'distributer'), inventoryController.getStockLevels);
+router.get('/stock-counts', requireRoles('zone_officer', 'woreda_officer', 'kebele_officer', 'distributer'), inventoryController.getStockCounts);
 
-// Store managers and admin can receive stock, adjust stock, or write off
-router.post('/receive', requireRoles('admin', 'store_manager'), validate(receiveStockSchema), inventoryController.receiveSupplierStock);
-router.post('/adjust', requireRoles('admin', 'store_manager'), validate(adjustStockSchema), inventoryController.adjustStock);
-router.post('/write-off', requireRoles('admin', 'store_manager'), validate(writeOffStockSchema), inventoryController.writeOffStock);
-router.post('/levels', requireRoles('admin', 'zone_officer'), validate(setStockLevelSchema), inventoryController.setStockLevel);
+// Only Distributer handles physical stock (Section 4.5, 5 & BR-05, BR-07, BR-19)
+router.post('/receive', requireRoles('distributer'), validate(receiveStockSchema), inventoryController.receiveSupplierStock);
+router.post('/adjust', requireRoles('distributer'), validate(adjustStockSchema), inventoryController.adjustStock);
+router.post('/write-off', requireRoles('distributer'), validate(writeOffStockSchema), inventoryController.writeOffStock);
+router.post('/stock-counts', requireRoles('distributer'), validate(recordStockCountSchema), inventoryController.recordStockCount);
+
+// Each office's Officer sets minimum stock levels for their own office (Section 5)
+router.post('/levels', requireRoles('zone_officer', 'woreda_officer', 'kebele_officer'), validate(setStockLevelSchema), inventoryController.setStockLevel);
 
 module.exports = router;

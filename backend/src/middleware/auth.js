@@ -33,6 +33,23 @@ const authenticate = async (req, res, next) => {
   }
 };
 
+const CANONICAL_ROLE_MAP = {
+  admin: 'admin',
+  system_admin: 'admin',
+  zone_officer: 'zone_officer',
+  zone_expert: 'zone_officer',
+  woreda_officer: 'woreda_officer',
+  kebele_officer: 'kebele_officer',
+  distributer: 'distributer',
+  storekeeper: 'distributer',
+  store_manager: 'distributer'
+};
+
+const normalizeRole = (role) => {
+  if (!role) return '';
+  return CANONICAL_ROLE_MAP[String(role).trim().toLowerCase()] || String(role).trim().toLowerCase();
+};
+
 const ROLE_ALIASES = {
   SYSTEM_ADMIN: ['SYSTEM_ADMIN', 'admin'],
   admin: ['SYSTEM_ADMIN', 'admin'],
@@ -42,8 +59,10 @@ const ROLE_ALIASES = {
   woreda_officer: ['WOREDA_OFFICER', 'woreda_officer'],
   KEBELE_OFFICER: ['KEBELE_OFFICER', 'kebele_officer'],
   kebele_officer: ['KEBELE_OFFICER', 'kebele_officer'],
-  STOREKEEPER: ['STOREKEEPER', 'store_manager'],
-  store_manager: ['STOREKEEPER', 'store_manager']
+  distributer: ['distributer', 'DISTRIBUTER', 'STOREKEEPER', 'store_manager'],
+  DISTRIBUTER: ['distributer', 'DISTRIBUTER', 'STOREKEEPER', 'store_manager'],
+  STOREKEEPER: ['distributer', 'DISTRIBUTER', 'STOREKEEPER', 'store_manager'],
+  store_manager: ['distributer', 'DISTRIBUTER', 'STOREKEEPER', 'store_manager']
 };
 
 const requireRoles = (...roles) => {
@@ -104,5 +123,6 @@ const requireLocationAccess = (locationParamName = 'locationId') => {
 module.exports = {
   authenticate,
   requireRoles,
-  requireLocationAccess
+  requireLocationAccess,
+  normalizeRole
 };

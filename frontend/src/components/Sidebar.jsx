@@ -10,14 +10,11 @@ import {
   Send,
   FileText,
   Bell,
-  ShieldCheck,
-  History,
   X,
   TrendingUp,
   Building2,
   UserCheck,
-  Store,
-  Printer
+  Store
 } from 'lucide-react';
 
 export const Sidebar = ({ isOpen = false, onClose = () => {} }) => {
@@ -27,6 +24,9 @@ export const Sidebar = ({ isOpen = false, onClose = () => {} }) => {
   const handleLinkClick = () => {
     if (onClose) onClose();
   };
+
+  const officeType = user?.location?.type || user?.locationId?.type || '';
+  const isKebeleDistributer = hasRole('distributer') && officeType === 'kebele';
 
   return (
     <aside className={`sidebar ${isOpen ? 'sidebar-open' : ''}`}>
@@ -64,100 +64,80 @@ export const Sidebar = ({ isOpen = false, onClose = () => {} }) => {
       </div>
 
       <nav className="sidebar-nav">
-        {/* General Dashboard */}
         <NavLink to="/" end className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`} onClick={handleLinkClick}>
           <LayoutDashboard size={18} />
-          <span>{t('nav.dashboard', 'Overview Dashboard')}</span>
+          <span>{t('nav.dashboard', 'Live Dashboard')}</span>
         </NavLink>
 
-        {/* ========================================================
-            ROLE-SPECIFIC ENTERPRISE MODULES (Section 4 Architecture)
-            ======================================================== */}
         <div style={{ margin: '0.9rem 0.5rem 0.25rem', fontSize: '0.72rem', fontWeight: 700, color: 'var(--text-muted)', letterSpacing: '0.05em' }}>
-          GOVERNANCE MODULES
+          WORKSTATIONS
         </div>
 
-        {/* 1. Zone Expert Module */}
-        {(hasRole('ZONE_EXPERT', 'zone_officer') || hasRole('SYSTEM_ADMIN', 'admin')) && (
+        {hasRole('zone_officer') && (
           <NavLink to="/zone" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`} onClick={handleLinkClick}>
             <TrendingUp size={18} color="#2563eb" />
-            <span>{t('nav.zoneExpert', 'Zone Trade Expert')}</span>
+            <span>{t('nav.zoneOfficer', 'Zone Officer')}</span>
           </NavLink>
         )}
 
-        {/* 2. Woreda Officer Module */}
-        {(hasRole('WOREDA_OFFICER', 'woreda_officer') || hasRole('ZONE_EXPERT', 'zone_officer') || hasRole('SYSTEM_ADMIN', 'admin')) && (
+        {hasRole('woreda_officer') && (
           <NavLink to="/woreda" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`} onClick={handleLinkClick}>
             <Building2 size={18} color="#d97706" />
-            <span>{t('nav.woredaOfficer', 'Woreda Trade Officer')}</span>
+            <span>{t('nav.woredaOfficer', 'Woreda Officer')}</span>
           </NavLink>
         )}
 
-        {/* 3. Kebele Officer Module */}
-        {(hasRole('KEBELE_OFFICER', 'kebele_officer') || hasRole('SYSTEM_ADMIN', 'admin')) && (
+        {hasRole('kebele_officer') && (
           <NavLink to="/kebele" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`} onClick={handleLinkClick}>
             <UserCheck size={18} color="#16a34a" />
-            <span>{t('nav.kebeleOfficer', 'Kebele Record Officer')}</span>
+            <span>{t('nav.kebeleOfficer', 'Kebele Officer')}</span>
           </NavLink>
         )}
 
-        {/* 4. Storekeeper POS Module */}
-        {(hasRole('STOREKEEPER', 'store_manager') || hasRole('SYSTEM_ADMIN', 'admin')) && (
+        {hasRole('distributer') && (
           <NavLink to="/store" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`} onClick={handleLinkClick}>
             <Store size={18} color="#9333ea" />
-            <span>{t('nav.storekeeper', 'Cooperative Store POS')}</span>
+            <span>{t('nav.distributer', 'Distributer Workstation')}</span>
           </NavLink>
         )}
 
-        {/* Core Operational Links */}
         <div style={{ margin: '0.9rem 0.5rem 0.25rem', fontSize: '0.72rem', fontWeight: 700, color: 'var(--text-muted)', letterSpacing: '0.05em' }}>
           OPERATIONS
         </div>
 
-        <NavLink to="/beneficiaries" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`} onClick={handleLinkClick}>
-          <Users size={18} />
-          <span>{t('nav.beneficiaries', 'Beneficiaries & Censuses')}</span>
-        </NavLink>
-
         <NavLink to="/inventory" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`} onClick={handleLinkClick}>
           <Package size={18} />
-          <span>{t('nav.inventory', 'Inventory & Stock')}</span>
+          <span>{t('nav.inventory', 'Inventory & Stock Counts')}</span>
         </NavLink>
 
         <NavLink to="/requests" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`} onClick={handleLinkClick}>
           <ArrowRightLeft size={18} />
-          <span>{t('nav.stockRequests', 'Stock Requests & Transfers')}</span>
+          <span>{t('nav.supplyOrders', 'Supply Orders')}</span>
         </NavLink>
 
-        <NavLink to="/distribution" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`} onClick={handleLinkClick}>
-          <Send size={18} />
-          <span>{t('nav.distribution', 'Distribution & Receipts')}</span>
-        </NavLink>
+        {!hasRole('distributer') || isKebeleDistributer ? (
+          <NavLink to="/beneficiaries" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`} onClick={handleLinkClick}>
+            <Users size={18} />
+            <span>{t('nav.beneficiaries', 'Households & Members')}</span>
+          </NavLink>
+        ) : null}
+
+        {(isKebeleDistributer || hasRole('kebele_officer', 'woreda_officer', 'zone_officer')) && (
+          <NavLink to="/distribution" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`} onClick={handleLinkClick}>
+            <Send size={18} />
+            <span>{t('nav.distribution', 'Distribution & Reversals')}</span>
+          </NavLink>
+        )}
 
         <NavLink to="/reports" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`} onClick={handleLinkClick}>
           <FileText size={18} />
-          <span>{t('nav.reports', 'Reports & Reconciliation')}</span>
+          <span>{t('nav.reports', 'Reports')}</span>
         </NavLink>
 
         <NavLink to="/alerts" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`} onClick={handleLinkClick}>
           <Bell size={18} />
-          <span>{t('nav.alerts', 'Alerts & Warnings')}</span>
+          <span>{t('nav.alerts', 'Alerts & Notifications')}</span>
         </NavLink>
-
-        {/* Administrator Quick Bridge (Only visible if Admin is reviewing operations) */}
-        {(user?.role === 'SYSTEM_ADMIN' || user?.role === 'admin') && (
-          <div style={{ marginTop: 'auto', paddingTop: '1rem', borderTop: '1px solid var(--border)' }}>
-            <NavLink
-              to="/admin"
-              className="nav-link"
-              onClick={handleLinkClick}
-              style={{ background: 'rgba(15, 23, 42, 0.05)', color: '#0f172a', fontWeight: 600, border: '1px solid var(--border)' }}
-            >
-              <ShieldCheck size={18} color="#0284c7" />
-              <span>Switch to Admin Console</span>
-            </NavLink>
-          </div>
-        )}
       </nav>
     </aside>
   );
