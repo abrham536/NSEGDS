@@ -11,7 +11,9 @@ const {
   adjustStockSchema,
   writeOffStockSchema,
   recordStockCountSchema,
-  setStockLevelSchema
+  setStockLevelSchema,
+  listAdjustmentRequestsSchema,
+  decideAdjustmentRequestSchema
 } = require('../validators/inventoryValidators');
 
 router.use(authenticate);
@@ -28,6 +30,10 @@ router.post('/receive', requireRoles('distributer'), validate(receiveStockSchema
 router.post('/adjust', requireRoles('distributer'), validate(adjustStockSchema), inventoryController.adjustStock);
 router.post('/write-off', requireRoles('distributer'), validate(writeOffStockSchema), inventoryController.writeOffStock);
 router.post('/stock-counts', requireRoles('distributer'), validate(recordStockCountSchema), inventoryController.recordStockCount);
+
+// Stock adjustment & write-off approval requests
+router.get('/adjustment-requests', requireRoles('zone_officer', 'woreda_officer', 'kebele_officer', 'distributer'), validate(listAdjustmentRequestsSchema), inventoryController.getAdjustmentRequests);
+router.post('/adjustment-requests/:id/decide', requireRoles('zone_officer', 'woreda_officer', 'kebele_officer'), validate(decideAdjustmentRequestSchema), inventoryController.decideAdjustmentRequest);
 
 // Each office's Officer sets minimum stock levels for their own office (Section 5)
 router.post('/levels', requireRoles('zone_officer', 'woreda_officer', 'kebele_officer'), validate(setStockLevelSchema), inventoryController.setStockLevel);

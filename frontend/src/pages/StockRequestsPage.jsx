@@ -335,12 +335,13 @@ export const StockRequestsPage = () => {
     if (!order) return false;
     const toId = (order.toLocationId?._id || order.toLocationId || '').toString();
     const decidedById = (order.decidedBy?._id || order.decidedBy || '').toString();
+    const decidedByInactive = Boolean(order.decidedBy?.status && order.decidedBy.status !== 'active');
     return (
       hasRole('zone_officer', 'woreda_officer') &&
       Boolean(userLocationId) &&
       toId === userLocationId.toString() &&
       Boolean(currentUserId) &&
-      decidedById === currentUserId
+      (decidedById === currentUserId || decidedByInactive)
     );
   };
 
@@ -525,6 +526,7 @@ export const StockRequestsPage = () => {
               <h3>Submit Supply Order to Parent Office</h3>
               <button className="btn btn-secondary btn-sm" onClick={() => setShowCreateModal(false)}><X size={16} /></button>
             </div>
+            {errorMsg && <div className="alert-banner alert-danger" style={{ marginBottom: '1rem' }}>{errorMsg}</div>}
             <form onSubmit={handleCreateOrder}>
               {orderItems.map((item, idx) => (
                 <div key={idx} style={{ display: 'grid', gridTemplateColumns: '1fr 130px auto', gap: '0.5rem', marginBottom: '0.65rem' }}>
@@ -588,6 +590,7 @@ export const StockRequestsPage = () => {
               <h3>Review Order {selectedOrder.orderNo} ({selectedOrder.fromLocationId?.name})</h3>
               <button className="btn btn-secondary btn-sm" onClick={() => setShowDecideModal(false)}><X size={16} /></button>
             </div>
+            {errorMsg && <div className="alert-banner alert-danger" style={{ marginBottom: '1rem' }}>{errorMsg}</div>}
             <form onSubmit={handleDecideOrder}>
               <div style={{ display: 'flex', gap: '0.75rem', marginBottom: '1rem' }}>
                 <label style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontWeight: 600 }}>
@@ -662,6 +665,7 @@ export const StockRequestsPage = () => {
               <h3>FEFO Dispatch Preview — {selectedOrder.orderNo}</h3>
               <button className="btn btn-secondary btn-sm" onClick={() => setShowDispatchModal(false)}><X size={16} /></button>
             </div>
+            {errorMsg && <div className="alert-banner alert-danger" style={{ marginBottom: '1rem' }}>{errorMsg}</div>}
             <form onSubmit={handleConfirmDispatch}>
               <p style={{ fontSize: '0.84rem', color: 'var(--text-muted)', marginBottom: '1rem' }}>
                 Batches are automatically selected earliest-expiry-first (BR-06). Confirming deducts stock from your office store and generates a sequential Transfer Note Number atomically.
@@ -704,6 +708,7 @@ export const StockRequestsPage = () => {
               <h3>Confirm Receipt — {selectedOrder.orderNo}</h3>
               <button className="btn btn-secondary btn-sm" onClick={() => setShowReceiveModal(false)}><X size={16} /></button>
             </div>
+            {errorMsg && <div className="alert-banner alert-danger" style={{ marginBottom: '1rem' }}>{errorMsg}</div>}
             <form onSubmit={handleConfirmReceipt}>
               <p style={{ fontSize: '0.84rem', color: 'var(--text-muted)', marginBottom: '0.75rem' }}>
                 Enter the Transfer Note Number from the dispatched shipment and the actual quantities arrived. Stock is added to your office only upon confirmation.
@@ -868,6 +873,7 @@ export const StockRequestsPage = () => {
               <h3>Acknowledge Shortage — {selectedOrder.orderNo}</h3>
               <button className="btn btn-secondary btn-sm" onClick={() => setShowAcknowledgeModal(false)}><X size={16} /></button>
             </div>
+            {errorMsg && <div className="alert-banner alert-danger" style={{ marginBottom: '1rem' }}>{errorMsg}</div>}
             <form onSubmit={handleAcknowledgeShortage}>
               <div style={{ fontSize: '0.84rem', padding: '0.75rem', background: '#f8fafc', borderRadius: '8px', marginBottom: '1rem' }}>
                 <div><strong>Transfer Note:</strong> <code>{selectedOrder.transfer_note_number || 'N/A'}</code></div>

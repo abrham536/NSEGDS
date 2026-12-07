@@ -6,6 +6,7 @@ const Inventory = require('./Inventory');
 const StockLevel = require('./StockLevel');
 const StockMovement = require('./StockMovement');
 const StockCount = require('./StockCount');
+const StockAdjustmentRequest = require('./StockAdjustmentRequest');
 const SupplyOrder = require('./SupplyOrder');
 const Beneficiary = require('./Beneficiary');
 const QuotaRule = require('./QuotaRule');
@@ -15,7 +16,6 @@ const Notification = require('./Notification');
 const AuditLog = require('./AuditLog');
 const Counter = require('./Counter');
 const Setting = require('./Setting');
-const GotSchedule = require('./GotSchedule');
 
 module.exports = {
   Location,
@@ -25,6 +25,7 @@ module.exports = {
   StockLevel,
   StockMovement,
   StockCount,
+  StockAdjustmentRequest,
   SupplyOrder,
   Beneficiary,
   QuotaRule,
@@ -33,6 +34,5 @@ module.exports = {
   Notification,
   AuditLog,
   Counter,
-  Setting,
-  GotSchedule
+  Setting
 };

@@ -2,12 +2,24 @@ const Inventory = require('../models/Inventory');
 const StockMovement = require('../models/StockMovement');
 const StockLevel = require('../models/StockLevel');
 const StockCount = require('../models/StockCount');
+const StockAdjustmentRequest = require('../models/StockAdjustmentRequest');
 const Goods = require('../models/Goods');
 const inventoryService = require('../services/inventoryService');
 const { successResponse, errorResponse } = require('../utils/response');
-const { getAccessibleLocationIds } = require('../utils/locationScope');
+const { getAccessibleLocationIds, resolveScopedLocationFilter } = require('../utils/locationScope');
 const { logAudit } = require('../middleware/audit');
 const { notifyUsers } = require('../utils/notify');
+const { normalizeRole } = require('../middleware/auth');
+
+const populateAdjustmentRequest = (query) =>
+  query
+    .populate('officeId', 'name nameAm code type')
+    .populate('goodsId', 'name nameAm unit category')
+    .populate('inventoryBatchId', 'batchNumber quantity expiryDate status')
+    .populate('requestedBy', 'fullName username role')
+    .populate('decidedBy', 'fullName username role')
+    .populate('stockMovementId', 'type quantityChange balanceAfter createdAt')
+    .populate('stockCountId', 'bookQuantity countedQuantity difference variancePercentage');
 
 const getUserLocationId = (user) => {
   if (!user || !user.locationId) return null;
@@ -125,6 +137,10 @@ const receiveSupplierStock = async (req, res) => {
 
 const adjustStock = async (req, res) => {
   try {
+    if (normalizeRole(req.user?.role) !== 'distributer') {
+      return errorResponse(res, 'Only a Distributer can request or perform stock adjustments', 403);
+    }
+
     const userLocId = getUserLocationId(req.user);
     const locationId = req.body.locationId || userLocId;
     if (!userLocId || locationId.toString() !== userLocId) {
@@ -137,7 +153,7 @@ const adjustStock = async (req, res) => {
       return errorResponse(res, 'Quantity cannot be negative', 400);
     }
 
-    const updated = await inventoryService.adjustStock({
+    const result = await inventoryService.adjustStock({
       locationId,
       goodsId,
       batchNumber,
@@ -147,48 +163,177 @@ const adjustStock = async (req, res) => {
       stockCountId: stockCountId || null
     });
 
-    await logAudit(req, 'STOCK_ADJUSTMENT', 'Inventory', updated._id, {
+    if (result.pendingApproval) {
+      await logAudit(req, 'STOCK_ADJUSTMENT_REQUEST', 'StockAdjustmentRequest', result.request._id, {
+        officeId: locationId,
+        goodsId,
+        batchNumber,
+        quantityChange: result.request.quantityChange,
+        type: result.request.type,
+        reason: result.request.reason,
+        stockCountId: stockCountId || null
+      });
+
+      const populatedReq = await populateAdjustmentRequest(
+        StockAdjustmentRequest.findById(result.request._id)
+      );
+      return successResponse(
+        res,
+        { pendingApproval: true, request: populatedReq },
+        'Reduction exceeds approval threshold and was submitted to your office Officer for approval',
+        202
+      );
+    }
+
+    await logAudit(req, 'STOCK_ADJUSTMENT', 'Inventory', result.batch._id, {
       locationId,
       goodsId,
       batchNumber,
       newQuantity: parsedNewQty,
+      quantityChange: result.movement?.quantityChange,
       reason,
       stockCountId: stockCountId || null
     });
 
-    return successResponse(res, updated, 'Stock adjusted successfully');
+    return successResponse(res, result.batch, 'Stock adjusted successfully');
   } catch (err) {
-    return errorResponse(res, err.message || 'Failed to adjust stock', 400);
+    return errorResponse(res, err.message || 'Failed to adjust stock', err.statusCode || 400);
   }
 };
 
 const writeOffStock = async (req, res) => {
   try {
+    if (normalizeRole(req.user?.role) !== 'distributer') {
+      return errorResponse(res, 'Only a Distributer can request or perform stock write-offs', 403);
+    }
+
     const userLocId = getUserLocationId(req.user);
     const locationId = req.body.locationId || userLocId;
     if (!userLocId || locationId.toString() !== userLocId) {
       return errorResponse(res, 'You can only write off stock at your own office', 403);
     }
 
-    const { goodsId, batchNumber, reason } = req.body;
-    const updated = await inventoryService.writeOffStock({
+    const { goodsId, batchNumber, quantity, reason } = req.body;
+    const result = await inventoryService.writeOffStock({
       locationId,
       goodsId,
       batchNumber,
+      quantity,
       reason,
       userId: req.user._id
     });
 
-    await logAudit(req, 'STOCK_WRITE_OFF', 'Inventory', updated._id, {
+    if (result.pendingApproval) {
+      await logAudit(req, 'STOCK_ADJUSTMENT_REQUEST', 'StockAdjustmentRequest', result.request._id, {
+        officeId: locationId,
+        goodsId,
+        batchNumber,
+        quantityChange: result.request.quantityChange,
+        type: result.request.type,
+        reason: result.request.reason
+      });
+
+      const populatedReq = await populateAdjustmentRequest(
+        StockAdjustmentRequest.findById(result.request._id)
+      );
+      return successResponse(
+        res,
+        { pendingApproval: true, request: populatedReq },
+        'Write-off exceeds approval threshold and was submitted to your office Officer for approval',
+        202
+      );
+    }
+
+    await logAudit(req, 'STOCK_WRITE_OFF', 'Inventory', result.batch._id, {
       locationId,
       goodsId,
       batchNumber,
+      quantityChange: result.movement?.quantityChange,
       reason
     });
 
-    return successResponse(res, updated, 'Stock written off successfully');
+    return successResponse(res, result.batch, 'Stock written off successfully');
   } catch (err) {
-    return errorResponse(res, err.message || 'Failed to write off stock', 400);
+    return errorResponse(res, err.message || 'Failed to write off stock', err.statusCode || 400);
+  }
+};
+
+const getAdjustmentRequests = async (req, res) => {
+  try {
+    const userLocId = getUserLocationId(req.user);
+    if (!userLocId) {
+      return errorResponse(res, 'Office location is required to view adjustment requests', 403);
+    }
+
+    const status = req.query.status || 'pending';
+    const filter = { officeId: userLocId };
+    if (status !== 'all') {
+      filter.status = status;
+    }
+
+    const requests = await populateAdjustmentRequest(
+      StockAdjustmentRequest.find(filter).sort({ createdAt: -1 }).limit(100)
+    );
+
+    return successResponse(res, requests, 'Stock adjustment requests retrieved');
+  } catch (err) {
+    return errorResponse(res, 'Failed to fetch stock adjustment requests', 500);
+  }
+};
+
+const decideAdjustmentRequest = async (req, res) => {
+  try {
+    const callerRole = normalizeRole(req.user?.role);
+    if (!['zone_officer', 'woreda_officer', 'kebele_officer'].includes(callerRole)) {
+      return errorResponse(
+        res,
+        'Only an Officer of the same office can approve or reject stock adjustment requests',
+        403
+      );
+    }
+
+    const userLocId = getUserLocationId(req.user);
+    if (!userLocId) {
+      return errorResponse(res, 'Office assignment is required to decide adjustment requests', 403);
+    }
+
+    const { decision, decisionReason } = req.body;
+    const result = await inventoryService.decideStockAdjustmentRequest({
+      requestId: req.params.id,
+      decision,
+      decisionReason,
+      officerUserId: req.user._id,
+      officerLocationId: userLocId
+    });
+
+    const auditAction = decision === 'approve' ? 'STOCK_ADJUSTMENT_APPROVE' : 'STOCK_ADJUSTMENT_REJECT';
+    await logAudit(req, auditAction, 'StockAdjustmentRequest', result.request._id, {
+      officeId: result.request.officeId,
+      goodsId: result.request.goodsId,
+      type: result.request.type,
+      quantityChange: result.request.quantityChange,
+      decision,
+      decisionReason: result.request.decisionReason,
+      stockMovementId: result.request.stockMovementId,
+      stockCountId: result.request.stockCountId
+    });
+
+    const populated = await populateAdjustmentRequest(
+      StockAdjustmentRequest.findById(result.request._id)
+    );
+    return successResponse(
+      res,
+      {
+        request: populated,
+        movement: result.movement,
+        batch: result.batch
+      },
+      decision === 'approve'
+        ? 'Stock adjustment request approved and applied to ledger'
+        : 'Stock adjustment request rejected'
+    );
+  } catch (err) {
+    return errorResponse(res, err.message || 'Failed to decide adjustment request', err.statusCode || 400);
   }
 };
 
@@ -276,12 +421,11 @@ const getExpiringBatches = async (req, res) => {
       expiryDate: { $lte: targetDate, $gt: new Date() }
     };
 
-    const accessible = await getAccessibleLocationIds(req.user);
-    if (req.query.locationId) {
-      filter.locationId = req.query.locationId;
-    } else if (accessible) {
-      filter.locationId = { $in: accessible };
+    const scope = await resolveScopedLocationFilter(req.user, req.query.locationId);
+    if (!scope.authorized) {
+      return errorResponse(res, 'Access denied for this office expiring batches', 403);
     }
+    if (scope.filterValue) filter.locationId = scope.filterValue;
 
     const expiring = await Inventory.find(filter)
       .populate('locationId', 'name nameAm code type')
@@ -299,12 +443,11 @@ const getStockMovements = async (req, res) => {
     const { locationId, goodsId, type, startDate, endDate } = req.query;
     const filter = {};
 
-    const accessible = await getAccessibleLocationIds(req.user);
-    if (locationId) {
-      filter.locationId = locationId;
-    } else if (accessible) {
-      filter.locationId = { $in: accessible };
+    const scope = await resolveScopedLocationFilter(req.user, locationId);
+    if (!scope.authorized) {
+      return errorResponse(res, 'Access denied for this office stock movements', 403);
     }
+    if (scope.filterValue) filter.locationId = scope.filterValue;
 
     if (goodsId) filter.goodsId = goodsId;
     if (type) filter.type = type;
@@ -332,13 +475,11 @@ const getStockLevels = async (req, res) => {
   try {
     const { locationId } = req.query;
     const filter = {};
-    const accessible = await getAccessibleLocationIds(req.user);
-
-    if (locationId) {
-      filter.locationId = locationId;
-    } else if (accessible) {
-      filter.locationId = { $in: accessible };
+    const scope = await resolveScopedLocationFilter(req.user, locationId);
+    if (!scope.authorized) {
+      return errorResponse(res, 'Access denied for this office stock thresholds', 403);
     }
+    if (scope.filterValue) filter.locationId = scope.filterValue;
 
     const levels = await StockLevel.find(filter)
       .populate('locationId', 'name code type')
@@ -385,6 +526,8 @@ module.exports = {
   receiveSupplierStock,
   adjustStock,
   writeOffStock,
+  getAdjustmentRequests,
+  decideAdjustmentRequest,
   recordStockCount,
   getStockCounts,
   getExpiringBatches,

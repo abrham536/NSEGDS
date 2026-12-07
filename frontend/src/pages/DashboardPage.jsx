@@ -238,6 +238,21 @@ export const DashboardPage = () => {
             {metrics?.activeAlertsCount || 0} active unread alerts
           </div>
         </Link>
+
+        {metrics?.monthlyAdjustmentsAndWriteOffs && (
+          <Link to="/inventory" className="card card-interactive" style={{ textDecoration: 'none' }}>
+            <div className="card-title" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <span>Adjustments &amp; Write-Offs</span>
+              <AlertTriangle size={16} color="#7c3aed" />
+            </div>
+            <div className="card-value">
+              {metrics.monthlyAdjustmentsAndWriteOffs.totalCount}
+            </div>
+            <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginTop: '0.35rem' }}>
+              Qty: {metrics.monthlyAdjustmentsAndWriteOffs.totalQuantity} ({metrics.monthlyAdjustmentsAndWriteOffs.adjustmentsCount} adj • {metrics.monthlyAdjustmentsAndWriteOffs.writeOffsCount} write-off • {metrics.pendingAdjustmentRequestsCount || 0} pending)
+            </div>
+          </Link>
+        )}
       </div>
 
       {/* Analytics Charts Grid */}

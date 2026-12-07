@@ -3,7 +3,9 @@ const SupplyOrder = require('../models/SupplyOrder');
 const Location = require('../models/Location');
 const Inventory = require('../models/Inventory');
 const Counter = require('../models/Counter');
+const User = require('../models/User');
 const inventoryService = require('./inventoryService');
+const { normalizeRole } = require('../middleware/auth');
 const { notifyUsers } = require('../utils/notify');
 
 const generateOrderNo = async (session = null) => {
@@ -487,6 +489,7 @@ const confirmReceipt = async ({
 
 /**
  * Approving Officer acknowledges a shortage (accepted | under_investigation) with required reason (>=10 chars).
+ * If the original decidedBy officer is inactive, any other active officer of the same toLocationId may acknowledge.
  * Notifies receiver Distributer and requester Officer.
  */
 const acknowledgeShortage = async ({ orderId, shortage_status, shortage_reason, userId }) => {
@@ -497,11 +500,44 @@ const acknowledgeShortage = async ({ orderId, shortage_status, shortage_reason, 
   if (order.status !== 'received_with_shortage') {
     throw new Error(`Shortage acknowledgement is only allowed for orders with status 'received_with_shortage' (current: '${order.status}')`);
   }
-  if (!order.decidedBy || order.decidedBy.toString() !== userId.toString()) {
+  if (!order.decidedBy) {
     const err = new Error('Only the approving Officer of this supply order may acknowledge its shortage');
     err.statusCode = 403;
     throw err;
   }
+
+  let originalOfficerInactive = false;
+  const originalDecidedBy = order.decidedBy;
+
+  if (order.decidedBy.toString() !== userId.toString()) {
+    const [originalOfficer, actingOfficer] = await Promise.all([
+      User.findById(order.decidedBy).select('status').lean(),
+      User.findById(userId).select('role locationId status').lean()
+    ]);
+
+    if (originalOfficer && originalOfficer.status === 'active') {
+      const err = new Error('Only the approving Officer of this supply order may acknowledge its shortage');
+      err.statusCode = 403;
+      throw err;
+    }
+
+    const actingRole = normalizeRole(actingOfficer?.role);
+    const actingLocId = actingOfficer?.locationId ? actingOfficer.locationId.toString() : null;
+    if (
+      !actingOfficer ||
+      actingOfficer.status !== 'active' ||
+      !['zone_officer', 'woreda_officer'].includes(actingRole) ||
+      !actingLocId ||
+      actingLocId !== order.toLocationId.toString()
+    ) {
+      const err = new Error('Only an active Officer of the supplying office may acknowledge this shortage');
+      err.statusCode = 403;
+      throw err;
+    }
+
+    originalOfficerInactive = true;
+  }
+
   if (!['accepted', 'under_investigation'].includes(shortage_status)) {
     throw new Error('Shortage status must be accepted or under_investigation');
   }
@@ -543,7 +579,7 @@ const acknowledgeShortage = async ({ orderId, shortage_status, shortage_reason, 
     })
   ]);
 
-  return { order, previousStatus };
+  return { order, previousStatus, originalOfficerInactive, originalDecidedBy };
 };
 
 module.exports = {

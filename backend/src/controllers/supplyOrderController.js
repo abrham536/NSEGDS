@@ -16,7 +16,7 @@ const populateOrder = (query) =>
     .populate('toLocationId', 'name nameAm code type')
     .populate('items.goodsId', 'name nameAm unit category')
     .populate('requestedBy', 'fullName username role')
-    .populate('decidedBy', 'fullName username role')
+    .populate('decidedBy', 'fullName username role status')
     .populate('dispatchedBy', 'fullName username role')
     .populate('receivedBy', 'fullName username role')
     .populate('shortageAcknowledgedBy', 'fullName username role');
@@ -288,24 +288,23 @@ const acknowledgeSupplyOrderShortage = async (req, res) => {
       return errorResponse(res, 'Only the approving Officer of this supply order may acknowledge its shortage', 403);
     }
 
-    if (!existing.decidedBy || existing.decidedBy.toString() !== req.user._id.toString()) {
-      return errorResponse(res, 'Only the approving Officer of this supply order may acknowledge its shortage', 403);
-    }
-
     const { shortage_status, shortage_reason } = req.body;
-    const { order, previousStatus } = await supplyOrderService.acknowledgeShortage({
-      orderId: req.params.id,
-      shortage_status,
-      shortage_reason,
-      userId: req.user._id
-    });
+    const { order, previousStatus, originalOfficerInactive, originalDecidedBy } =
+      await supplyOrderService.acknowledgeShortage({
+        orderId: req.params.id,
+        shortage_status,
+        shortage_reason,
+        userId: req.user._id
+      });
 
     await logAudit(req, 'SUPPLY_ORDER_SHORTAGE_ACK', 'SupplyOrder', order._id, {
       orderNo: order.orderNo,
       transfer_note_number: order.transfer_note_number,
       previous_shortage_status: previousStatus,
       shortage_status: order.shortage_status,
-      shortage_reason: order.shortage_reason
+      shortage_reason: order.shortage_reason,
+      originalOfficerInactive: Boolean(originalOfficerInactive),
+      ...(originalOfficerInactive ? { originalDecidedBy } : {})
     });
 
     const populated = await populateOrder(SupplyOrder.findById(order._id));

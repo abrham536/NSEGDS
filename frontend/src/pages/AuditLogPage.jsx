@@ -63,6 +63,10 @@ export const AuditLogPage = () => {
           <option value="BENEFICIARY_VERIFY">Beneficiary Verifications</option>
           <option value="STOCK_RECEIVE">Stock Receipts</option>
           <option value="STOCK_ADJUSTMENT">Stock Adjustments</option>
+          <option value="STOCK_WRITE_OFF">Stock Write-Offs</option>
+          <option value="STOCK_ADJUSTMENT_REQUEST">Adjustment/Write-Off Requests</option>
+          <option value="STOCK_ADJUSTMENT_APPROVE">Adjustment/Write-Off Approvals</option>
+          <option value="STOCK_ADJUSTMENT_REJECT">Adjustment/Write-Off Rejections</option>
           <option value="STOCK_TRANSFER_DISPATCH">Transfer Dispatches</option>
           <option value="STOCK_TRANSFER_RECEIVE">Transfer Confirmations</option>
           <option value="SUPPLY_ORDER_DISPATCH">Supply Order Dispatches</option>

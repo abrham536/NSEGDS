@@ -412,6 +412,7 @@ a {
 }
 
 /* Page Header Banners & Action Toolbars */
+.page-header,
 .page-header-banner {
   display: flex;
   justify-content: space-between;
@@ -419,6 +420,73 @@ a {
   gap: 1rem;
   margin-bottom: 1.25rem;
   flex-wrap: wrap;
+}
+
+/* Alert Banners (Matches BeneficiariesPage green/red feedback) */
+.alert-banner {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  padding: 0.8rem 1rem;
+  border-radius: 8px;
+  font-size: 0.88rem;
+  font-weight: 500;
+  border: 1px solid transparent;
+  line-height: 1.4;
+}
+
+.alert-success {
+  background: #dcfce7;
+  color: #15803d;
+  border-color: #86efac;
+}
+
+.alert-danger {
+  background: #fee2e2;
+  color: #b91c1c;
+  border-color: #fca5a5;
+}
+
+.alert-warning {
+  background: #fef3c7;
+  color: #b45309;
+  border-color: #fcd34d;
+}
+
+/* Tabs */
+.tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 0.65rem;
+}
+
+.tab-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.5rem 0.9rem;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-muted);
+  font-size: 0.85rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.tab-btn:hover {
+  background: #f1f5f9;
+  color: var(--text-main);
+}
+
+.tab-btn.active {
+  background: var(--primary);
+  color: #ffffff;
+  border-color: var(--primary);
+  box-shadow: 0 2px 6px rgba(30, 58, 138, 0.2);
 }
 
 .banner-actions {
@@ -555,6 +623,7 @@ tr:hover td {
 /* =========================================
    Modals
    ========================================= */
+.modal-overlay,
 .modal-backdrop {
   position: fixed;
   inset: 0;
@@ -568,6 +637,7 @@ tr:hover td {
   -webkit-backdrop-filter: blur(2px);
 }
 
+.modal-card,
 .modal-content {
   background: white;
   border-radius: 10px;
@@ -577,6 +647,23 @@ tr:hover td {
   box-shadow: 0 20px 25px -5px rgba(0,0,0,0.15);
   max-height: 90vh;
   overflow-y: auto;
+}
+
+.modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+  padding-bottom: 0.75rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.modal-header h3 {
+  font-size: 1.08rem;
+  font-weight: 700;
+  color: var(--text-main);
+  margin: 0;
 }
 
 /* =========================================
@@ -679,6 +766,7 @@ tr:hover td {
     display: none !important; /* Hide location text to save header space */
   }
 
+  .page-header,
   .page-header-banner,
   div[style*="justify-content: space-between"],
   div[style*="justifyContent: 'space-between'"] {
@@ -720,6 +808,7 @@ tr:hover td {
     min-width: 100% !important;
   }
 
+  .modal-card,
   .modal-content {
     padding: 1.25rem 1rem;
   }

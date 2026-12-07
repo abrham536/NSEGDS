@@ -5,6 +5,7 @@ const { connectDB } = require('./config/database');
 const { runAlertScans } = require('./jobs/alertJob');
 const User = require('./models/User');
 const seedData = require('./config/seed');
+const inventoryService = require('./services/inventoryService');
 
 const PORT = process.env.PORT || 5000;
 
@@ -18,6 +19,9 @@ const startServer = async () => {
       console.log('No existing users detected. Auto-populating initial administrative seeds...');
       await seedData({ shouldConnect: false, shouldDisconnect: false });
     }
+
+    // Backfill originalQuantity for pre-existing Inventory batches from their first StockMovement
+    await inventoryService.backfillMissingOriginalQuantities();
 
     // Schedule daily alert scan job (00:00 daily per UC-09)
     cron.schedule('0 0 * * *', () => {

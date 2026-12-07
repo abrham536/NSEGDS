@@ -122,15 +122,11 @@ const beneficiarySchema = new mongoose.Schema(
     },
     faydaId: {
       type: String,
-      unique: true,
-      sparse: true,
       trim: true,
       uppercase: true
     },
     normalizedId: {
       type: String,
-      unique: true,
-      sparse: true,
       trim: true,
       uppercase: true
     },
@@ -158,7 +154,6 @@ const beneficiarySchema = new mongoose.Schema(
     idNumber: {
       type: String,
       required: [true, 'National or Kebele ID number is required'],
-      unique: true,
       trim: true,
       uppercase: true
     },
@@ -186,6 +181,11 @@ const beneficiarySchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Location',
       required: true
+    },
+    issuingKebeleId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Location',
+      default: null
     },
     woredaId: {
       type: mongoose.Schema.Types.ObjectId,
@@ -254,9 +254,37 @@ beneficiarySchema.pre('save', function (next) {
   if (primary) {
     this.normalizedId = String(primary).replace(/[^A-Z0-9]/gi, '').toUpperCase();
   }
+  if (!this.issuingKebeleId && this.kebeleId) {
+    this.issuingKebeleId = this.kebeleId;
+  }
   next();
 });
 
+beneficiarySchema.index(
+  { faydaId: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { idType: 'fayda', faydaId: { $type: 'string' } }
+  }
+);
+beneficiarySchema.index(
+  { normalizedId: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { idType: 'fayda', normalizedId: { $type: 'string' } }
+  }
+);
+beneficiarySchema.index(
+  { idType: 1, normalizedId: 1, issuingKebeleId: 1 },
+  {
+    unique: true,
+    partialFilterExpression: {
+      idType: 'kebele',
+      normalizedId: { $type: 'string' },
+      issuingKebeleId: { $type: 'objectId' }
+    }
+  }
+);
 beneficiarySchema.index({ 'familyMembers.faydaOrBirthId': 1 }, { sparse: true });
 beneficiarySchema.index({ kebeleId: 1, headName: 1, phone: 1 });
 beneficiarySchema.index({ headName: 1, phone: 1 });

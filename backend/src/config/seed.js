@@ -10,6 +10,7 @@ const StockLevel = require('../models/StockLevel');
 const Inventory = require('../models/Inventory');
 const StockMovement = require('../models/StockMovement');
 const StockCount = require('../models/StockCount');
+const StockAdjustmentRequest = require('../models/StockAdjustmentRequest');
 const SupplyOrder = require('../models/SupplyOrder');
 const Beneficiary = require('../models/Beneficiary');
 const Distribution = require('../models/Distribution');
@@ -49,8 +50,8 @@ const WOREDA_DEMOGRAPHICS = {
   'NSZ-W28': { population: 95000, householdCount: 22000 }
 };
 
-const totalZonePopulation = Object.values(WOREDA_DEMOGRAPHICS).reduce((acc, curr) => acc + curr.population, 0);
-const totalZoneHouseholds = Object.values(WOREDA_DEMOGRAPHICS).reduce((acc, curr) => acc + curr.householdCount, 0);
+const SINGLE_WOREDA = NORTH_SHEWA_WOREDAS.find(w => w.woredaCode === 'NSZ-W01') || NORTH_SHEWA_WOREDAS[0];
+const SINGLE_WOREDA_DEMO = WOREDA_DEMOGRAPHICS[SINGLE_WOREDA.woredaCode] || { population: 185000, householdCount: 45000 };
 
 const seedData = async ({ shouldConnect = true, shouldDisconnect = true } = {}) => {
   try {
@@ -70,6 +71,7 @@ const seedData = async ({ shouldConnect = true, shouldDisconnect = true } = {}) 
       Inventory.deleteMany({}),
       StockMovement.deleteMany({}),
       StockCount.deleteMany({}),
+      StockAdjustmentRequest.deleteMany({}),
       SupplyOrder.deleteMany({}),
       Beneficiary.deleteMany({}),
       Distribution.deleteMany({}),
@@ -78,7 +80,7 @@ const seedData = async ({ shouldConnect = true, shouldDisconnect = true } = {}) 
       Counter.deleteMany({})
     ]);
 
-    // 1. Administrative Hierarchy (Zone -> Woredas -> Kebeles)
+    // 1. Administrative Hierarchy (Single-Scenario Starter: 1 Zone -> 1 Woreda -> 1 Kebele)
     const zone = await Location.create({
       name: 'North Shewa Zone Administration',
       nameAm: 'የሰሜን ሸዋ ዞን አስተዳደር',
@@ -86,64 +88,35 @@ const seedData = async ({ shouldConnect = true, shouldDisconnect = true } = {}) 
       type: 'zone',
       adminType: 'ZONE',
       parentId: null,
-      population: totalZonePopulation,
-      householdCount: totalZoneHouseholds
+      population: SINGLE_WOREDA_DEMO.population,
+      householdCount: SINGLE_WOREDA_DEMO.householdCount
     });
 
-    const woredas = await Location.create(
-      NORTH_SHEWA_WOREDAS.map(w => ({
-        name: w.nameEn,
-        nameAm: w.nameAm,
-        code: w.woredaCode,
-        woredaCode: w.woredaCode,
-        type: 'woreda',
-        adminType: w.type,
-        parentId: zone._id,
-        population: WOREDA_DEMOGRAPHICS[w.woredaCode]?.population || 80000,
-        householdCount: WOREDA_DEMOGRAPHICS[w.woredaCode]?.householdCount || 18000
-      }))
-    );
+    const debreBerhan = await Location.create({
+      name: SINGLE_WOREDA.nameEn,
+      nameAm: SINGLE_WOREDA.nameAm,
+      code: SINGLE_WOREDA.woredaCode,
+      woredaCode: SINGLE_WOREDA.woredaCode,
+      type: 'woreda',
+      adminType: SINGLE_WOREDA.type,
+      parentId: zone._id,
+      population: SINGLE_WOREDA_DEMO.population,
+      householdCount: SINGLE_WOREDA_DEMO.householdCount
+    });
 
-    const debreBerhan = woredas.find(w => w.code === 'NSZ-W01') || woredas[0];
     const initialBaso = INITIAL_KEBELES[0];
 
-    const kebeles = await Location.create([
-      {
-        name: initialBaso.nameEn,
-        nameAm: initialBaso.nameAm,
-        code: initialBaso.kebeleCode,
-        type: 'kebele',
-        adminType: 'KEBELE',
-        parentId: debreBerhan._id,
-        population: 18500,
-        householdCount: 4200,
-        gots: ['Got 01 (መሀል ሰፈር)', 'Got 02 (አባይ ማዶ)', 'Got 03 (ወይራ ሰፈር)', 'Got 04 (ብርሃን ሰፈር)']
-      },
-      {
-        name: 'Kebele 01 (Tegbared)',
-        nameAm: 'ቀበሌ 01 (ተግባረዕድ)',
-        code: 'NSZ-W01-K01',
-        type: 'kebele',
-        adminType: 'KEBELE',
-        parentId: debreBerhan._id,
-        population: 14200,
-        householdCount: 3400,
-        gots: ['Got 01 (ተግባረዕድ)', 'Got 02 (ገበያ ማዶ)']
-      },
-      {
-        name: 'Kebele 02',
-        nameAm: 'ቀበሌ 02',
-        code: 'NSZ-W01-K02',
-        type: 'kebele',
-        adminType: 'KEBELE',
-        parentId: debreBerhan._id,
-        population: 12800,
-        householdCount: 3100,
-        gots: ['Got 01 (መሀል ከተማ)', 'Got 02 (ሰላም ሰፈር)']
-      }
-    ]);
-
-    const basoKebele = kebeles[0];
+    const basoKebele = await Location.create({
+      name: initialBaso.nameEn,
+      nameAm: initialBaso.nameAm,
+      code: initialBaso.kebeleCode,
+      type: 'kebele',
+      adminType: 'KEBELE',
+      parentId: debreBerhan._id,
+      population: 18500,
+      householdCount: 4200,
+      gots: ['Got 01 (መሀል ሰፈር)', 'Got 02 (አባይ ማዶ)', 'Got 03 (ወይራ ሰፈር)', 'Got 04 (ብርሃን ሰፈር)']
+    });
 
     // 2. Canonical 5-Role Accounts (Who Creates Whom hierarchy)
     const defaultPassword = await User.hashPassword('Admin@123456');
@@ -519,6 +492,7 @@ const seedData = async ({ shouldConnect = true, shouldDisconnect = true } = {}) 
       { key: 'expiryWarningDays', value: 30, description: 'Days before batch expiry to alert' },
       { key: 'transferOverdueDays', value: 3, description: 'Days in transit before transfer is overdue' },
       { key: 'stockCountVariancePct', value: 5, description: 'Physical stock count variance % threshold to notify Officer' },
+      { key: 'adjustmentApprovalPct', value: 5, description: 'Stock adjustment/write-off reduction % threshold requiring Officer approval' },
       { key: 'proxyHouseholdWarningLimit', value: 3, description: 'Distinct households per month before proxy collector warning' },
       { key: 'reversalWindowDays', value: 7, description: 'Maximum days after distribution to request reversal' },
       { key: 'calendar', value: 'ethiopian', description: 'Active monthly quota calendar system' }

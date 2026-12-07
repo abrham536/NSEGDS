@@ -1,4 +1,5 @@
 require('./setup');
+const mongoose = require('mongoose');
 const request = require('supertest');
 const app = require('../src/app');
 const Location = require('../src/models/Location');
@@ -9,6 +10,10 @@ const Inventory = require('../src/models/Inventory');
 const Notification = require('../src/models/Notification');
 const AuditLog = require('../src/models/AuditLog');
 const SupplyOrder = require('../src/models/SupplyOrder');
+const StockCount = require('../src/models/StockCount');
+const StockMovement = require('../src/models/StockMovement');
+const StockAdjustmentRequest = require('../src/models/StockAdjustmentRequest');
+const inventoryService = require('../src/services/inventoryService');
 
 describe('Revised End-to-End Business Logic (W1-W8, BR-01..BR-22)', () => {
   let adminToken;
@@ -612,5 +617,525 @@ describe('Revised End-to-End Business Logic (W1-W8, BR-01..BR-22)', () => {
     expect(recFull.body.data.status).toBe('received');
     const savedOrd2 = await SupplyOrder.findById(ord2Id);
     expect(savedOrd2.receipt_remark).toBeNull();
+  });
+
+  test('Duplicate-ID rules: Fayda blocked across Kebeles; Kebele ID allowed across Kebeles but blocked twice in same Kebele', async () => {
+    // Provision a second Kebele and its Kebele Officer under the same Woreda
+    const kebele2Res = await request(app)
+      .post('/api/v1/locations/kebele-with-officer')
+      .set('Authorization', `Bearer ${woredaOfficerToken}`)
+      .send({
+        name: 'Kebele 02',
+        code: 'NSZ-W01-K02',
+        officer: {
+          fullName: 'Kebele Two Officer',
+          username: 'kebele_officer_2',
+          password: 'Strong#Pass2026!'
+        }
+      });
+    expect(kebele2Res.status).toBe(201);
+    const kebele2 = kebele2Res.body.data.kebele;
+    await User.updateOne({ username: 'kebele_officer_2' }, { mustChangePassword: false });
+    const kebele2OfficerToken = await loginAs('kebele_officer_2');
+
+    // (1) Same Fayda number in two Kebeles is blocked (system-wide)
+    const faydaK1 = await request(app)
+      .post('/api/v1/beneficiaries')
+      .set('Authorization', `Bearer ${kebeleOfficerToken}`)
+      .send({
+        headName: 'Bekele Tadesse',
+        gender: 'male',
+        idType: 'fayda',
+        faydaId: '5555666677778888',
+        phone: '0911112233',
+        kebeleId: kebele._id
+      });
+    expect(faydaK1.status).toBe(201);
+
+    const faydaK2 = await request(app)
+      .post('/api/v1/beneficiaries')
+      .set('Authorization', `Bearer ${kebele2OfficerToken}`)
+      .send({
+        headName: 'Kebede Alemu',
+        gender: 'male',
+        idType: 'fayda',
+        faydaId: '5555666677778888',
+        phone: '0922223344',
+        kebeleId: kebele2._id
+      });
+    expect(faydaK2.status).toBe(409);
+    expect(faydaK2.body.message).toMatch(/Duplicate registration blocked/i);
+
+    const faydaFraudAudit = await AuditLog.findOne({
+      action: 'FRAUD_DUPLICATE_HEAD_BLOCKED',
+      'details.attemptedFayda': '5555666677778888'
+    });
+    expect(faydaFraudAudit).toBeTruthy();
+
+    // (2) Same Kebele ID number in two different Kebeles is allowed
+    const kebIdK1 = await request(app)
+      .post('/api/v1/beneficiaries')
+      .set('Authorization', `Bearer ${kebeleOfficerToken}`)
+      .send({
+        headName: 'Almaz Girma',
+        gender: 'female',
+        idType: 'kebele',
+        idNumber: 'KEB-001',
+        phone: '0933334455',
+        kebeleId: kebele._id
+      });
+    expect(kebIdK1.status).toBe(201);
+
+    const kebIdK2 = await request(app)
+      .post('/api/v1/beneficiaries')
+      .set('Authorization', `Bearer ${kebele2OfficerToken}`)
+      .send({
+        headName: 'Tigist Hailu',
+        gender: 'female',
+        idType: 'kebele',
+        idNumber: 'KEB-001',
+        phone: '0944445566',
+        kebeleId: kebele2._id
+      });
+    expect(kebIdK2.status).toBe(201);
+
+    // (3) Same Kebele ID number twice in the same Kebele (even with formatting/case difference) is blocked
+    const kebIdK1Dup = await request(app)
+      .post('/api/v1/beneficiaries')
+      .set('Authorization', `Bearer ${kebeleOfficerToken}`)
+      .send({
+        headName: 'Mulugeta Tesfaye',
+        gender: 'male',
+        idType: 'kebele',
+        idNumber: 'keb-001',
+        phone: '0955556677',
+        kebeleId: kebele._id
+      });
+    expect(kebIdK1Dup.status).toBe(409);
+    expect(kebIdK1Dup.body.message).toMatch(/Duplicate registration blocked/i);
+
+    const kebeleFraudAudit = await AuditLog.findOne({
+      action: 'FRAUD_DUPLICATE_HEAD_BLOCKED',
+      'details.attemptedFayda': 'keb-001'
+    });
+    expect(kebeleFraudAudit).toBeTruthy();
+  });
+
+  test('Officer control over stock adjustments & write-offs, threshold, transactions, notifications, dashboard, and RBAC', async () => {
+    // 1. Zone Officer updates adjustmentApprovalPct to 10% and it writes to AuditLog
+    const setRes = await request(app)
+      .put('/api/v1/settings/adjustmentApprovalPct')
+      .set('Authorization', `Bearer ${zoneOfficerToken}`)
+      .send({ value: 10 });
+    expect(setRes.status).toBe(200);
+    expect(setRes.body.data.value).toBe(10);
+
+    const setAudit = await AuditLog.findOne({ action: 'SETTING_UPDATE', 'details.key': 'adjustmentApprovalPct' });
+    expect(setAudit).toBeTruthy();
+
+    // Seed 100 kg batch at Kebele store
+    await Inventory.create({
+      locationId: kebele._id,
+      goodsId: sugar._id,
+      batchNumber: 'SUG-ADJ-01',
+      quantity: 100,
+      expiryDate: new Date(Date.now() + 90 * 86400000),
+      status: 'available'
+    });
+
+    // Record a physical count (book 100 vs counted 70) to verify stockCountId closure on approval
+    const countRes = await request(app)
+      .post('/api/v1/inventory/stock-counts')
+      .set('Authorization', `Bearer ${kebeleDistToken}`)
+      .send({ goodsId: sugar._id, batchNumber: 'SUG-ADJ-01', countedQuantity: 70 });
+    expect(countRes.status).toBe(201);
+    const stockCountId = countRes.body.data._id;
+
+    // 2. Small reduction <= 10% (100 -> 92, -8 kg): applies immediately and notifies Kebele Officer
+    const smallAdj = await request(app)
+      .post('/api/v1/inventory/adjust')
+      .set('Authorization', `Bearer ${kebeleDistToken}`)
+      .send({
+        goodsId: sugar._id,
+        batchNumber: 'SUG-ADJ-01',
+        newQuantity: 92,
+        reason: 'Minor moisture weight shrinkage'
+      });
+    expect(smallAdj.status).toBe(200);
+    expect(smallAdj.body.data.quantity).toBe(92);
+
+    const kebeleOfficerUser = await User.findOne({ username: 'kebele_officer' });
+    const immediateNotif = await Notification.findOne({
+      userId: kebeleOfficerUser._id,
+      type: 'stock_adjusted'
+    });
+    expect(immediateNotif).toBeTruthy();
+    expect(immediateNotif.message).toContain('Sugar');
+    expect(immediateNotif.message).toContain('SUG-ADJ-01');
+    expect(immediateNotif.message).toContain('-8');
+    expect(immediateNotif.message).toContain('Minor moisture weight shrinkage');
+
+    // 3. Large reduction > 10% of 92 (92 -> 70, -22 kg): does NOT mutate stock, creates pending request
+    const largeAdj = await request(app)
+      .post('/api/v1/inventory/adjust')
+      .set('Authorization', `Bearer ${kebeleDistToken}`)
+      .send({
+        goodsId: sugar._id,
+        batchNumber: 'SUG-ADJ-01',
+        newQuantity: 70,
+        reason: 'Reconcile physical count shortage of 22 kg',
+        stockCountId
+      });
+    expect(largeAdj.status).toBe(202);
+    expect(largeAdj.body.data.pendingApproval).toBe(true);
+    const adjReqId = largeAdj.body.data.request._id;
+
+    const batchStill92 = await Inventory.findOne({ locationId: kebele._id, batchNumber: 'SUG-ADJ-01' });
+    expect(batchStill92.quantity).toBe(92);
+
+    const reqAudit = await AuditLog.findOne({ action: 'STOCK_ADJUSTMENT_REQUEST', entityId: adjReqId });
+    expect(reqAudit).toBeTruthy();
+
+    const reqNotif = await Notification.findOne({
+      userId: kebeleOfficerUser._id,
+      type: 'stock_adjustment_requested',
+      refId: adjReqId
+    });
+    expect(reqNotif).toBeTruthy();
+
+    // 4. RBAC: Officer cannot request; Distributer cannot approve; Woreda Officer cannot approve Kebele request
+    const officerReqAttempt = await request(app)
+      .post('/api/v1/inventory/adjust')
+      .set('Authorization', `Bearer ${kebeleOfficerToken}`)
+      .send({ goodsId: sugar._id, batchNumber: 'SUG-ADJ-01', newQuantity: 85, reason: 'Officer should not adjust' });
+    expect(officerReqAttempt.status).toBe(403);
+
+    const distApproveAttempt = await request(app)
+      .post(`/api/v1/inventory/adjustment-requests/${adjReqId}/decide`)
+      .set('Authorization', `Bearer ${kebeleDistToken}`)
+      .send({ decision: 'approve' });
+    expect(distApproveAttempt.status).toBe(403);
+
+    const woredaApproveAttempt = await request(app)
+      .post(`/api/v1/inventory/adjustment-requests/${adjReqId}/decide`)
+      .set('Authorization', `Bearer ${woredaOfficerToken}`)
+      .send({ decision: 'approve' });
+    expect(woredaApproveAttempt.status).toBe(403);
+
+    // 5. Kebele Officer lists pending requests and approves -> atomic stock update + StockMovement + StockCount closed
+    const listRes = await request(app)
+      .get('/api/v1/inventory/adjustment-requests?status=pending')
+      .set('Authorization', `Bearer ${kebeleOfficerToken}`);
+    expect(listRes.status).toBe(200);
+    expect(listRes.body.data.length).toBe(1);
+
+    const approveRes = await request(app)
+      .post(`/api/v1/inventory/adjustment-requests/${adjReqId}/decide`)
+      .set('Authorization', `Bearer ${kebeleOfficerToken}`)
+      .send({ decision: 'approve', decisionReason: 'Verified physical shelf count in store' });
+    expect(approveRes.status).toBe(200);
+    expect(approveRes.body.data.request.status).toBe('approved');
+    expect(approveRes.body.data.request.stockMovementId).toBeTruthy();
+
+    const batchAfterApprove = await Inventory.findOne({ locationId: kebele._id, batchNumber: 'SUG-ADJ-01' });
+    expect(batchAfterApprove.quantity).toBe(70);
+
+    const closedCount = await StockCount.findById(stockCountId);
+    expect(closedCount.closedByAdjustmentId.toString()).toBe(approveRes.body.data.request.stockMovementId._id.toString());
+
+    const kebeleDistUser = await User.findOne({ username: 'kebele_distributer' });
+    const distApprovedNotif = await Notification.findOne({
+      userId: kebeleDistUser._id,
+      type: 'stock_adjustment_approved',
+      refId: adjReqId
+    });
+    expect(distApprovedNotif).toBeTruthy();
+
+    const approveAudit = await AuditLog.findOne({ action: 'STOCK_ADJUSTMENT_APPROVE', entityId: adjReqId });
+    expect(approveAudit).toBeTruthy();
+
+    // 6. Write-off (> 10%): creates pending request; Officer rejects (min 10 char reason enforced)
+    const woRes = await request(app)
+      .post('/api/v1/inventory/write-off')
+      .set('Authorization', `Bearer ${kebeleDistToken}`)
+      .send({
+        goodsId: sugar._id,
+        batchNumber: 'SUG-ADJ-01',
+        reason: 'Water leak damaged remaining bags in store'
+      });
+    expect(woRes.status).toBe(202);
+    const woReqId = woRes.body.data.request._id;
+
+    const shortReject = await request(app)
+      .post(`/api/v1/inventory/adjustment-requests/${woReqId}/decide`)
+      .set('Authorization', `Bearer ${kebeleOfficerToken}`)
+      .send({ decision: 'reject', decisionReason: 'Too short' });
+    expect(shortReject.status).toBe(400);
+
+    const rejectRes = await request(app)
+      .post(`/api/v1/inventory/adjustment-requests/${woReqId}/decide`)
+      .set('Authorization', `Bearer ${kebeleOfficerToken}`)
+      .send({ decision: 'reject', decisionReason: 'Bags can be repackaged; do not write off' });
+    expect(rejectRes.status).toBe(200);
+    expect(rejectRes.body.data.request.status).toBe('rejected');
+
+    const batchStill70 = await Inventory.findOne({ locationId: kebele._id, batchNumber: 'SUG-ADJ-01' });
+    expect(batchStill70.quantity).toBe(70);
+
+    const rejectAudit = await AuditLog.findOne({ action: 'STOCK_ADJUSTMENT_REJECT', entityId: woReqId });
+    expect(rejectAudit).toBeTruthy();
+
+    // 7. Officer Dashboard includes month's count & total quantity of adjustments and write-offs
+    const dashRes = await request(app)
+      .get('/api/v1/dashboard/summary')
+      .set('Authorization', `Bearer ${kebeleOfficerToken}`);
+    expect(dashRes.status).toBe(200);
+    expect(dashRes.body.data.metrics.monthlyAdjustmentsAndWriteOffs).toEqual({
+      adjustmentsCount: 2,
+      adjustmentsQuantity: 30, // 8 + 22
+      writeOffsCount: 0,
+      writeOffsQuantity: 0,
+      totalCount: 2,
+      totalQuantity: 30
+    });
+  });
+
+  test('acknowledge-shortage allows another active Officer of same toLocationId when decidedBy is inactive and records audit flag', async () => {
+    await Inventory.create({
+      locationId: zone._id,
+      goodsId: sugar._id,
+      batchNumber: 'SUG-INACT-01',
+      quantity: 100,
+      expiryDate: new Date(Date.now() + 60 * 86400000),
+      status: 'available'
+    });
+
+    const ordRes = await request(app)
+      .post('/api/v1/supply-orders')
+      .set('Authorization', `Bearer ${woredaOfficerToken}`)
+      .send({ items: [{ goodsId: sugar._id, quantityRequested: 50 }] });
+    const ordId = ordRes.body.data._id;
+
+    await request(app)
+      .post(`/api/v1/supply-orders/${ordId}/decide`)
+      .set('Authorization', `Bearer ${zoneOfficerToken}`)
+      .send({ decision: 'approve' });
+
+    const dispRes = await request(app)
+      .post(`/api/v1/supply-orders/${ordId}/dispatch`)
+      .set('Authorization', `Bearer ${zoneDistToken}`)
+      .send({});
+
+    await request(app)
+      .post(`/api/v1/supply-orders/${ordId}/receive`)
+      .set('Authorization', `Bearer ${woredaDistToken}`)
+      .send({
+        transfer_note_number: dispRes.body.data.transfer_note_number,
+        receivedItems: [{ goodsId: sugar._id, quantityReceived: 40 }],
+        receipt_remark: '10 kg missing upon arrival at Woreda store'
+      });
+
+    // Create second active Zone Officer, then deactivate the original approving Zone Officer
+    const pwd = await User.hashPassword('Strong#Pass2026!');
+    await User.create({
+      fullName: 'Backup Zone Officer',
+      username: 'zone_officer_backup',
+      passwordHash: pwd,
+      role: 'zone_officer',
+      locationId: zone._id,
+      mustChangePassword: false,
+      status: 'active'
+    });
+    const backupToken = await loginAs('zone_officer_backup');
+
+    await User.updateOne({ username: 'zone_officer' }, { status: 'inactive' });
+
+    const ackRes = await request(app)
+      .post(`/api/v1/supply-orders/${ordId}/acknowledge-shortage`)
+      .set('Authorization', `Bearer ${backupToken}`)
+      .send({
+        shortage_status: 'accepted',
+        shortage_reason: 'Backup officer verified and accepted shortage'
+      });
+    expect(ackRes.status).toBe(200);
+    expect(ackRes.body.data.shortage_status).toBe('accepted');
+
+    const auditEntry = await AuditLog.findOne({
+      action: 'SUPPLY_ORDER_SHORTAGE_ACK',
+      entityId: ordId
+    });
+    expect(auditEntry).toBeTruthy();
+    expect(auditEntry.details.originalOfficerInactive).toBe(true);
+    expect(auditEntry.details.originalDecidedBy).toBeTruthy();
+  });
+
+  test('Cumulative monthly threshold: (1) five 2% write-offs trigger pending on 4th/5th; (2) small reduction after pending request also becomes pending', async () => {
+    // (1) Set adjustmentApprovalPct = 7% on a 100 kg batch -> 1st(2), 2nd(4), 3rd(6) immediate; 4th(8) & 5th(10) pending
+    await request(app)
+      .put('/api/v1/settings/adjustmentApprovalPct')
+      .set('Authorization', `Bearer ${zoneOfficerToken}`)
+      .send({ value: 7 });
+
+    await Inventory.create({
+      locationId: kebele._id,
+      goodsId: sugar._id,
+      batchNumber: 'SUG-CUM-01',
+      quantity: 100,
+      expiryDate: new Date(Date.now() + 90 * 86400000),
+      status: 'available'
+    });
+
+    const statuses = [];
+    for (let i = 1; i <= 5; i++) {
+      const res = await request(app)
+        .post('/api/v1/inventory/write-off')
+        .set('Authorization', `Bearer ${kebeleDistToken}`)
+        .send({
+          goodsId: sugar._id,
+          batchNumber: 'SUG-CUM-01',
+          quantity: 2,
+          reason: `Damaged bag batch slice #${i} in warehouse`
+        });
+      statuses.push(res.status);
+    }
+
+    expect(statuses.slice(0, 3)).toEqual([200, 200, 200]);
+    expect(statuses[3]).toBe(202);
+    expect(statuses[4]).toBe(202);
+
+    const cumBatch = await Inventory.findOne({ locationId: kebele._id, batchNumber: 'SUG-CUM-01' });
+    expect(cumBatch.quantity).toBe(94);
+    expect(cumBatch.originalQuantity).toBe(100);
+
+    // (2) On a fresh 100 kg batch with 5% threshold, a 6% pending request makes a subsequent 1% reduction pending too
+    await request(app)
+      .put('/api/v1/settings/adjustmentApprovalPct')
+      .set('Authorization', `Bearer ${zoneOfficerToken}`)
+      .send({ value: 5 });
+
+    await Inventory.create({
+      locationId: kebele._id,
+      goodsId: sugar._id,
+      batchNumber: 'SUG-PEND-02',
+      quantity: 100,
+      expiryDate: new Date(Date.now() + 90 * 86400000),
+      status: 'available'
+    });
+
+    const firstLarge = await request(app)
+      .post('/api/v1/inventory/adjust')
+      .set('Authorization', `Bearer ${kebeleDistToken}`)
+      .send({
+        goodsId: sugar._id,
+        batchNumber: 'SUG-PEND-02',
+        newQuantity: 94,
+        reason: 'Torn sack spillage of 6 kg pending review'
+      });
+    expect(firstLarge.status).toBe(202);
+    expect(firstLarge.body.data.pendingApproval).toBe(true);
+
+    const smallAfterPending = await request(app)
+      .post('/api/v1/inventory/adjust')
+      .set('Authorization', `Bearer ${kebeleDistToken}`)
+      .send({
+        goodsId: sugar._id,
+        batchNumber: 'SUG-PEND-02',
+        newQuantity: 99,
+        reason: 'Small 1 kg variance while prior request is pending'
+      });
+    expect(smallAfterPending.status).toBe(202);
+    expect(smallAfterPending.body.data.pendingApproval).toBe(true);
+
+    const pendBatch = await Inventory.findOne({ locationId: kebele._id, batchNumber: 'SUG-PEND-02' });
+    expect(pendBatch.quantity).toBe(100);
+  });
+
+  test('Approval refuses when batch quantity dropped below requested reduction (leaves request pending); legacy batch originalQuantity backfilled from first StockMovement', async () => {
+    // 1. Insert a legacy batch without originalQuantity (simulating existing batch: first received 100, later distributed 60 -> 40 left)
+    const legacyInsert = await Inventory.collection.insertOne({
+      locationId: new mongoose.Types.ObjectId(kebele._id),
+      goodsId: new mongoose.Types.ObjectId(sugar._id),
+      batchNumber: 'SUG-LEG-01',
+      quantity: 40,
+      receivedDate: new Date(Date.now() - 10 * 86400000),
+      expiryDate: new Date(Date.now() + 90 * 86400000),
+      status: 'available',
+      createdAt: new Date(Date.now() - 10 * 86400000),
+      updatedAt: new Date()
+    });
+    const kebeleDistUser = await User.findOne({ username: 'kebele_distributer' });
+    await StockMovement.create([
+      {
+        type: 'transfer_in',
+        locationId: kebele._id,
+        goodsId: sugar._id,
+        batchNumber: 'SUG-LEG-01',
+        quantityChange: 100,
+        balanceAfter: 100,
+        refType: 'supply_order',
+        reason: 'Confirmed transfer receipt',
+        createdBy: kebeleDistUser._id,
+        createdAt: new Date(Date.now() - 10 * 86400000)
+      },
+      {
+        type: 'distribution',
+        locationId: kebele._id,
+        goodsId: sugar._id,
+        batchNumber: 'SUG-LEG-01',
+        quantityChange: -60,
+        balanceAfter: 40,
+        refType: 'distribution',
+        reason: 'Household distributions',
+        createdBy: kebeleDistUser._id,
+        createdAt: new Date(Date.now() - 5 * 86400000)
+      }
+    ]);
+
+    // Backfill fills originalQuantity = 100 (from first StockMovement), NOT current 40
+    const backfilledCount = await inventoryService.backfillMissingOriginalQuantities();
+    expect(backfilledCount).toBeGreaterThanOrEqual(1);
+    const backfilledBatch = await Inventory.findById(legacyInsert.insertedId);
+    expect(backfilledBatch.originalQuantity).toBe(100);
+
+    // With 5% of original 100 = 5 kg allowed, a 4 kg write-off (which is 10% of current 40, but 4% of original 100) applies immediately!
+    const withinOrig = await request(app)
+      .post('/api/v1/inventory/write-off')
+      .set('Authorization', `Bearer ${kebeleDistToken}`)
+      .send({
+        goodsId: sugar._id,
+        batchNumber: 'SUG-LEG-01',
+        quantity: 4,
+        reason: 'Damaged 4 kg packet within 5% of original 100 kg'
+      });
+    expect(withinOrig.status).toBe(200);
+    expect(withinOrig.body.data.quantity).toBe(36);
+
+    // 2. Request a 25 kg write-off (pending), then reduce batch via distribution/adjustment below 25 -> approval must fail and leave request pending
+    const pendingBig = await request(app)
+      .post('/api/v1/inventory/write-off')
+      .set('Authorization', `Bearer ${kebeleDistToken}`)
+      .send({
+        goodsId: sugar._id,
+        batchNumber: 'SUG-LEG-01',
+        quantity: 25,
+        reason: 'Large spoilage write-off awaiting Officer approval'
+      });
+    expect(pendingBig.status).toBe(202);
+    const pendingReqId = pendingBig.body.data.request._id;
+
+    // Simulate stock dropping from 36 to 15 before Officer approves
+    await Inventory.updateOne({ _id: legacyInsert.insertedId }, { $set: { quantity: 15 } });
+
+    const approveFail = await request(app)
+      .post(`/api/v1/inventory/adjustment-requests/${pendingReqId}/decide`)
+      .set('Authorization', `Bearer ${kebeleOfficerToken}`)
+      .send({ decision: 'approve', decisionReason: 'Attempting approval after stock fell' });
+    expect(approveFail.status).toBe(400);
+    expect(approveFail.body.message).toMatch(/remains pending|less than the requested reduction/i);
+
+    const reqAfterFail = await StockAdjustmentRequest.findById(pendingReqId);
+    expect(reqAfterFail.status).toBe('pending');
+    const batchAfterFail = await Inventory.findById(legacyInsert.insertedId);
+    expect(batchAfterFail.quantity).toBe(15);
   });
 });

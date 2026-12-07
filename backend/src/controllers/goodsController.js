@@ -30,22 +30,26 @@ const getGoodById = async (req, res) => {
 
 const createGood = async (req, res) => {
   try {
-    const { name, nameAm, category, unit } = req.body;
+    const { name, nameAm, category, unit, priceCeiling } = req.body;
 
     if (!name || !unit) {
       return errorResponse(res, 'Good name and unit are required', 400);
     }
 
+    const parsedCeiling = priceCeiling !== undefined && priceCeiling !== '' ? Number(priceCeiling) : 0;
+
     const good = await Goods.create({
       name: name.trim(),
       nameAm: nameAm ? nameAm.trim() : '',
       category: category ? category.trim() : 'Essential',
-      unit
+      unit,
+      priceCeiling: Number.isFinite(parsedCeiling) && parsedCeiling >= 0 ? parsedCeiling : 0
     });
 
     await logAudit(req, 'GOODS_CREATE', 'Goods', good._id, {
       name: good.name,
-      unit: good.unit
+      unit: good.unit,
+      priceCeiling: good.priceCeiling
     });
 
     return successResponse(res, good, 'Good created successfully', 201);
@@ -56,7 +60,7 @@ const createGood = async (req, res) => {
 
 const updateGood = async (req, res) => {
   try {
-    const { name, nameAm, category, unit, status } = req.body;
+    const { name, nameAm, category, unit, status, priceCeiling } = req.body;
     const good = await Goods.findById(req.params.id);
 
     if (!good) {
@@ -68,12 +72,19 @@ const updateGood = async (req, res) => {
     if (category) good.category = category.trim();
     if (unit) good.unit = unit;
     if (status) good.status = status;
+    if (priceCeiling !== undefined && priceCeiling !== '') {
+      const parsedCeiling = Number(priceCeiling);
+      if (Number.isFinite(parsedCeiling) && parsedCeiling >= 0) {
+        good.priceCeiling = parsedCeiling;
+      }
+    }
 
     await good.save();
 
     await logAudit(req, 'GOODS_UPDATE', 'Goods', good._id, {
       name: good.name,
-      status: good.status
+      status: good.status,
+      priceCeiling: good.priceCeiling
     });
 
     return successResponse(res, good, 'Good updated successfully');

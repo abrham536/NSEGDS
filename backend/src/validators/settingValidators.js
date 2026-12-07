@@ -1,9 +1,21 @@
 const { z } = require('zod');
 
+const SETTING_KEYS = [
+  'expiryWarningDays',
+  'transferOverdueDays',
+  'stockCountVariancePct',
+  'adjustmentApprovalPct',
+  'proxyHouseholdWarningLimit',
+  'reversalWindowDays',
+  'calendar'
+];
+
 const upsertSettingSchema = {
   params: z.object({
-    key: z.enum(['expiryWarningDays', 'transferOverdueDays'], {
-      errorMap: () => ({ message: "Unsupported setting key. Allowed keys: 'expiryWarningDays', 'transferOverdueDays'" })
+    key: z.enum(SETTING_KEYS, {
+      errorMap: () => ({
+        message: `Unsupported setting key. Allowed keys: ${SETTING_KEYS.map(k => `'${k}'`).join(', ')}`
+      })
     })
   }),
   body: z.object({
@@ -15,5 +27,6 @@ const upsertSettingSchema = {
 };
 
 module.exports = {
+  SETTING_KEYS,
   upsertSettingSchema
 };

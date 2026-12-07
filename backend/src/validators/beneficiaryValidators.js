@@ -80,6 +80,8 @@ const checkIdQuerySchema = {
     .object({
       idNumber: z.string().trim().optional(),
       faydaId: z.string().trim().optional(),
+      idType: z.enum(['fayda', 'kebele']).optional(),
+      kebeleId: optionalObjectIdSchema('Kebele ID'),
       excludeId: optionalObjectIdSchema('Exclude Household ID')
     })
     .refine(q => Boolean(q.faydaId || q.idNumber), {

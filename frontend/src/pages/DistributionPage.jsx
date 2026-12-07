@@ -472,6 +472,7 @@ export const DistributionPage = () => {
               <h3>W8: Request Reversal — {selectedDistForReversal.receiptNo}</h3>
               <button className="btn btn-secondary btn-sm" onClick={() => setShowReversalReqModal(false)}><X size={16} /></button>
             </div>
+            {errorMsg && <div className="alert-banner alert-danger" style={{ marginBottom: '1rem' }}>{errorMsg}</div>}
             <form onSubmit={handleRequestReversal}>
               <p style={{ fontSize: '0.84rem', color: 'var(--text-muted)', marginBottom: '0.75rem' }}>
                 BR-21: A distribution can be reversed once within 7 days. Requires Kebele Officer approval.
@@ -497,6 +498,7 @@ export const DistributionPage = () => {
               <h3>Review Reversal — {selectedDistForReversal.receiptNo}</h3>
               <button className="btn btn-secondary btn-sm" onClick={() => setShowReversalDecideModal(false)}><X size={16} /></button>
             </div>
+            {errorMsg && <div className="alert-banner alert-danger" style={{ marginBottom: '1rem' }}>{errorMsg}</div>}
             <form onSubmit={handleDecideReversal}>
               <div style={{ padding: '0.65rem', background: '#fffbeb', borderRadius: '6px', marginBottom: '0.75rem', fontSize: '0.84rem' }}>
                 <strong>Requested Reason:</strong> {selectedDistForReversal.reversalReason}

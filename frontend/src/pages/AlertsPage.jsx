@@ -169,7 +169,7 @@ export const AlertsPage = () => {
                   <td>{getAlertIcon(a.type)}</td>
                   <td>
                     <span className="badge badge-danger">
-                      {a.type?.replace('_', ' ').toUpperCase()}
+                      {a.type?.replace(/_/g, ' ').toUpperCase()}
                     </span>
                   </td>
                   <td><strong>{a.locationId?.name || 'System-Wide'}</strong></td>

@@ -27,6 +27,7 @@ export const AdminPage = () => {
   const [loading, setLoading] = useState(true);
   const [msg, setMsg] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
+  const [modalError, setModalError] = useState('');
 
   // Bootstrap Zone + first Zone Officer Modal
   const [showZoneModal, setShowZoneModal] = useState(false);
@@ -92,28 +93,30 @@ export const AdminPage = () => {
     e.preventDefault();
     setMsg('');
     setErrorMsg('');
+    setModalError('');
 
-    const pwCheck = validatePassword(zoneForm.officerPassword, zoneForm.officerUsername);
+    const cleanUsername = zoneForm.officerUsername.trim().toLowerCase();
+    const pwCheck = validatePassword(zoneForm.officerPassword, cleanUsername);
     if (!pwCheck.isValid) {
-      setErrorMsg(pwCheck.message);
+      setModalError(pwCheck.message);
       return;
     }
 
     try {
       const res = await api.post('/locations/zone-with-officer', {
-        name: zoneForm.name,
-        nameAm: zoneForm.nameAm,
-        code: zoneForm.code,
+        name: zoneForm.name.trim(),
+        nameAm: zoneForm.nameAm.trim(),
+        code: zoneForm.code.trim(),
         officer: {
-          fullName: zoneForm.officerFullName,
-          username: zoneForm.officerUsername,
+          fullName: zoneForm.officerFullName.trim(),
+          username: cleanUsername,
           password: zoneForm.officerPassword,
-          phone: zoneForm.officerPhone || undefined,
-          email: zoneForm.officerEmail || undefined
+          phone: zoneForm.officerPhone.trim() || undefined,
+          email: zoneForm.officerEmail.trim() || undefined
         }
       });
       if (res.data.success) {
-        setMsg(res.data.message);
+        setMsg(res.data.message || `Zone '${zoneForm.name}' and Zone Officer '${cleanUsername}' created successfully.`);
         setShowZoneModal(false);
         setZoneForm({
           name: '',
@@ -126,9 +129,10 @@ export const AdminPage = () => {
           officerPassword: ''
         });
         fetchData();
+        window.scrollTo({ top: 0, behavior: 'smooth' });
       }
     } catch (err) {
-      setErrorMsg(extractApiErrorMessage(err, 'Failed to bootstrap Zone and Zone Officer'));
+      setModalError(extractApiErrorMessage(err, 'Failed to bootstrap Zone and Zone Officer'));
     }
   };
 
@@ -136,38 +140,41 @@ export const AdminPage = () => {
     e.preventDefault();
     setMsg('');
     setErrorMsg('');
+    setModalError('');
 
-    const pwCheck = validatePassword(userForm.password, userForm.username);
+    const cleanUsername = userForm.username.trim().toLowerCase();
+    const pwCheck = validatePassword(userForm.password, cleanUsername);
     if (!pwCheck.isValid) {
-      setErrorMsg(pwCheck.message);
+      setModalError(pwCheck.message);
       return;
     }
 
     const targetZoneId = userForm.locationId || (zones[0]?._id || '');
     if (!targetZoneId) {
-      setErrorMsg('Please create a Zone office first before adding a Zone Officer.');
+      setModalError('Please create a Zone office first before adding a Zone Officer.');
       return;
     }
 
     try {
       const res = await api.post('/users', {
-        fullName: userForm.fullName,
-        username: userForm.username,
-        email: userForm.email || undefined,
-        phone: userForm.phone || undefined,
+        fullName: userForm.fullName.trim(),
+        username: cleanUsername,
+        email: userForm.email.trim() || undefined,
+        phone: userForm.phone.trim() || undefined,
         password: userForm.password,
         role: 'zone_officer',
         locationId: targetZoneId,
         mustChangePassword: true
       });
       if (res.data.success) {
-        setMsg(`Zone Officer '${res.data.data.username}' created with mandatory first-login password change.`);
+        setMsg(`User '${res.data.data.fullName}' (${res.data.data.username}) created successfully as Zone Officer.`);
         setShowUserModal(false);
         setUserForm({ fullName: '', username: '', email: '', phone: '', password: '', locationId: '' });
         fetchData();
+        window.scrollTo({ top: 0, behavior: 'smooth' });
       }
     } catch (err) {
-      setErrorMsg(extractApiErrorMessage(err, 'Failed to create Zone Officer'));
+      setModalError(extractApiErrorMessage(err, 'Failed to create Zone Officer'));
     }
   };
 
@@ -205,10 +212,11 @@ export const AdminPage = () => {
     if (!selectedUserForReset) return;
     setMsg('');
     setErrorMsg('');
+    setModalError('');
 
     const pwCheck = validatePassword(resetPasswordValue, selectedUserForReset.username);
     if (!pwCheck.isValid) {
-      setErrorMsg(pwCheck.message);
+      setModalError(pwCheck.message);
       return;
     }
 
@@ -218,14 +226,14 @@ export const AdminPage = () => {
         mustChangePassword: true
       });
       if (res.data.success) {
-        setMsg(res.data.message);
+        setMsg(res.data.message || `Password for '${selectedUserForReset.username}' reset successfully.`);
         setShowResetModal(false);
         setSelectedUserForReset(null);
         setResetPasswordValue('');
         fetchData();
       }
     } catch (err) {
-      setErrorMsg(extractApiErrorMessage(err, 'Failed to reset password'));
+      setModalError(extractApiErrorMessage(err, 'Failed to reset password'));
     }
   };
 
@@ -293,7 +301,7 @@ export const AdminPage = () => {
                 Zone Officers create all Woredas, Woreda Officers, and Zone Distributers beneath this office.
               </p>
             </div>
-            <button className="btn btn-primary btn-sm" onClick={() => setShowZoneModal(true)}>
+            <button className="btn btn-primary btn-sm" onClick={() => { setModalError(''); setShowZoneModal(true); }}>
               <MapPin size={15} /> Bootstrap Zone + First Zone Officer
             </button>
           </div>
@@ -335,7 +343,7 @@ export const AdminPage = () => {
                 Recover locked Zone Officer accounts, reset temporary passwords, or provision a Zone Officer. At least one active Zone Officer is always required.
               </p>
             </div>
-            <button className="btn btn-primary btn-sm" onClick={() => setShowUserModal(true)}>
+            <button className="btn btn-primary btn-sm" onClick={() => { setModalError(''); setShowUserModal(true); }}>
               <UserPlus size={15} /> Add Zone Officer
             </button>
           </div>
@@ -381,6 +389,7 @@ export const AdminPage = () => {
                         <button
                           className="btn btn-secondary btn-sm"
                           onClick={() => {
+                            setModalError('');
                             setSelectedUserForReset(u);
                             setResetPasswordValue('');
                             setShowResetModal(true);
@@ -414,8 +423,13 @@ export const AdminPage = () => {
           <div className="modal-card" style={{ maxWidth: '520px' }}>
             <div className="modal-header">
               <h3>Bootstrap Zone &amp; First Zone Officer</h3>
-              <button className="btn btn-secondary btn-sm" onClick={() => setShowZoneModal(false)}><X size={16} /></button>
+              <button className="btn btn-secondary btn-sm" onClick={() => { setModalError(''); setShowZoneModal(false); }}><X size={16} /></button>
             </div>
+            {modalError && (
+              <div className="alert-banner alert-danger" style={{ marginBottom: '1rem' }}>
+                <AlertTriangle size={16} /> <span>{modalError}</span>
+              </div>
+            )}
             <form onSubmit={handleBootstrapZone}>
               <div className="form-group">
                 <label>Zone Name (English)</label>
@@ -458,13 +472,22 @@ export const AdminPage = () => {
           <div className="modal-card" style={{ maxWidth: '480px' }}>
             <div className="modal-header">
               <h3>Add Zone Officer</h3>
-              <button className="btn btn-secondary btn-sm" onClick={() => setShowUserModal(false)}><X size={16} /></button>
+              <button className="btn btn-secondary btn-sm" onClick={() => { setModalError(''); setShowUserModal(false); }}><X size={16} /></button>
             </div>
+            {modalError && (
+              <div className="alert-banner alert-danger" style={{ marginBottom: '1rem' }}>
+                <AlertTriangle size={16} /> <span>{modalError}</span>
+              </div>
+            )}
             <form onSubmit={handleCreateZoneOfficer}>
               <div className="form-group">
                 <label>Zone Office</label>
                 <select className="form-control" value={userForm.locationId || zones[0]?._id || ''} onChange={e => setUserForm({ ...userForm, locationId: e.target.value })}>
-                  {zones.map(z => <option key={z._id} value={z._id}>{z.name} ({z.code})</option>)}
+                  {zones.length === 0 ? (
+                    <option value="">No Zone office bootstrapped yet</option>
+                  ) : (
+                    zones.map(z => <option key={z._id} value={z._id}>{z.name} ({z.code})</option>)
+                  )}
                 </select>
               </div>
               <div className="form-group">
@@ -473,11 +496,15 @@ export const AdminPage = () => {
               </div>
               <div className="form-group">
                 <label>Username</label>
-                <input className="form-control" required value={userForm.username} onChange={e => setUserForm({ ...userForm, username: e.target.value })} />
+                <input className="form-control" required value={userForm.username} onChange={e => setUserForm({ ...userForm, username: e.target.value })} placeholder="e.g. zone_officer_2" />
               </div>
               <div className="form-group">
-                <label>Phone (Ethiopian)</label>
+                <label>Phone (Ethiopian, Optional)</label>
                 <input className="form-control" value={userForm.phone} onChange={e => setUserForm({ ...userForm, phone: e.target.value })} placeholder="0911223344" />
+              </div>
+              <div className="form-group">
+                <label>Email (Optional)</label>
+                <input type="email" className="form-control" value={userForm.email} onChange={e => setUserForm({ ...userForm, email: e.target.value })} placeholder="officer@northshewa.gov.et" />
               </div>
               <div className="form-group">
                 <label>Temporary Password</label>
@@ -485,7 +512,7 @@ export const AdminPage = () => {
                 <PasswordRequirements password={userForm.password} username={userForm.username} />
               </div>
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '1rem' }}>
-                <button type="button" className="btn btn-secondary" onClick={() => setShowUserModal(false)}>Cancel</button>
+                <button type="button" className="btn btn-secondary" onClick={() => { setModalError(''); setShowUserModal(false); }}>Cancel</button>
                 <button type="submit" className="btn btn-primary">Create Zone Officer</button>
               </div>
             </form>
@@ -499,8 +526,13 @@ export const AdminPage = () => {
           <div className="modal-card" style={{ maxWidth: '440px' }}>
             <div className="modal-header">
               <h3>Recover / Reset Password: {selectedUserForReset.username}</h3>
-              <button className="btn btn-secondary btn-sm" onClick={() => setShowResetModal(false)}><X size={16} /></button>
+              <button className="btn btn-secondary btn-sm" onClick={() => { setModalError(''); setShowResetModal(false); }}><X size={16} /></button>
             </div>
+            {modalError && (
+              <div className="alert-banner alert-danger" style={{ marginBottom: '1rem' }}>
+                <AlertTriangle size={16} /> <span>{modalError}</span>
+              </div>
+            )}
             <form onSubmit={handleResetPasswordSubmit}>
               <div className="form-group">
                 <label>New Temporary Password</label>

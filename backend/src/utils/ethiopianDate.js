@@ -99,9 +99,25 @@ const getEthiopianPeriodKey = (dateInput = new Date()) => {
   return `${et.year}-${String(effectiveMonth).padStart(2, '0')}`;
 };
 
+/**
+ * Returns the start Date (00:00:00 UTC/local) of the current Ethiopian Calendar month
+ * (folding Pagumen into Nehase to align with getEthiopianPeriodKey).
+ */
+const getEthiopianMonthStart = (dateInput = new Date()) => {
+  const d = dateInput instanceof Date ? new Date(dateInput) : new Date(dateInput);
+  const et = toEthiopianDate(d);
+  if (!et) {
+    return new Date(d.getFullYear(), d.getMonth(), 1);
+  }
+  const daysBack = et.month === 13 ? 30 + et.day - 1 : et.day - 1;
+  const start = new Date(d.getFullYear(), d.getMonth(), d.getDate() - daysBack, 0, 0, 0, 0);
+  return start;
+};
+
 module.exports = {
   toEthiopianDate,
   getEthiopianPeriodKey,
+  getEthiopianMonthStart,
   ETHIOPIAN_MONTHS_EN,
   ETHIOPIAN_MONTHS_AM
 };

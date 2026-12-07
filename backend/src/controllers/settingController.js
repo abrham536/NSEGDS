@@ -4,14 +4,45 @@ const { logAudit } = require('../middleware/audit');
 
 const ALLOWED_KEYS = {
   expiryWarningDays: {
-    description: 'Number of days before expiry to raise warning alerts',
+    type: 'number',
+    description: 'Days before batch expiry to alert',
     min: 1,
     max: 365
   },
   transferOverdueDays: {
-    description: 'Number of days in transit before flagging transfer as overdue',
+    type: 'number',
+    description: 'Days in transit before transfer is overdue',
     min: 1,
     max: 90
+  },
+  stockCountVariancePct: {
+    type: 'number',
+    description: 'Physical stock count variance % threshold to notify Officer',
+    min: 0,
+    max: 100
+  },
+  adjustmentApprovalPct: {
+    type: 'number',
+    description: 'Stock adjustment/write-off reduction % threshold requiring Officer approval',
+    min: 0,
+    max: 100
+  },
+  proxyHouseholdWarningLimit: {
+    type: 'integer',
+    description: 'Distinct households per month before proxy collector warning',
+    min: 1,
+    max: 100
+  },
+  reversalWindowDays: {
+    type: 'number',
+    description: 'Maximum days after distribution to request reversal',
+    min: 1,
+    max: 90
+  },
+  calendar: {
+    type: 'enum',
+    description: 'Active monthly quota calendar system',
+    values: ['ethiopian']
   }
 };
 
@@ -34,15 +65,36 @@ const upsertSetting = async (req, res) => {
     }
 
     const rule = ALLOWED_KEYS[key];
+    if (!rule) {
+      return errorResponse(
+        res,
+        `Unsupported setting key '${key}'. Allowed keys: ${Object.keys(ALLOWED_KEYS).join(', ')}`,
+        400
+      );
+    }
+
     let parsedValue = value;
-    if (rule) {
+    if (rule.type === 'enum') {
+      const normalized = String(value).trim().toLowerCase();
+      if (!rule.values.includes(normalized)) {
+        return errorResponse(
+          res,
+          `${key} must be one of: ${rule.values.join(', ')}`,
+          400
+        );
+      }
+      parsedValue = normalized;
+    } else {
       parsedValue = Number(value);
-      if (Number.isNaN(parsedValue) || parsedValue < rule.min || parsedValue > rule.max) {
+      if (!Number.isFinite(parsedValue) || parsedValue < rule.min || parsedValue > rule.max) {
         return errorResponse(
           res,
           `${key} must be a number between ${rule.min} and ${rule.max}`,
           400
         );
+      }
+      if (rule.type === 'integer' && !Number.isInteger(parsedValue)) {
+        return errorResponse(res, `${key} must be a whole number`, 400);
       }
     }
 
@@ -50,7 +102,7 @@ const upsertSetting = async (req, res) => {
       { key },
       {
         value: parsedValue,
-        description: description || (rule ? rule.description : '')
+        description: description || rule.description || ''
       },
       { new: true, upsert: true, runValidators: true }
     );

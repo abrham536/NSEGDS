@@ -107,14 +107,21 @@ export const BeneficiariesPage = () => {
   }, [searchQuery, statusFilter, kebeleFilter]);
 
   // Check ID availability debounce / trigger
-  const handleCheckId = async (idNum) => {
+  const handleCheckId = async (idNum, overrideIdType = form.idType) => {
     if (!idNum || idNum.trim().length < 4) {
       setIdFeedback(null);
       return;
     }
     setIdChecking(true);
     try {
-      const res = await api.get(`/beneficiaries/check-id?idNumber=${encodeURIComponent(idNum.trim())}`);
+      const params = new URLSearchParams({
+        idNumber: idNum.trim(),
+        idType: overrideIdType || 'fayda'
+      });
+      if (form.kebeleId) {
+        params.set('kebeleId', form.kebeleId);
+      }
+      const res = await api.get(`/beneficiaries/check-id?${params.toString()}`);
       setIdFeedback(res.data.data);
     } catch {
       setIdFeedback(null);
@@ -781,6 +788,7 @@ export const BeneficiariesPage = () => {
                       const nextType = e.target.value;
                       const nextId = nextType === 'fayda' ? sanitizeDigitsOnly(form.idNumber, 16) : form.idNumber;
                       setForm({ ...form, idType: nextType, idNumber: nextId });
+                      handleCheckId(nextId, nextType);
                     }}
                     required
                   >
@@ -793,7 +801,7 @@ export const BeneficiariesPage = () => {
                   <label>
                     {form.idType === 'fayda'
                       ? '16-Digit National ID (Numbers Only)'
-                      : 'Kebele ID Number (Globally unique)'}
+                      : 'Kebele ID Number (Unique within issuing Kebele)'}
                   </label>
                   <input
                     type="text"

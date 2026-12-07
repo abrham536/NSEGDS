@@ -1,4 +1,4 @@
-const { getEthiopianPeriodKey, toEthiopianDate } = require('../src/utils/ethiopianDate');
+const { getEthiopianPeriodKey, getEthiopianMonthStart, toEthiopianDate } = require('../src/utils/ethiopianDate');
 const { requireRoles, normalizeRole } = require('../src/middleware/auth');
 const User = require('../src/models/User');
 const Location = require('../src/models/Location');
@@ -8,6 +8,23 @@ const Inventory = require('../src/models/Inventory');
 const StockCount = require('../src/models/StockCount');
 const Setting = require('../src/models/Setting');
 const Goods = require('../src/models/Goods');
+const modelsIndex = require('../src/models');
+const { upsertSetting } = require('../src/controllers/settingController');
+const { upsertSettingSchema } = require('../src/validators/settingValidators');
+const {
+  getInventoryReport,
+  getDistributionReport,
+  getBeneficiariesReport,
+  getStockMovementsReport
+} = require('../src/controllers/reportController');
+const {
+  getExpiringBatches,
+  getStockMovements,
+  getStockLevels
+} = require('../src/controllers/inventoryController');
+const { inventoryReportSchema, beneficiariesReportSchema } = require('../src/validators/reportValidators');
+const { decideAdjustmentRequestSchema } = require('../src/validators/inventoryValidators');
+const { validate } = require('../src/middleware/validate');
 const { notifyUsers } = require('../src/utils/notify');
 
 jest.mock('../src/middleware/audit', () => ({
@@ -172,6 +189,137 @@ describe('Revised Business Logic & Defense Additions (Unit Tests)', () => {
           type: 'stock_count_variance'
         })
       );
+    });
+  });
+
+  describe('Settings Alignment, Model Registry & Report/Inventory Scoping', () => {
+    test('models/index.js excludes legacy GotSchedule model', () => {
+      expect(modelsIndex.GotSchedule).toBeUndefined();
+      expect(modelsIndex.SupplyOrder).toBeDefined();
+      expect(modelsIndex.StockCount).toBeDefined();
+      expect(modelsIndex.StockAdjustmentRequest).toBeDefined();
+    });
+
+    test('upsertSettingSchema & upsertSetting support adjustmentApprovalPct and reject invalid rejection reasons on decideAdjustmentRequestSchema', async () => {
+      jest.spyOn(Setting, 'findOneAndUpdate').mockImplementation(async (filter, update) => ({
+        _id: 'set-adj',
+        key: filter.key,
+        value: update.value,
+        description: update.description
+      }));
+
+      const mw = validate(upsertSettingSchema);
+      const req = { params: { key: 'adjustmentApprovalPct' }, query: {}, body: { value: 10 } };
+      const mwRes = createMockRes();
+      const next = jest.fn();
+      mw(req, mwRes, next);
+      expect(next).toHaveBeenCalledTimes(1);
+
+      const res = createMockRes();
+      await upsertSetting({ params: { key: 'adjustmentApprovalPct' }, body: { value: 10 }, user: { _id: 'z1' }, ip: '127.0.0.1' }, res);
+      expect(res.status).toHaveBeenCalledWith(200);
+
+      expect(
+        decideAdjustmentRequestSchema.body.safeParse({ decision: 'reject', decisionReason: 'short' }).success
+      ).toBe(false);
+      expect(
+        decideAdjustmentRequestSchema.body.safeParse({ decision: 'reject', decisionReason: 'Needs physical recount verification' }).success
+      ).toBe(true);
+
+      // getEthiopianMonthStart returns a valid Date <= input date
+      const sampleDate = new Date(Date.UTC(2026, 8, 15));
+      const start = getEthiopianMonthStart(sampleDate);
+      expect(start instanceof Date).toBe(true);
+      expect(start.getTime()).toBeLessThanOrEqual(sampleDate.getTime());
+    });
+
+    test('upsertSettingSchema & upsertSetting support all 6 seeded settings and reject invalid values', async () => {
+      const saveSpy = jest.spyOn(Setting, 'findOneAndUpdate').mockImplementation(async (filter, update) => ({
+        _id: 'set1',
+        key: filter.key,
+        value: update.value,
+        description: update.description
+      }));
+
+      for (const [key, value] of [
+        ['expiryWarningDays', 30],
+        ['transferOverdueDays', 3],
+        ['stockCountVariancePct', 5],
+        ['proxyHouseholdWarningLimit', 3],
+        ['reversalWindowDays', 7],
+        ['calendar', 'ethiopian']
+      ]) {
+        const mw = validate(upsertSettingSchema);
+        const req = { params: { key }, query: {}, body: { value } };
+        const mwRes = createMockRes();
+        const next = jest.fn();
+        mw(req, mwRes, next);
+        expect(next).toHaveBeenCalledTimes(1);
+
+        const res = createMockRes();
+        await upsertSetting({ params: { key }, body: { value }, user: { _id: 'z1' }, ip: '127.0.0.1' }, res);
+        expect(res.status).toHaveBeenCalledWith(200);
+      }
+
+      expect(saveSpy).toHaveBeenCalledTimes(6);
+
+      // Invalid integer / enum / range
+      const badProxyRes = createMockRes();
+      await upsertSetting(
+        { params: { key: 'proxyHouseholdWarningLimit' }, body: { value: 2.5 }, user: { _id: 'z1' } },
+        badProxyRes
+      );
+      expect(badProxyRes.status).toHaveBeenCalledWith(400);
+
+      const badCalRes = createMockRes();
+      await upsertSetting(
+        { params: { key: 'calendar' }, body: { value: 'gregorian' }, user: { _id: 'z1' } },
+        badCalRes
+      );
+      expect(badCalRes.status).toHaveBeenCalledWith(400);
+
+      const badPctRes = createMockRes();
+      await upsertSetting(
+        { params: { key: 'stockCountVariancePct' }, body: { value: 150 }, user: { _id: 'z1' } },
+        badPctRes
+      );
+      expect(badPctRes.status).toHaveBeenCalledWith(400);
+    });
+
+    test('report & inventory read endpoints reject out-of-scope explicit location/kebele/woreda IDs with 403', async () => {
+      jest.spyOn(Location, 'findById').mockReturnValue({
+        lean: jest.fn().mockResolvedValue({ _id: 'keb-own', type: 'kebele' })
+      });
+
+      const kebeleUser = { _id: 'ko1', role: 'kebele_officer', locationId: 'keb-own' };
+      const foreignId = '65e000000000000000000099';
+
+      for (const [fn, query] of [
+        [getInventoryReport, { locationId: foreignId }],
+        [getDistributionReport, { kebeleId: foreignId }],
+        [getBeneficiariesReport, { kebeleId: foreignId }],
+        [getBeneficiariesReport, { woredaId: foreignId }],
+        [getStockMovementsReport, { locationId: foreignId }],
+        [getExpiringBatches, { locationId: foreignId }],
+        [getStockMovements, { locationId: foreignId }],
+        [getStockLevels, { locationId: foreignId }]
+      ]) {
+        const res = createMockRes();
+        await fn({ user: kebeleUser, query }, res);
+        expect(res.status).toHaveBeenCalledWith(403);
+      }
+    });
+
+    test('reportValidators reject malformed ObjectId and invalid status query parameters', () => {
+      expect(
+        inventoryReportSchema.query.safeParse({ locationId: 'not-an-object-id' }).success
+      ).toBe(false);
+      expect(
+        beneficiariesReportSchema.query.safeParse({ status: 'unknown_status' }).success
+      ).toBe(false);
+      expect(
+        beneficiariesReportSchema.query.safeParse({ status: 'verified' }).success
+      ).toBe(true);
     });
   });
 });

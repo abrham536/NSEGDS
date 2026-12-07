@@ -4,10 +4,13 @@ const Beneficiary = require('../models/Beneficiary');
 const SupplyOrder = require('../models/SupplyOrder');
 const Distribution = require('../models/Distribution');
 const StockCount = require('../models/StockCount');
+const StockMovement = require('../models/StockMovement');
+const StockAdjustmentRequest = require('../models/StockAdjustmentRequest');
 const Notification = require('../models/Notification');
 const { successResponse, errorResponse } = require('../utils/response');
 const { getAccessibleLocationIds } = require('../utils/locationScope');
-const { getEthiopianPeriodKey, toEthiopianDate } = require('../utils/ethiopianDate');
+const { normalizeRole } = require('../middleware/auth');
+const { getEthiopianPeriodKey, getEthiopianMonthStart, toEthiopianDate } = require('../utils/ethiopianDate');
 
 /**
  * BR-22: Read-only live dashboard driven directly from the ledger,
@@ -177,7 +180,59 @@ const getDashboardSummary = async (req, res) => {
       })
     ]);
 
-    // 6. Unread alert notifications for current user
+    // 6. Officer monthly adjustments & write-offs (count & total quantity) + pending approval count
+    const callerRole = normalizeRole(req.user.role);
+    const isOfficer = ['zone_officer', 'woreda_officer', 'kebele_officer'].includes(callerRole);
+    let monthlyAdjustmentsAndWriteOffs = null;
+    let pendingAdjustmentRequestsCount = 0;
+
+    if (isOfficer) {
+      const ethMonthStart = getEthiopianMonthStart(now);
+      const userLocId = req.user.locationId ? req.user.locationId._id || req.user.locationId : null;
+
+      const [movementAgg, pendingReqCount] = await Promise.all([
+        StockMovement.aggregate([
+          {
+            $match: {
+              ...locFilter,
+              type: { $in: ['adjustment', 'write_off'] },
+              createdAt: { $gte: ethMonthStart }
+            }
+          },
+          {
+            $group: {
+              _id: '$type',
+              count: { $sum: 1 },
+              totalQuantity: { $sum: { $abs: '$quantityChange' } },
+              netQuantity: { $sum: '$quantityChange' }
+            }
+          }
+        ]),
+        userLocId
+          ? StockAdjustmentRequest.countDocuments({ officeId: userLocId, status: 'pending' })
+          : 0
+      ]);
+
+      const adjRow = movementAgg.find(r => r._id === 'adjustment');
+      const woRow = movementAgg.find(r => r._id === 'write_off');
+
+      const adjustmentsCount = adjRow ? adjRow.count : 0;
+      const adjustmentsQuantity = adjRow ? Number(adjRow.totalQuantity.toFixed(4)) : 0;
+      const writeOffsCount = woRow ? woRow.count : 0;
+      const writeOffsQuantity = woRow ? Number(woRow.totalQuantity.toFixed(4)) : 0;
+
+      monthlyAdjustmentsAndWriteOffs = {
+        adjustmentsCount,
+        adjustmentsQuantity,
+        writeOffsCount,
+        writeOffsQuantity,
+        totalCount: adjustmentsCount + writeOffsCount,
+        totalQuantity: Number((adjustmentsQuantity + writeOffsQuantity).toFixed(4))
+      };
+      pendingAdjustmentRequestsCount = pendingReqCount;
+    }
+
+    // 7. Unread alert notifications for current user
     const [activeAlertsCount, recentAlerts] = await Promise.all([
       Notification.countDocuments({ userId: req.user._id, category: 'alert', isRead: false }),
       Notification.find({ userId: req.user._id, category: 'alert', isRead: false })
@@ -215,7 +270,8 @@ const getDashboardSummary = async (req, res) => {
           expiringBatches: expiringSoon.slice(0, 10),
           activeAlertsCount,
           monthlyDistributionsCount,
-          monthlyReversedCount
+          monthlyReversedCount,
+          ...(isOfficer ? { monthlyAdjustmentsAndWriteOffs, pendingAdjustmentRequestsCount } : {})
         },
         recentAlerts
       },

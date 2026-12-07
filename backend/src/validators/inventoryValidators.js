@@ -4,7 +4,8 @@ const {
   optionalObjectIdSchema,
   positiveNumberSchema,
   nonNegativeNumberSchema,
-  validDateSchema
+  validDateSchema,
+  idParamSchema
 } = require('./common');
 
 const listInventorySchema = {
@@ -77,6 +78,7 @@ const writeOffStockSchema = {
       .trim()
       .min(1, 'Batch number is required')
       .max(60),
+    quantity: positiveNumberSchema('Quantity').optional(),
     reason: z
       .string({ required_error: 'Write-off reason is required' })
       .trim()
@@ -107,6 +109,30 @@ const setStockLevelSchema = {
   })
 };
 
+const listAdjustmentRequestsSchema = {
+  query: z.object({
+    status: z.enum(['pending', 'approved', 'rejected', 'all']).optional()
+  })
+};
+
+const decideAdjustmentRequestSchema = {
+  params: idParamSchema,
+  body: z
+    .object({
+      decision: z.enum(['approve', 'reject']),
+      decisionReason: z.string().trim().max(500).optional()
+    })
+    .superRefine((data, ctx) => {
+      if (data.decision === 'reject' && (!data.decisionReason || data.decisionReason.trim().length < 10)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['decisionReason'],
+          message: 'Rejection reason must be at least 10 characters'
+        });
+      }
+    })
+};
+
 module.exports = {
   listInventorySchema,
   expiringQuerySchema,
@@ -115,5 +141,7 @@ module.exports = {
   adjustStockSchema,
   writeOffStockSchema,
   recordStockCountSchema,
-  setStockLevelSchema
+  setStockLevelSchema,
+  listAdjustmentRequestsSchema,
+  decideAdjustmentRequestSchema
 };

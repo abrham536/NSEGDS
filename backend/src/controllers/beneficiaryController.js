@@ -23,23 +23,54 @@ const computeAgeFromDob = (dob, fallbackAge = 0) => {
 };
 
 /**
- * BR-08: Checks system-wide ID uniqueness across household heads and ACTIVE family members.
+ * BR-08: Checks ID uniqueness across household heads and ACTIVE family members.
+ * - Fayda IDs: system-wide check on the 16-digit number.
+ * - Kebele (or any non-Fayda) IDs: duplicate only when idType, normalized ID number, and issuing kebeleId all match.
  * Removed members (e.g. marriage/left) are excluded so they can join another household.
  */
-const checkGlobalIdCollision = async (idValue, excludeHouseholdId = null) => {
+const checkGlobalIdCollision = async (
+  idValue,
+  excludeHouseholdId = null,
+  { idType = null, kebeleId = null, issuingKebeleId = null } = {}
+) => {
   if (!idValue) return null;
   const cleanId = idValue.trim().toUpperCase();
   const normId = normalizeIdKey(idValue);
+  const effectiveIdType = idType ? String(idType).trim().toLowerCase() : 'fayda';
+  const targetIssuingKebeleId = issuingKebeleId || kebeleId || null;
 
   // 1. Check Household Head IDs
-  const headMatch = await Beneficiary.findOne({
-    _id: { $ne: excludeHouseholdId },
-    $or: [
-      { faydaId: cleanId },
-      { idNumber: cleanId },
-      ...(normId ? [{ normalizedId: normId }] : [])
-    ]
-  }).populate('kebeleId woredaId');
+  let headMatch = null;
+  if (effectiveIdType === 'fayda') {
+    headMatch = await Beneficiary.findOne({
+      _id: { $ne: excludeHouseholdId },
+      $or: [
+        { faydaId: cleanId },
+        { idNumber: cleanId },
+        ...(normId ? [{ normalizedId: normId }] : [])
+      ]
+    }).populate('kebeleId woredaId');
+  } else if (targetIssuingKebeleId) {
+    headMatch = await Beneficiary.findOne({
+      _id: { $ne: excludeHouseholdId },
+      idType: effectiveIdType,
+      $and: [
+        {
+          $or: [
+            ...(normId ? [{ normalizedId: normId }] : []),
+            { idNumber: cleanId }
+          ]
+        },
+        {
+          $or: [
+            { issuingKebeleId: targetIssuingKebeleId },
+            { issuingKebeleId: null, kebeleId: targetIssuingKebeleId },
+            { issuingKebeleId: { $exists: false }, kebeleId: targetIssuingKebeleId }
+          ]
+        }
+      ]
+    }).populate('kebeleId woredaId');
+  }
 
   if (headMatch) {
     return {
@@ -173,13 +204,23 @@ const getBeneficiaryById = async (req, res) => {
 
 const checkIdAvailability = async (req, res) => {
   try {
-    const { idNumber, faydaId, excludeId } = req.query;
+    const { idNumber, faydaId, idType, kebeleId, excludeId } = req.query;
     const targetId = faydaId || idNumber;
     if (!targetId) {
       return errorResponse(res, 'ID number or Fayda ID is required', 400);
     }
 
-    const collision = await checkGlobalIdCollision(targetId, excludeId || null);
+    const callerKebeleId =
+      req.user?.locationId?.type === 'kebele'
+        ? req.user.locationId._id || req.user.locationId
+        : null;
+    const resolvedKebeleId = kebeleId || callerKebeleId;
+    const resolvedIdType = idType ? String(idType).trim().toLowerCase() : 'fayda';
+
+    const collision = await checkGlobalIdCollision(targetId, excludeId || null, {
+      idType: resolvedIdType,
+      kebeleId: resolvedKebeleId
+    });
 
     if (collision) {
       const msg =
@@ -194,7 +235,13 @@ const checkIdAvailability = async (req, res) => {
       });
     }
 
-    return successResponse(res, { available: true, message: 'ID number is available across North Shewa Zone' });
+    return successResponse(res, {
+      available: true,
+      message:
+        resolvedIdType === 'fayda'
+          ? 'ID number is available across North Shewa Zone'
+          : 'Kebele ID number is available in this Kebele'
+    });
   } catch (err) {
     return errorResponse(res, 'Failed to check ID availability', 500);
   }
@@ -232,7 +279,8 @@ const registerBeneficiary = async (req, res) => {
       );
     }
 
-    const isFayda = idType !== 'kebele';
+    const normalizedIdType = idType ? String(idType).trim().toLowerCase() : 'fayda';
+    const isFayda = normalizedIdType === 'fayda';
     if (isFayda && !/^\d{16}$/.test(primaryFayda)) {
       return errorResponse(
         res,
@@ -240,7 +288,7 @@ const registerBeneficiary = async (req, res) => {
         400
       );
     }
-    if (/^\d+$/.test(primaryFayda) && primaryFayda.length !== 16) {
+    if (isFayda && /^\d+$/.test(primaryFayda) && primaryFayda.length !== 16) {
       return errorResponse(
         res,
         'Ethiopian National ID (Fayda / ፋይዳ) must consist of exactly 16 numeric digits (e.g. 1234567890123456).',
@@ -257,8 +305,11 @@ const registerBeneficiary = async (req, res) => {
       );
     }
 
-    // 1. System-wide Unique ID check (BR-08)
-    const headCollision = await checkGlobalIdCollision(primaryFayda);
+    // 1. Unique ID check (BR-08: Fayda system-wide; Kebele/non-Fayda scoped to idType + normalizedId + issuing kebeleId)
+    const headCollision = await checkGlobalIdCollision(primaryFayda, null, {
+      idType: normalizedIdType,
+      kebeleId
+    });
     if (headCollision) {
       await logAudit(req, 'FRAUD_DUPLICATE_HEAD_BLOCKED', 'Beneficiary', null, {
         attemptedFayda: primaryFayda,
@@ -405,10 +456,10 @@ const registerBeneficiary = async (req, res) => {
     // W3 Step 1 & BR-11: New household starts as 'registered' — must be verified by Woreda Officer
     const beneficiary = await Beneficiary.create({
       rationCardId,
-      faydaId: primaryFayda,
+      ...(isFayda ? { faydaId: primaryFayda } : {}),
       idNumber: primaryFayda,
       normalizedId: normalizeIdKey(primaryFayda),
-      idType: isFayda ? 'fayda' : 'kebele',
+      idType: isFayda ? 'fayda' : normalizedIdType,
       headName: headName.trim(),
       gender,
       maritalStatus: maritalStatus || 'Married',
@@ -417,6 +468,7 @@ const registerBeneficiary = async (req, res) => {
       houseNumber: houseNumber ? houseNumber.trim() : '',
       address: address ? address.trim() : '',
       kebeleId: kebele._id,
+      issuingKebeleId: kebele._id,
       woredaId,
       familyMembers: sanitizedFamilyMembers,
       familySize: calculatedFamilySize,
@@ -782,7 +834,15 @@ const reassignHead = async (req, res) => {
       return errorResponse(res, 'A valid ID number is required for the new household head', 400);
     }
 
-    const collision = await checkGlobalIdCollision(candidateId, beneficiary._id);
+    const resolvedHeadIdType = idType
+      ? String(idType).trim().toLowerCase()
+      : /^\d{16}$/.test(candidateId)
+      ? 'fayda'
+      : 'kebele';
+    const collision = await checkGlobalIdCollision(candidateId, beneficiary._id, {
+      idType: resolvedHeadIdType,
+      kebeleId: beneficiary.kebeleId
+    });
     if (collision) {
       return errorResponse(res, `ID ${candidateId} is already active in another household`, 409);
     }
@@ -790,8 +850,13 @@ const reassignHead = async (req, res) => {
     const oldHeadName = beneficiary.headName;
     beneficiary.headName = newHead.name;
     beneficiary.gender = newHead.gender || beneficiary.gender;
-    beneficiary.idType = idType || (/^\d{16}$/.test(candidateId) ? 'fayda' : 'kebele');
-    beneficiary.faydaId = candidateId;
+    beneficiary.idType = resolvedHeadIdType;
+    if (resolvedHeadIdType === 'fayda') {
+      beneficiary.faydaId = candidateId;
+    } else {
+      beneficiary.faydaId = undefined;
+      beneficiary.issuingKebeleId = beneficiary.kebeleId;
+    }
     beneficiary.idNumber = candidateId;
     beneficiary.normalizedId = normalizeIdKey(candidateId);
 
@@ -1294,7 +1359,15 @@ const bulkImportBeneficiaries = async (req, res) => {
       }
 
       const cleanIdUpper = normalizeIdKey(primaryId);
-      if (seenIdsInBatch.has(cleanIdUpper)) {
+      const rowIdType = row.idType
+        ? String(row.idType).trim().toLowerCase()
+        : /^\d{16}$/.test(primaryId)
+        ? 'fayda'
+        : 'kebele';
+      const isFayda = rowIdType === 'fayda';
+      const batchDedupKey = `${rowIdType}:${cleanIdUpper}`;
+
+      if (seenIdsInBatch.has(batchDedupKey)) {
         skipped.push({
           row: rowNum,
           headName,
@@ -1304,7 +1377,10 @@ const bulkImportBeneficiaries = async (req, res) => {
         continue;
       }
 
-      const collision = await checkGlobalIdCollision(primaryId);
+      const collision = await checkGlobalIdCollision(primaryId, null, {
+        idType: rowIdType,
+        kebeleId: kebele._id
+      });
       if (collision) {
         skipped.push({
           row: rowNum,
@@ -1315,18 +1391,17 @@ const bulkImportBeneficiaries = async (req, res) => {
         continue;
       }
 
-      seenIdsInBatch.add(cleanIdUpper);
+      seenIdsInBatch.add(batchDedupKey);
       const seq = await Counter.getNextSequence(counterKey);
       const rationCardId = `${kebeleCode}-${String(seq).padStart(6, '0')}`;
-      const isFayda = row.idType === 'fayda' || /^\d{16}$/.test(primaryId);
 
       // Imported households start as 'registered' and await Woreda Officer verification (BR-11)
       const created = await Beneficiary.create({
         rationCardId,
-        faydaId: primaryId,
+        ...(isFayda ? { faydaId: primaryId } : {}),
         idNumber: primaryId,
         normalizedId: cleanIdUpper,
-        idType: isFayda ? 'fayda' : 'kebele',
+        idType: isFayda ? 'fayda' : rowIdType,
         headName,
         gender,
         maritalStatus: row.maritalStatus || 'Married',
@@ -1335,6 +1410,7 @@ const bulkImportBeneficiaries = async (req, res) => {
         houseNumber: (row.houseNumber || '').trim(),
         address: (row.address || '').trim(),
         kebeleId: kebele._id,
+        issuingKebeleId: kebele._id,
         woredaId: kebele.parentId,
         familyMembers: [],
         familySize,

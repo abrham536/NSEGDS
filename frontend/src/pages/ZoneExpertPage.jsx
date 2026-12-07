@@ -28,6 +28,7 @@ export const ZoneExpertPage = () => {
   const [loading, setLoading] = useState(true);
   const [msg, setMsg] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
+  const [modalError, setModalError] = useState('');
 
   // Modals
   const [showWoredaModal, setShowWoredaModal] = useState(false);
@@ -43,7 +44,7 @@ export const ZoneExpertPage = () => {
   });
 
   const [showDistModal, setShowDistModal] = useState(false);
-  const [distForm, setDistForm] = useState({ fullName: '', username: '', password: '', phone: '' });
+  const [distForm, setDistForm] = useState({ role: 'distributer', locationId: '', fullName: '', username: '', password: '', phone: '' });
 
   const [showGoodModal, setShowGoodModal] = useState(false);
   const [goodForm, setGoodForm] = useState({ name: '', nameAm: '', category: 'Subsidized Essential', unit: 'kg', priceCeiling: 0 });
@@ -82,6 +83,7 @@ export const ZoneExpertPage = () => {
 
   const openWoredaModal = async () => {
     setErrorMsg('');
+    setModalError('');
     try {
       const res = await api.get('/locations/next-code?type=woreda');
       setWoredaForm(prev => ({ ...prev, code: res.data.data?.nextCode || 'NSZ-W29' }));
@@ -95,33 +97,36 @@ export const ZoneExpertPage = () => {
     e.preventDefault();
     setMsg('');
     setErrorMsg('');
-    const pwCheck = validatePassword(woredaForm.officerPassword, woredaForm.officerUsername);
+    setModalError('');
+    const cleanUsername = woredaForm.officerUsername.trim().toLowerCase();
+    const pwCheck = validatePassword(woredaForm.officerPassword, cleanUsername);
     if (!pwCheck.isValid) {
-      setErrorMsg(pwCheck.message);
+      setModalError(pwCheck.message);
       return;
     }
 
     try {
       const res = await api.post('/locations/woreda-with-officer', {
-        name: woredaForm.name,
-        nameAm: woredaForm.nameAm,
-        code: woredaForm.code,
+        name: woredaForm.name.trim(),
+        nameAm: woredaForm.nameAm.trim(),
+        code: woredaForm.code.trim(),
         adminType: woredaForm.adminType,
         officer: {
-          fullName: woredaForm.officerFullName,
-          username: woredaForm.officerUsername,
+          fullName: woredaForm.officerFullName.trim(),
+          username: cleanUsername,
           password: woredaForm.officerPassword,
-          phone: woredaForm.officerPhone || undefined
+          phone: woredaForm.officerPhone.trim() || undefined
         }
       });
       if (res.data.success) {
-        setMsg(res.data.message);
+        setMsg(res.data.message || `Woreda '${woredaForm.name}' and Officer '${cleanUsername}' created successfully.`);
         setShowWoredaModal(false);
         setWoredaForm({ name: '', nameAm: '', code: '', adminType: 'RURAL_WOREDA', officerFullName: '', officerUsername: '', officerPassword: '', officerPhone: '' });
         fetchData();
+        window.scrollTo({ top: 0, behavior: 'smooth' });
       }
     } catch (err) {
-      setErrorMsg(extractApiErrorMessage(err, 'Failed to create Woreda and Officer'));
+      setModalError(extractApiErrorMessage(err, 'Failed to create Woreda and Officer'));
     }
   };
 
@@ -129,29 +134,43 @@ export const ZoneExpertPage = () => {
     e.preventDefault();
     setMsg('');
     setErrorMsg('');
-    const pwCheck = validatePassword(distForm.password, distForm.username);
+    setModalError('');
+    const cleanUsername = distForm.username.trim().toLowerCase();
+    const pwCheck = validatePassword(distForm.password, cleanUsername);
     if (!pwCheck.isValid) {
-      setErrorMsg(pwCheck.message);
+      setModalError(pwCheck.message);
+      return;
+    }
+
+    if (distForm.role === 'woreda_officer' && !distForm.locationId) {
+      setModalError('Please select a target Woreda for the Woreda Officer.');
       return;
     }
 
     try {
-      const res = await api.post('/users', {
-        fullName: distForm.fullName,
-        username: distForm.username,
+      const payload = {
+        fullName: distForm.fullName.trim(),
+        username: cleanUsername,
         password: distForm.password,
-        phone: distForm.phone || undefined,
-        role: 'distributer',
+        phone: distForm.phone.trim() || undefined,
+        role: distForm.role || 'distributer',
         mustChangePassword: true
-      });
+      };
+      if (distForm.role === 'woreda_officer') {
+        payload.locationId = distForm.locationId;
+      }
+
+      const res = await api.post('/users', payload);
       if (res.data.success) {
-        setMsg(`Zone Distributer '${res.data.data.username}' created.`);
+        const roleLabel = distForm.role === 'woreda_officer' ? 'Woreda Officer' : 'Zone Distributer';
+        setMsg(`${roleLabel} '${res.data.data.fullName}' (${res.data.data.username}) created successfully.`);
         setShowDistModal(false);
-        setDistForm({ fullName: '', username: '', password: '', phone: '' });
+        setDistForm({ role: 'distributer', locationId: '', fullName: '', username: '', password: '', phone: '' });
         fetchData();
+        window.scrollTo({ top: 0, behavior: 'smooth' });
       }
     } catch (err) {
-      setErrorMsg(extractApiErrorMessage(err, 'Failed to create Zone Distributer'));
+      setModalError(extractApiErrorMessage(err, 'Failed to create user'));
     }
   };
 
@@ -159,19 +178,20 @@ export const ZoneExpertPage = () => {
     e.preventDefault();
     setMsg('');
     setErrorMsg('');
+    setModalError('');
     try {
       const res = await api.post('/goods', {
         ...goodForm,
         priceCeiling: Number(goodForm.priceCeiling || 0)
       });
       if (res.data.success) {
-        setMsg(`Commodity '${res.data.data.name}' added to catalog.`);
+        setMsg(`Commodity '${res.data.data.name}' added to catalog successfully.`);
         setShowGoodModal(false);
         setGoodForm({ name: '', nameAm: '', category: 'Subsidized Essential', unit: 'kg', priceCeiling: 0 });
         fetchData();
       }
     } catch (err) {
-      setErrorMsg(extractApiErrorMessage(err, 'Failed to create commodity'));
+      setModalError(extractApiErrorMessage(err, 'Failed to create commodity'));
     }
   };
 
@@ -179,6 +199,7 @@ export const ZoneExpertPage = () => {
     e.preventDefault();
     setMsg('');
     setErrorMsg('');
+    setModalError('');
     try {
       const res = await api.post('/quota-rules', {
         goodsId: quotaForm.goodsId,
@@ -187,12 +208,12 @@ export const ZoneExpertPage = () => {
         active: true
       });
       if (res.data.success) {
-        setMsg('Monthly quota rule updated (applies to future distributions).');
+        setMsg('Monthly quota rule updated successfully (applies to future distributions).');
         setShowQuotaModal(false);
         fetchData();
       }
     } catch (err) {
-      setErrorMsg(extractApiErrorMessage(err, 'Failed to save quota rule'));
+      setModalError(extractApiErrorMessage(err, 'Failed to save quota rule'));
     }
   };
 
@@ -365,11 +386,30 @@ export const ZoneExpertPage = () => {
         </div>
       ) : (
         <div className="card">
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem', flexWrap: 'wrap', gap: '0.5rem' }}>
             <h3>Hierarchical Staff Under Zone</h3>
-            <button className="btn btn-primary btn-sm" onClick={() => setShowDistModal(true)}>
-              <UserPlus size={15} /> Add Zone Distributer
-            </button>
+            <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+              <button
+                className="btn btn-secondary btn-sm"
+                onClick={() => {
+                  setModalError('');
+                  setDistForm({ role: 'woreda_officer', locationId: woredas[0]?._id || '', fullName: '', username: '', password: '', phone: '' });
+                  setShowDistModal(true);
+                }}
+              >
+                <UserPlus size={15} /> Add Woreda Officer
+              </button>
+              <button
+                className="btn btn-primary btn-sm"
+                onClick={() => {
+                  setModalError('');
+                  setDistForm({ role: 'distributer', locationId: '', fullName: '', username: '', password: '', phone: '' });
+                  setShowDistModal(true);
+                }}
+              >
+                <UserPlus size={15} /> Add Zone Distributer
+              </button>
+            </div>
           </div>
           <table>
             <thead>
@@ -401,20 +441,26 @@ export const ZoneExpertPage = () => {
           <div className="modal-card" style={{ maxWidth: '500px' }}>
             <div className="modal-header">
               <h3>Create Woreda &amp; Woreda Officer</h3>
-              <button className="btn btn-secondary btn-sm" onClick={() => setShowWoredaModal(false)}><X size={16} /></button>
+              <button className="btn btn-secondary btn-sm" onClick={() => { setModalError(''); setShowWoredaModal(false); }}><X size={16} /></button>
             </div>
+            {modalError && (
+              <div className="alert-banner alert-danger" style={{ marginBottom: '1rem' }}>
+                <AlertTriangle size={16} /> <span>{modalError}</span>
+              </div>
+            )}
             <form onSubmit={handleCreateWoreda}>
               <div className="form-group"><label>Woreda Name</label><input className="form-control" required value={woredaForm.name} onChange={e => setWoredaForm({ ...woredaForm, name: e.target.value })} /></div>
               <div className="form-group"><label>Woreda Code</label><input className="form-control" required value={woredaForm.code} onChange={e => setWoredaForm({ ...woredaForm, code: e.target.value })} /></div>
               <div className="form-group"><label>Officer Full Name</label><input className="form-control" required value={woredaForm.officerFullName} onChange={e => setWoredaForm({ ...woredaForm, officerFullName: e.target.value })} /></div>
               <div className="form-group"><label>Officer Username</label><input className="form-control" required value={woredaForm.officerUsername} onChange={e => setWoredaForm({ ...woredaForm, officerUsername: e.target.value })} /></div>
+              <div className="form-group"><label>Officer Phone (Optional)</label><input className="form-control" value={woredaForm.officerPhone} onChange={e => setWoredaForm({ ...woredaForm, officerPhone: e.target.value })} placeholder="0911223344" /></div>
               <div className="form-group">
                 <label>Temporary Password</label>
                 <input type="password" className="form-control" required value={woredaForm.officerPassword} onChange={e => setWoredaForm({ ...woredaForm, officerPassword: e.target.value })} />
                 <PasswordRequirements password={woredaForm.officerPassword} username={woredaForm.officerUsername} />
               </div>
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '1rem' }}>
-                <button type="button" className="btn btn-secondary" onClick={() => setShowWoredaModal(false)}>Cancel</button>
+                <button type="button" className="btn btn-secondary" onClick={() => { setModalError(''); setShowWoredaModal(false); }}>Cancel</button>
                 <button type="submit" className="btn btn-primary">Create Woreda &amp; Officer</button>
               </div>
             </form>
@@ -422,26 +468,40 @@ export const ZoneExpertPage = () => {
         </div>
       )}
 
-      {/* Modal: Add Zone Distributer */}
+      {/* Modal: Add Zone Distributer or Woreda Officer */}
       {showDistModal && (
         <div className="modal-overlay">
           <div className="modal-card" style={{ maxWidth: '460px' }}>
             <div className="modal-header">
-              <h3>Add Zone Distributer</h3>
-              <button className="btn btn-secondary btn-sm" onClick={() => setShowDistModal(false)}><X size={16} /></button>
+              <h3>{distForm.role === 'woreda_officer' ? 'Add Woreda Officer' : 'Add Zone Distributer'}</h3>
+              <button className="btn btn-secondary btn-sm" onClick={() => { setModalError(''); setShowDistModal(false); }}><X size={16} /></button>
             </div>
+            {modalError && (
+              <div className="alert-banner alert-danger" style={{ marginBottom: '1rem' }}>
+                <AlertTriangle size={16} /> <span>{modalError}</span>
+              </div>
+            )}
             <form onSubmit={handleCreateZoneDistributer}>
+              {distForm.role === 'woreda_officer' && (
+                <div className="form-group">
+                  <label>Target Woreda</label>
+                  <select className="form-control" required value={distForm.locationId} onChange={e => setDistForm({ ...distForm, locationId: e.target.value })}>
+                    <option value="">Select Woreda...</option>
+                    {woredas.map(w => <option key={w._id} value={w._id}>{w.name} ({w.code})</option>)}
+                  </select>
+                </div>
+              )}
               <div className="form-group"><label>Full Name</label><input className="form-control" required value={distForm.fullName} onChange={e => setDistForm({ ...distForm, fullName: e.target.value })} /></div>
               <div className="form-group"><label>Username</label><input className="form-control" required value={distForm.username} onChange={e => setDistForm({ ...distForm, username: e.target.value })} /></div>
-              <div className="form-group"><label>Phone</label><input className="form-control" value={distForm.phone} onChange={e => setDistForm({ ...distForm, phone: e.target.value })} placeholder="0911223344" /></div>
+              <div className="form-group"><label>Phone (Optional)</label><input className="form-control" value={distForm.phone} onChange={e => setDistForm({ ...distForm, phone: e.target.value })} placeholder="0911223344" /></div>
               <div className="form-group">
                 <label>Temporary Password</label>
                 <input type="password" className="form-control" required value={distForm.password} onChange={e => setDistForm({ ...distForm, password: e.target.value })} />
                 <PasswordRequirements password={distForm.password} username={distForm.username} />
               </div>
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '1rem' }}>
-                <button type="button" className="btn btn-secondary" onClick={() => setShowDistModal(false)}>Cancel</button>
-                <button type="submit" className="btn btn-primary">Create Zone Distributer</button>
+                <button type="button" className="btn btn-secondary" onClick={() => { setModalError(''); setShowDistModal(false); }}>Cancel</button>
+                <button type="submit" className="btn btn-primary">{distForm.role === 'woreda_officer' ? 'Create Woreda Officer' : 'Create Zone Distributer'}</button>
               </div>
             </form>
           </div>
@@ -454,8 +514,13 @@ export const ZoneExpertPage = () => {
           <div className="modal-card" style={{ maxWidth: '440px' }}>
             <div className="modal-header">
               <h3>Add Essential Commodity</h3>
-              <button className="btn btn-secondary btn-sm" onClick={() => setShowGoodModal(false)}><X size={16} /></button>
+              <button className="btn btn-secondary btn-sm" onClick={() => { setModalError(''); setShowGoodModal(false); }}><X size={16} /></button>
             </div>
+            {modalError && (
+              <div className="alert-banner alert-danger" style={{ marginBottom: '1rem' }}>
+                <AlertTriangle size={16} /> <span>{modalError}</span>
+              </div>
+            )}
             <form onSubmit={handleCreateGood}>
               <div className="form-group"><label>Commodity Name</label><input className="form-control" required value={goodForm.name} onChange={e => setGoodForm({ ...goodForm, name: e.target.value })} /></div>
               <div className="form-group"><label>Amharic Name</label><input className="form-control" value={goodForm.nameAm} onChange={e => setGoodForm({ ...goodForm, nameAm: e.target.value })} /></div>
@@ -484,8 +549,13 @@ export const ZoneExpertPage = () => {
           <div className="modal-card" style={{ maxWidth: '440px' }}>
             <div className="modal-header">
               <h3>Set Monthly Quota Rule</h3>
-              <button className="btn btn-secondary btn-sm" onClick={() => setShowQuotaModal(false)}><X size={16} /></button>
+              <button className="btn btn-secondary btn-sm" onClick={() => { setModalError(''); setShowQuotaModal(false); }}><X size={16} /></button>
             </div>
+            {modalError && (
+              <div className="alert-banner alert-danger" style={{ marginBottom: '1rem' }}>
+                <AlertTriangle size={16} /> <span>{modalError}</span>
+              </div>
+            )}
             <form onSubmit={handleSaveQuotaRule}>
               <div className="form-group">
                 <label>Commodity</label>

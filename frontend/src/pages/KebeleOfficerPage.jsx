@@ -23,6 +23,7 @@ export const KebeleOfficerPage = () => {
   const [loading, setLoading] = useState(true);
   const [msg, setMsg] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
+  const [modalError, setModalError] = useState('');
 
   const [showDistModal, setShowDistModal] = useState(false);
   const [distForm, setDistForm] = useState({ fullName: '', username: '', password: '', phone: '' });
@@ -78,29 +79,32 @@ export const KebeleOfficerPage = () => {
     e.preventDefault();
     setMsg('');
     setErrorMsg('');
-    const pwCheck = validatePassword(distForm.password, distForm.username);
+    setModalError('');
+    const cleanUsername = distForm.username.trim().toLowerCase();
+    const pwCheck = validatePassword(distForm.password, cleanUsername);
     if (!pwCheck.isValid) {
-      setErrorMsg(pwCheck.message);
+      setModalError(pwCheck.message);
       return;
     }
 
     try {
       const res = await api.post('/users', {
-        fullName: distForm.fullName,
-        username: distForm.username,
+        fullName: distForm.fullName.trim(),
+        username: cleanUsername,
         password: distForm.password,
-        phone: distForm.phone || undefined,
+        phone: distForm.phone.trim() || undefined,
         role: 'distributer',
         mustChangePassword: true
       });
       if (res.data.success) {
-        setMsg(`Kebele Distributer '${res.data.data.username}' created.`);
+        setMsg(`Kebele Distributer '${res.data.data.fullName}' (${res.data.data.username}) created successfully.`);
         setShowDistModal(false);
         setDistForm({ fullName: '', username: '', password: '', phone: '' });
         fetchData();
+        window.scrollTo({ top: 0, behavior: 'smooth' });
       }
     } catch (err) {
-      setErrorMsg(extractApiErrorMessage(err, 'Failed to create Kebele Distributer'));
+      setModalError(extractApiErrorMessage(err, 'Failed to create Kebele Distributer'));
     }
   };
 
@@ -224,7 +228,7 @@ export const KebeleOfficerPage = () => {
         <div className="card">
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
             <h3>Kebele Distributers</h3>
-            <button className="btn btn-primary btn-sm" onClick={() => setShowDistModal(true)}>
+            <button className="btn btn-primary btn-sm" onClick={() => { setModalError(''); setShowDistModal(true); }}>
               <UserPlus size={15} /> Add Kebele Distributer
             </button>
           </div>
@@ -256,19 +260,24 @@ export const KebeleOfficerPage = () => {
           <div className="modal-card" style={{ maxWidth: '460px' }}>
             <div className="modal-header">
               <h3>Add Kebele Distributer</h3>
-              <button className="btn btn-secondary btn-sm" onClick={() => setShowDistModal(false)}><X size={16} /></button>
+              <button className="btn btn-secondary btn-sm" onClick={() => { setModalError(''); setShowDistModal(false); }}><X size={16} /></button>
             </div>
+            {modalError && (
+              <div className="alert-banner alert-danger" style={{ marginBottom: '1rem' }}>
+                <AlertTriangle size={16} /> <span>{modalError}</span>
+              </div>
+            )}
             <form onSubmit={handleCreateKebeleDistributer}>
               <div className="form-group"><label>Full Name</label><input className="form-control" required value={distForm.fullName} onChange={e => setDistForm({ ...distForm, fullName: e.target.value })} /></div>
               <div className="form-group"><label>Username</label><input className="form-control" required value={distForm.username} onChange={e => setDistForm({ ...distForm, username: e.target.value })} /></div>
-              <div className="form-group"><label>Phone</label><input className="form-control" value={distForm.phone} onChange={e => setDistForm({ ...distForm, phone: e.target.value })} placeholder="0911223344" /></div>
+              <div className="form-group"><label>Phone (Optional)</label><input className="form-control" value={distForm.phone} onChange={e => setDistForm({ ...distForm, phone: e.target.value })} placeholder="0911223344" /></div>
               <div className="form-group">
                 <label>Temporary Password</label>
                 <input type="password" className="form-control" required value={distForm.password} onChange={e => setDistForm({ ...distForm, password: e.target.value })} />
                 <PasswordRequirements password={distForm.password} username={distForm.username} />
               </div>
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '1rem' }}>
-                <button type="button" className="btn btn-secondary" onClick={() => setShowDistModal(false)}>Cancel</button>
+                <button type="button" className="btn btn-secondary" onClick={() => { setModalError(''); setShowDistModal(false); }}>Cancel</button>
                 <button type="submit" className="btn btn-primary">Create Kebele Distributer</button>
               </div>
             </form>

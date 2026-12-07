@@ -28,6 +28,7 @@ export const WoredaOfficerPage = () => {
   const [loading, setLoading] = useState(true);
   const [msg, setMsg] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
+  const [modalError, setModalError] = useState('');
 
   const [showKebeleModal, setShowKebeleModal] = useState(false);
   const [kebeleForm, setKebeleForm] = useState({
@@ -41,7 +42,7 @@ export const WoredaOfficerPage = () => {
   });
 
   const [showDistModal, setShowDistModal] = useState(false);
-  const [distForm, setDistForm] = useState({ fullName: '', username: '', password: '', phone: '' });
+  const [distForm, setDistForm] = useState({ role: 'distributer', locationId: '', fullName: '', username: '', password: '', phone: '' });
 
   const fetchData = async () => {
     try {
@@ -99,6 +100,8 @@ export const WoredaOfficerPage = () => {
   };
 
   const openKebeleModal = async () => {
+    setErrorMsg('');
+    setModalError('');
     try {
       const res = await api.get(`/locations/next-code?type=kebele&parentId=${woredaId}`);
       setKebeleForm(prev => ({ ...prev, code: res.data.data?.nextCode || '' }));
@@ -112,33 +115,36 @@ export const WoredaOfficerPage = () => {
     e.preventDefault();
     setMsg('');
     setErrorMsg('');
-    const pwCheck = validatePassword(kebeleForm.officerPassword, kebeleForm.officerUsername);
+    setModalError('');
+    const cleanUsername = kebeleForm.officerUsername.trim().toLowerCase();
+    const pwCheck = validatePassword(kebeleForm.officerPassword, cleanUsername);
     if (!pwCheck.isValid) {
-      setErrorMsg(pwCheck.message);
+      setModalError(pwCheck.message);
       return;
     }
 
     try {
       const res = await api.post('/locations/kebele-with-officer', {
-        name: kebeleForm.name,
-        nameAm: kebeleForm.nameAm,
-        code: kebeleForm.code,
-        woredaId,
+        name: kebeleForm.name.trim(),
+        nameAm: kebeleForm.nameAm.trim(),
+        code: kebeleForm.code.trim(),
+        woredaId: woredaId || undefined,
         officer: {
-          fullName: kebeleForm.officerFullName,
-          username: kebeleForm.officerUsername,
+          fullName: kebeleForm.officerFullName.trim(),
+          username: cleanUsername,
           password: kebeleForm.officerPassword,
-          phone: kebeleForm.officerPhone || undefined
+          phone: kebeleForm.officerPhone.trim() || undefined
         }
       });
       if (res.data.success) {
-        setMsg(res.data.message);
+        setMsg(res.data.message || `Kebele '${kebeleForm.name}' and Officer '${cleanUsername}' created successfully.`);
         setShowKebeleModal(false);
         setKebeleForm({ name: '', nameAm: '', code: '', officerFullName: '', officerUsername: '', officerPassword: '', officerPhone: '' });
         fetchData();
+        window.scrollTo({ top: 0, behavior: 'smooth' });
       }
     } catch (err) {
-      setErrorMsg(extractApiErrorMessage(err, 'Failed to create Kebele and Officer'));
+      setModalError(extractApiErrorMessage(err, 'Failed to create Kebele and Officer'));
     }
   };
 
@@ -146,29 +152,43 @@ export const WoredaOfficerPage = () => {
     e.preventDefault();
     setMsg('');
     setErrorMsg('');
-    const pwCheck = validatePassword(distForm.password, distForm.username);
+    setModalError('');
+    const cleanUsername = distForm.username.trim().toLowerCase();
+    const pwCheck = validatePassword(distForm.password, cleanUsername);
     if (!pwCheck.isValid) {
-      setErrorMsg(pwCheck.message);
+      setModalError(pwCheck.message);
+      return;
+    }
+
+    if (distForm.role === 'kebele_officer' && !distForm.locationId) {
+      setModalError('Please select a target Kebele for the Kebele Officer.');
       return;
     }
 
     try {
-      const res = await api.post('/users', {
-        fullName: distForm.fullName,
-        username: distForm.username,
+      const payload = {
+        fullName: distForm.fullName.trim(),
+        username: cleanUsername,
         password: distForm.password,
-        phone: distForm.phone || undefined,
-        role: 'distributer',
+        phone: distForm.phone.trim() || undefined,
+        role: distForm.role || 'distributer',
         mustChangePassword: true
-      });
+      };
+      if (distForm.role === 'kebele_officer') {
+        payload.locationId = distForm.locationId;
+      }
+
+      const res = await api.post('/users', payload);
       if (res.data.success) {
-        setMsg(`Woreda Distributer '${res.data.data.username}' created.`);
+        const roleLabel = distForm.role === 'kebele_officer' ? 'Kebele Officer' : 'Woreda Distributer';
+        setMsg(`${roleLabel} '${res.data.data.fullName}' (${res.data.data.username}) created successfully.`);
         setShowDistModal(false);
-        setDistForm({ fullName: '', username: '', password: '', phone: '' });
+        setDistForm({ role: 'distributer', locationId: '', fullName: '', username: '', password: '', phone: '' });
         fetchData();
+        window.scrollTo({ top: 0, behavior: 'smooth' });
       }
     } catch (err) {
-      setErrorMsg(extractApiErrorMessage(err, 'Failed to create Woreda Distributer'));
+      setModalError(extractApiErrorMessage(err, 'Failed to create user'));
     }
   };
 
@@ -284,11 +304,30 @@ export const WoredaOfficerPage = () => {
         </div>
       ) : (
         <div className="card">
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem', flexWrap: 'wrap', gap: '0.5rem' }}>
             <h3>Woreda Distributers &amp; Kebele Staff</h3>
-            <button className="btn btn-primary btn-sm" onClick={() => setShowDistModal(true)}>
-              <UserPlus size={15} /> Add Woreda Distributer
-            </button>
+            <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+              <button
+                className="btn btn-secondary btn-sm"
+                onClick={() => {
+                  setModalError('');
+                  setDistForm({ role: 'kebele_officer', locationId: kebeles[0]?._id || '', fullName: '', username: '', password: '', phone: '' });
+                  setShowDistModal(true);
+                }}
+              >
+                <UserPlus size={15} /> Add Kebele Officer
+              </button>
+              <button
+                className="btn btn-primary btn-sm"
+                onClick={() => {
+                  setModalError('');
+                  setDistForm({ role: 'distributer', locationId: '', fullName: '', username: '', password: '', phone: '' });
+                  setShowDistModal(true);
+                }}
+              >
+                <UserPlus size={15} /> Add Woreda Distributer
+              </button>
+            </div>
           </div>
           <table>
             <thead>
@@ -319,20 +358,26 @@ export const WoredaOfficerPage = () => {
           <div className="modal-card" style={{ maxWidth: '500px' }}>
             <div className="modal-header">
               <h3>Create Kebele &amp; Kebele Officer</h3>
-              <button className="btn btn-secondary btn-sm" onClick={() => setShowKebeleModal(false)}><X size={16} /></button>
+              <button className="btn btn-secondary btn-sm" onClick={() => { setModalError(''); setShowKebeleModal(false); }}><X size={16} /></button>
             </div>
+            {modalError && (
+              <div className="alert-banner alert-danger" style={{ marginBottom: '1rem' }}>
+                <AlertTriangle size={16} /> <span>{modalError}</span>
+              </div>
+            )}
             <form onSubmit={handleCreateKebele}>
               <div className="form-group"><label>Kebele Name</label><input className="form-control" required value={kebeleForm.name} onChange={e => setKebeleForm({ ...kebeleForm, name: e.target.value })} /></div>
               <div className="form-group"><label>Kebele Code</label><input className="form-control" required value={kebeleForm.code} onChange={e => setKebeleForm({ ...kebeleForm, code: e.target.value })} /></div>
               <div className="form-group"><label>Kebele Officer Name</label><input className="form-control" required value={kebeleForm.officerFullName} onChange={e => setKebeleForm({ ...kebeleForm, officerFullName: e.target.value })} /></div>
               <div className="form-group"><label>Officer Username</label><input className="form-control" required value={kebeleForm.officerUsername} onChange={e => setKebeleForm({ ...kebeleForm, officerUsername: e.target.value })} /></div>
+              <div className="form-group"><label>Officer Phone (Optional)</label><input className="form-control" value={kebeleForm.officerPhone} onChange={e => setKebeleForm({ ...kebeleForm, officerPhone: e.target.value })} placeholder="0911223344" /></div>
               <div className="form-group">
                 <label>Temporary Password</label>
                 <input type="password" className="form-control" required value={kebeleForm.officerPassword} onChange={e => setKebeleForm({ ...kebeleForm, officerPassword: e.target.value })} />
                 <PasswordRequirements password={kebeleForm.officerPassword} username={kebeleForm.officerUsername} />
               </div>
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '1rem' }}>
-                <button type="button" className="btn btn-secondary" onClick={() => setShowKebeleModal(false)}>Cancel</button>
+                <button type="button" className="btn btn-secondary" onClick={() => { setModalError(''); setShowKebeleModal(false); }}>Cancel</button>
                 <button type="submit" className="btn btn-primary">Create Kebele &amp; Officer</button>
               </div>
             </form>
@@ -344,21 +389,35 @@ export const WoredaOfficerPage = () => {
         <div className="modal-overlay">
           <div className="modal-card" style={{ maxWidth: '460px' }}>
             <div className="modal-header">
-              <h3>Add Woreda Distributer</h3>
-              <button className="btn btn-secondary btn-sm" onClick={() => setShowDistModal(false)}><X size={16} /></button>
+              <h3>{distForm.role === 'kebele_officer' ? 'Add Kebele Officer' : 'Add Woreda Distributer'}</h3>
+              <button className="btn btn-secondary btn-sm" onClick={() => { setModalError(''); setShowDistModal(false); }}><X size={16} /></button>
             </div>
+            {modalError && (
+              <div className="alert-banner alert-danger" style={{ marginBottom: '1rem' }}>
+                <AlertTriangle size={16} /> <span>{modalError}</span>
+              </div>
+            )}
             <form onSubmit={handleCreateWoredaDistributer}>
+              {distForm.role === 'kebele_officer' && (
+                <div className="form-group">
+                  <label>Target Kebele</label>
+                  <select className="form-control" required value={distForm.locationId} onChange={e => setDistForm({ ...distForm, locationId: e.target.value })}>
+                    <option value="">Select Kebele...</option>
+                    {kebeles.map(k => <option key={k._id} value={k._id}>{k.name} ({k.code})</option>)}
+                  </select>
+                </div>
+              )}
               <div className="form-group"><label>Full Name</label><input className="form-control" required value={distForm.fullName} onChange={e => setDistForm({ ...distForm, fullName: e.target.value })} /></div>
               <div className="form-group"><label>Username</label><input className="form-control" required value={distForm.username} onChange={e => setDistForm({ ...distForm, username: e.target.value })} /></div>
-              <div className="form-group"><label>Phone</label><input className="form-control" value={distForm.phone} onChange={e => setDistForm({ ...distForm, phone: e.target.value })} placeholder="0911223344" /></div>
+              <div className="form-group"><label>Phone (Optional)</label><input className="form-control" value={distForm.phone} onChange={e => setDistForm({ ...distForm, phone: e.target.value })} placeholder="0911223344" /></div>
               <div className="form-group">
                 <label>Temporary Password</label>
                 <input type="password" className="form-control" required value={distForm.password} onChange={e => setDistForm({ ...distForm, password: e.target.value })} />
                 <PasswordRequirements password={distForm.password} username={distForm.username} />
               </div>
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '1rem' }}>
-                <button type="button" className="btn btn-secondary" onClick={() => setShowDistModal(false)}>Cancel</button>
-                <button type="submit" className="btn btn-primary">Create Woreda Distributer</button>
+                <button type="button" className="btn btn-secondary" onClick={() => { setModalError(''); setShowDistModal(false); }}>Cancel</button>
+                <button type="submit" className="btn btn-primary">{distForm.role === 'kebele_officer' ? 'Create Kebele Officer' : 'Create Woreda Distributer'}</button>
               </div>
             </form>
           </div>

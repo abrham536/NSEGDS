@@ -24,6 +24,11 @@ const inventorySchema = new mongoose.Schema(
       min: [0, 'Quantity cannot be negative'],
       default: 0
     },
+    originalQuantity: {
+      type: Number,
+      min: [0, 'Original quantity cannot be negative'],
+      default: null
+    },
     receivedDate: {
       type: Date,
       default: Date.now
@@ -42,6 +47,13 @@ const inventorySchema = new mongoose.Schema(
     timestamps: true
   }
 );
+
+inventorySchema.pre('save', function (next) {
+  if (this.isNew && (this.originalQuantity === null || this.originalQuantity === undefined)) {
+    this.originalQuantity = this.quantity;
+  }
+  next();
+});
 
 inventorySchema.index({ locationId: 1, goodsId: 1, batchNumber: 1 }, { unique: true });
 inventorySchema.index({ locationId: 1, goodsId: 1, expiryDate: 1 });

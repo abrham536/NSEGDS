@@ -23,9 +23,10 @@ export const InventoryPage = () => {
   const isZoneDistributer = isDistributer && userLocationType === 'zone';
   const isOfficer = hasRole('zone_officer', 'woreda_officer', 'kebele_officer');
 
-  const [activeTab, setActiveTab] = useState('batches'); // 'batches' | 'counts' | 'movements'
+  const [activeTab, setActiveTab] = useState('batches'); // 'batches' | 'counts' | 'movements' | 'approvals'
   const [inventory, setInventory] = useState([]);
   const [stockCounts, setStockCounts] = useState([]);
+  const [adjustmentRequests, setAdjustmentRequests] = useState([]);
   const [movements, setMovements] = useState([]);
   const [stockLevels, setStockLevels] = useState([]);
   const [goodsList, setGoodsList] = useState([]);
@@ -62,13 +63,14 @@ export const InventoryPage = () => {
       const movParams = { ...params };
       if (movementType) movParams.type = movementType;
 
-      const [invRes, cntRes, movRes, lvlRes, goodsRes, locRes] = await Promise.all([
+      const [invRes, cntRes, movRes, lvlRes, goodsRes, locRes, adjReqRes] = await Promise.all([
         api.get('/inventory', { params }),
         api.get('/inventory/stock-counts', { params }),
         api.get('/inventory/movements', { params: movParams }),
         api.get('/inventory/levels'),
         api.get('/goods'),
-        api.get('/locations')
+        api.get('/locations'),
+        api.get('/inventory/adjustment-requests?status=all').catch(() => ({ data: { success: false } }))
       ]);
 
       if (invRes.data.success) setInventory(invRes.data.data || []);
@@ -77,6 +79,7 @@ export const InventoryPage = () => {
       if (lvlRes.data.success) setStockLevels(lvlRes.data.data || []);
       if (goodsRes.data.success) setGoodsList(goodsRes.data.data || []);
       if (locRes.data.success) setLocations(locRes.data.data || []);
+      if (adjReqRes.data.success) setAdjustmentRequests(adjReqRes.data.data || []);
     } catch (err) {
       setErrorMsg(extractApiErrorMessage(err, 'Failed to load inventory data'));
     } finally {
@@ -140,7 +143,13 @@ export const InventoryPage = () => {
         stockCountId: linkedStockCountId || undefined
       });
       if (res.data.success) {
-        setSuccessMsg(`Batch ${selectedBatch.batchNumber} adjusted and recorded in permanent ledger.`);
+        if (res.data.data?.pendingApproval) {
+          setSuccessMsg(
+            `Adjustment request for ${selectedBatch.batchNumber} exceeds approval threshold and was sent to your office Officer for approval.`
+          );
+        } else {
+          setSuccessMsg(`Batch ${selectedBatch.batchNumber} adjusted and recorded in permanent ledger.`);
+        }
         setShowAdjustModal(false);
         setSelectedBatch(null);
         setLinkedStockCountId(null);
@@ -153,8 +162,12 @@ export const InventoryPage = () => {
   };
 
   const handleWriteOff = async (batch) => {
-    const reason = window.prompt(`Write off batch ${batch.batchNumber}? Enter mandatory reason (e.g. Expired / Damaged):`);
+    const reason = window.prompt(
+      `Write off batch ${batch.batchNumber}? Enter mandatory reason (minimum 10 characters if Officer approval is required):`
+    );
     if (!reason || reason.trim().length < 3) return;
+    setErrorMsg('');
+    setSuccessMsg('');
     try {
       const res = await api.post('/inventory/write-off', {
         locationId: batch.locationId?._id || batch.locationId,
@@ -163,11 +176,43 @@ export const InventoryPage = () => {
         reason: reason.trim()
       });
       if (res.data.success) {
-        setSuccessMsg(`Batch ${batch.batchNumber} written off permanently.`);
+        if (res.data.data?.pendingApproval) {
+          setSuccessMsg(
+            `Write-off request for batch ${batch.batchNumber} submitted to your office Officer for approval.`
+          );
+        } else {
+          setSuccessMsg(`Batch ${batch.batchNumber} written off permanently.`);
+        }
         fetchData();
       }
     } catch (err) {
       setErrorMsg(extractApiErrorMessage(err, 'Failed to write off batch'));
+    }
+  };
+
+  const handleDecideAdjustmentRequest = async (reqItem, decision) => {
+    setErrorMsg('');
+    setSuccessMsg('');
+    let decisionReason = '';
+    if (decision === 'reject') {
+      const input = window.prompt('Enter rejection reason (minimum 10 characters):');
+      if (!input || input.trim().length < 10) {
+        setErrorMsg('Rejection reason must be at least 10 characters');
+        return;
+      }
+      decisionReason = input.trim();
+    }
+    try {
+      const res = await api.post(`/inventory/adjustment-requests/${reqItem._id}/decide`, {
+        decision,
+        ...(decisionReason ? { decisionReason } : {})
+      });
+      if (res.data.success) {
+        setSuccessMsg(res.data.message);
+        fetchData();
+      }
+    } catch (err) {
+      setErrorMsg(extractApiErrorMessage(err, 'Failed to decide adjustment request'));
     }
   };
 
@@ -286,6 +331,9 @@ export const InventoryPage = () => {
         </button>
         <button className={`tab-btn ${activeTab === 'movements' ? 'active' : ''}`} onClick={() => setActiveTab('movements')}>
           <History size={15} /> Permanent Stock Ledger ({movements.length})
+        </button>
+        <button className={`tab-btn ${activeTab === 'approvals' ? 'active' : ''}`} onClick={() => setActiveTab('approvals')}>
+          <CheckCircle size={15} /> Adjustment Approvals ({adjustmentRequests.filter(r => r.status === 'pending').length} pending)
         </button>
       </div>
 
@@ -489,6 +537,71 @@ export const InventoryPage = () => {
         </div>
       )}
 
+      {activeTab === 'approvals' && (
+        <div className="table-container">
+          <table>
+            <thead>
+              <tr>
+                <th>Date</th>
+                <th>Type</th>
+                <th>Commodity / Batch</th>
+                <th>Qty Change</th>
+                <th>Reason &amp; Requester</th>
+                <th>Status</th>
+                <th>Action</th>
+              </tr>
+            </thead>
+            <tbody>
+              {adjustmentRequests.length === 0 ? (
+                <tr><td colSpan="7" style={{ textAlign: 'center', color: 'var(--text-muted)' }}>No adjustment or write-off approval requests for your office.</td></tr>
+              ) : (
+                adjustmentRequests.map(r => (
+                  <tr key={r._id}>
+                    <td style={{ fontSize: '0.8rem' }}>{new Date(r.createdAt).toLocaleString()}</td>
+                    <td><span className="badge badge-info">{r.type}</span></td>
+                    <td>
+                      <strong>{r.goodsId?.name}</strong> (<code>{r.inventoryBatchId?.batchNumber || 'N/A'}</code>)
+                    </td>
+                    <td style={{ color: r.quantityChange < 0 ? 'var(--danger)' : 'var(--success)', fontWeight: 700 }}>
+                      {r.quantityChange >= 0 ? `+${r.quantityChange}` : r.quantityChange} {r.goodsId?.unit}
+                    </td>
+                    <td style={{ fontSize: '0.8rem' }}>
+                      {r.reason} — <em>{r.requestedBy?.fullName || r.requestedBy?.username}</em>
+                      {r.decisionReason && (
+                        <div style={{ color: 'var(--text-muted)', marginTop: '0.2rem' }}>
+                          Decision note: {r.decisionReason}
+                        </div>
+                      )}
+                    </td>
+                    <td>
+                      <span className={`badge ${r.status === 'approved' ? 'badge-success' : r.status === 'rejected' ? 'badge-danger' : 'badge-warning'}`}>
+                        {r.status}
+                      </span>
+                    </td>
+                    <td>
+                      {r.status === 'pending' && isOfficer ? (
+                        <div style={{ display: 'flex', gap: '0.35rem' }}>
+                          <button className="btn btn-primary btn-sm" onClick={() => handleDecideAdjustmentRequest(r, 'approve')}>
+                            Approve
+                          </button>
+                          <button className="btn btn-secondary btn-sm" onClick={() => handleDecideAdjustmentRequest(r, 'reject')}>
+                            Reject
+                          </button>
+                        </div>
+                      ) : (
+                        <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+                          {r.decidedBy ? `By ${r.decidedBy.username}` : 'Pending'}
+                        </span>
+                      )}
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      )}
+
       {/* Modal: Receive Supplier Stock (Zone Distributer Only) */}
       {showReceiveModal && (
         <div className="modal-overlay">
@@ -497,6 +610,7 @@ export const InventoryPage = () => {
               <h3>W1: Receive Supplier Stock (Zone Only)</h3>
               <button className="btn btn-secondary btn-sm" onClick={() => setShowReceiveModal(false)}><X size={16} /></button>
             </div>
+            {errorMsg && <div className="alert-banner alert-danger" style={{ marginBottom: '1rem' }}>{errorMsg}</div>}
             <form onSubmit={handleReceiveStock}>
               <div className="form-group">
                 <label>Commodity</label>
@@ -534,6 +648,7 @@ export const InventoryPage = () => {
               <h3>Adjust Batch {selectedBatch.batchNumber}</h3>
               <button className="btn btn-secondary btn-sm" onClick={() => setShowAdjustModal(false)}><X size={16} /></button>
             </div>
+            {errorMsg && <div className="alert-banner alert-danger" style={{ marginBottom: '1rem' }}>{errorMsg}</div>}
             <form onSubmit={handleAdjustStock}>
               <div className="form-group">
                 <label>Current Book Quantity</label>
@@ -564,6 +679,7 @@ export const InventoryPage = () => {
               <h3>W7: Record Physical Stock Count</h3>
               <button className="btn btn-secondary btn-sm" onClick={() => setShowCountModal(false)}><X size={16} /></button>
             </div>
+            {errorMsg && <div className="alert-banner alert-danger" style={{ marginBottom: '1rem' }}>{errorMsg}</div>}
             <form onSubmit={handleRecordStockCount}>
               <div className="form-group">
                 <label>Select Batch from Your Store</label>
@@ -609,6 +725,7 @@ export const InventoryPage = () => {
               <h3>Set Office Minimum Stock Level</h3>
               <button className="btn btn-secondary btn-sm" onClick={() => setShowLevelModal(false)}><X size={16} /></button>
             </div>
+            {errorMsg && <div className="alert-banner alert-danger" style={{ marginBottom: '1rem' }}>{errorMsg}</div>}
             <form onSubmit={handleSetMinLevel}>
               <div className="form-group">
                 <label>Commodity</label>

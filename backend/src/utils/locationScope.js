@@ -61,7 +61,26 @@ const canAccessLocation = async (user, targetLocationIds) => {
   return targets.some(id => accessibleSet.has(id));
 };
 
+/**
+ * Resolves a scoped query filter for an optional requestedLocationId.
+ * Returns { authorized: false } when the caller is outside that office's jurisdiction.
+ */
+const resolveScopedLocationFilter = async (user, requestedLocationId = null) => {
+  const accessible = await getAccessibleLocationIds(user);
+  if (requestedLocationId) {
+    if (accessible && !accessible.some(id => id.toString() === requestedLocationId.toString())) {
+      return { authorized: false, filterValue: null };
+    }
+    return { authorized: true, filterValue: requestedLocationId };
+  }
+  return {
+    authorized: true,
+    filterValue: accessible ? { $in: accessible } : null
+  };
+};
+
 module.exports = {
   getAccessibleLocationIds,
-  canAccessLocation
+  canAccessLocation,
+  resolveScopedLocationFilter
 };

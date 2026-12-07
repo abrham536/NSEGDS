@@ -3,19 +3,18 @@ const Distribution = require('../models/Distribution');
 const Beneficiary = require('../models/Beneficiary');
 const StockMovement = require('../models/StockMovement');
 const { successResponse, errorResponse } = require('../utils/response');
-const { getAccessibleLocationIds } = require('../utils/locationScope');
+const { getAccessibleLocationIds, resolveScopedLocationFilter } = require('../utils/locationScope');
 
 const getInventoryReport = async (req, res) => {
   try {
     const { locationId, goodsId } = req.query;
     const filter = { status: 'available' };
 
-    if (locationId) {
-      filter.locationId = locationId;
-    } else {
-      const accessible = await getAccessibleLocationIds(req.user);
-      if (accessible) filter.locationId = { $in: accessible };
+    const scope = await resolveScopedLocationFilter(req.user, locationId);
+    if (!scope.authorized) {
+      return errorResponse(res, 'Access denied for this office inventory report', 403);
     }
+    if (scope.filterValue) filter.locationId = scope.filterValue;
 
     if (goodsId) filter.goodsId = goodsId;
 
@@ -35,12 +34,11 @@ const getDistributionReport = async (req, res) => {
     const { kebeleId, goodsId, periodKey, startDate, endDate } = req.query;
     const filter = {};
 
-    if (kebeleId) {
-      filter.kebeleId = kebeleId;
-    } else {
-      const accessible = await getAccessibleLocationIds(req.user);
-      if (accessible) filter.kebeleId = { $in: accessible };
+    const scope = await resolveScopedLocationFilter(req.user, kebeleId);
+    if (!scope.authorized) {
+      return errorResponse(res, 'Access denied for this Kebele distribution report', 403);
     }
+    if (scope.filterValue) filter.kebeleId = scope.filterValue;
 
     if (periodKey) filter.periodKey = periodKey;
     if (goodsId) filter['items.goodsId'] = goodsId;
@@ -97,15 +95,19 @@ const getBeneficiariesReport = async (req, res) => {
     const { woredaId, kebeleId, status } = req.query;
     const filter = {};
 
+    const accessible = await getAccessibleLocationIds(req.user);
     if (kebeleId) {
+      if (accessible && !accessible.some(id => id.toString() === kebeleId.toString())) {
+        return errorResponse(res, 'Access denied for this Kebele beneficiaries report', 403);
+      }
       filter.kebeleId = kebeleId;
     } else if (woredaId) {
-      filter.woredaId = woredaId;
-    } else {
-      const accessible = await getAccessibleLocationIds(req.user);
-      if (accessible) {
-        filter.$or = [{ kebeleId: { $in: accessible } }, { woredaId: { $in: accessible } }];
+      if (accessible && !accessible.some(id => id.toString() === woredaId.toString())) {
+        return errorResponse(res, 'Access denied for this Woreda beneficiaries report', 403);
       }
+      filter.woredaId = woredaId;
+    } else if (accessible) {
+      filter.$or = [{ kebeleId: { $in: accessible } }, { woredaId: { $in: accessible } }];
     }
 
     if (status) filter.status = status;
@@ -142,12 +144,11 @@ const getStockMovementsReport = async (req, res) => {
     const { locationId, goodsId, type, startDate, endDate } = req.query;
     const filter = {};
 
-    if (locationId) {
-      filter.locationId = locationId;
-    } else {
-      const accessible = await getAccessibleLocationIds(req.user);
-      if (accessible) filter.locationId = { $in: accessible };
+    const scope = await resolveScopedLocationFilter(req.user, locationId);
+    if (!scope.authorized) {
+      return errorResponse(res, 'Access denied for this office stock movements report', 403);
     }
+    if (scope.filterValue) filter.locationId = scope.filterValue;
 
     if (goodsId) filter.goodsId = goodsId;
     if (type) filter.type = type;
