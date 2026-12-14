@@ -25,24 +25,35 @@ export const DashboardPage = () => {
   const { user, hasRole } = useAuth();
   const { t, i18n } = useTranslation();
   const [summary, setSummary] = useState(null);
+  const [recentOrders, setRecentOrders] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
-  const fetchSummary = async () => {
+  const userLocationId = user?.location?._id || user?.locationId?._id || user?.locationId || '';
+
+  const fetchSummary = async (silent = false) => {
     try {
-      const res = await api.get('/dashboard/summary');
-      if (res.data.success) {
-        setSummary(res.data.data);
+      const [sumRes, ordRes] = await Promise.all([
+        api.get('/dashboard/summary'),
+        api.get('/supply-orders')
+      ]);
+      if (sumRes.data.success) {
+        setSummary(sumRes.data.data);
+      }
+      if (ordRes.data.success) {
+        setRecentOrders((ordRes.data.data || []).slice(0, 6));
       }
     } catch {
-      setError('Failed to load live dashboard metrics');
+      if (!silent) setError('Failed to load live dashboard metrics');
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   };
 
   useEffect(() => {
     fetchSummary();
+    const timer = setInterval(() => fetchSummary(true), 15000);
+    return () => clearInterval(timer);
   }, []);
 
   const handleDismissAlert = async (id) => {
@@ -66,6 +77,50 @@ export const DashboardPage = () => {
   const maxStock = Math.max(1, ...(metrics?.totalStockByGoods?.map(g => g.quantity) || [1]));
   const ethDate = summary?.ethiopianDate;
   const ordersByStatus = metrics?.ordersByStatus || {};
+
+  const requestStatusSummary = [
+    { key: 'pending', label: 'Pending', count: ordersByStatus.pending || 0, color: '#d97706', bg: '#fffbeb', border: '#fde68a' },
+    { key: 'approved', label: 'Approved', count: ordersByStatus.approved || 0, color: '#0284c7', bg: '#f0f9ff', border: '#bae6fd' },
+    { key: 'dispatched', label: 'Sent', count: ordersByStatus.dispatched || 0, color: '#4f46e5', bg: '#eef2ff', border: '#c7d2fe' },
+    { key: 'received', label: 'Received', count: (ordersByStatus.received || 0) + (ordersByStatus.received_with_shortage || 0), color: '#16a34a', bg: '#f0fdf4', border: '#bbf7d0' },
+    { key: 'rejected', label: 'Rejected', count: ordersByStatus.rejected || 0, color: '#dc2626', bg: '#fef2f2', border: '#fecaca' },
+    { key: 'cancelled', label: 'Cancelled', count: ordersByStatus.cancelled || 0, color: '#475569', bg: '#f8fafc', border: '#e2e8f0' }
+  ];
+
+  const getSimpleStatusMeta = (st) => {
+    const map = {
+      pending: { label: 'Pending', cls: 'badge-warning' },
+      approved: { label: 'Approved', cls: 'badge-info' },
+      dispatched: { label: 'Sent', cls: 'badge-info' },
+      received: { label: 'Received', cls: 'badge-success' },
+      received_with_shortage: { label: 'Received', cls: 'badge-success', shortage: true },
+      rejected: { label: 'Rejected', cls: 'badge-danger' },
+      cancelled: { label: 'Cancelled', cls: 'badge-secondary' }
+    };
+    return map[st] || { label: st, cls: 'badge-secondary' };
+  };
+
+  const getOrderActionHint = (order) => {
+    const fromId = (order.fromLocationId?._id || order.fromLocationId || '').toString();
+    const toId = (order.toLocationId?._id || order.toLocationId || '').toString();
+    const myLoc = userLocationId ? userLocationId.toString() : '';
+    const isRequester = myLoc && fromId === myLoc;
+    const isSupplier = myLoc && toId === myLoc;
+
+    if (order.status === 'pending' && isSupplier && hasRole('zone_officer', 'woreda_officer')) {
+      return { label: 'Review / Decide', to: '/requests?status=pending', primary: true };
+    }
+    if (order.status === 'approved' && isSupplier && hasRole('distributer')) {
+      return { label: 'Dispatch (FEFO)', to: '/requests?status=approved', primary: true };
+    }
+    if (order.status === 'approved' && isRequester && hasRole('woreda_officer', 'kebele_officer')) {
+      return { label: 'Print Approval', to: '/requests?status=approved', primary: true };
+    }
+    if (order.status === 'dispatched' && isRequester && hasRole('distributer')) {
+      return { label: 'Confirm Received', to: '/requests?status=dispatched', primary: true };
+    }
+    return { label: 'View', to: `/requests?status=${order.status}`, primary: false };
+  };
 
   const workstations = [
     {
@@ -124,10 +179,10 @@ export const DashboardPage = () => {
               <Sparkles size={13} /> {summary?.userOffice || 'North Shewa Zone'}
             </span>
             <span className="hero-pill">
-              <Calendar size={13} /> EC Period: {summary?.currentPeriod}
+              <Calendar size={13} /> Date: {summary?.currentPeriod}
               {ethDate ? ` (${i18n.language === 'am' ? ethDate.formattedAm : ethDate.formattedEn})` : ''}
             </span>
-            <span className="hero-pill">Read-Only Live Ledger (BR-22)</span>
+            <span className="hero-pill">Live Inventory &amp; Distribution Overview</span>
           </div>
           <h2 style={{ fontSize: '1.5rem', fontWeight: 800, marginBottom: '0.25rem' }}>
             {t('dashboard.welcome', 'Welcome back')}, {user?.fullName}
@@ -140,7 +195,7 @@ export const DashboardPage = () => {
         <div style={{ display: 'flex', gap: '0.55rem', flexWrap: 'wrap' }}>
           <Link to="/requests" className="btn" style={{ background: 'rgba(255,255,255,0.16)', color: '#fff', borderColor: 'rgba(255,255,255,0.28)' }}>
             <ArrowRightLeft size={15} />
-            Supply Orders
+            Goods Requests
           </Link>
           <Link to="/reports" className="btn" style={{ background: '#ffffff', color: '#1e3a8a', fontWeight: 700 }}>
             <FileText size={15} />
@@ -193,12 +248,12 @@ export const DashboardPage = () => {
 
         <Link to="/requests" className="card card-interactive" style={{ textDecoration: 'none' }}>
           <div className="card-title" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <span>Supply Orders</span>
+            <span>Goods Requests</span>
             <Clock size={16} color="var(--warning)" />
           </div>
           <div className="card-value">{ordersByStatus.pending || 0}</div>
           <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginTop: '0.35rem' }}>
-            Pending • {ordersByStatus.approved || 0} Approved • {ordersByStatus.dispatched || 0} Dispatched
+            Pending • {ordersByStatus.approved || 0} Approved • {ordersByStatus.cancelled || 0} Cancelled • {ordersByStatus.rejected || 0} Rejected
           </div>
         </Link>
 
@@ -253,6 +308,103 @@ export const DashboardPage = () => {
             </div>
           </Link>
         )}
+      </div>
+
+      {/* Simple Goods Request-Response Overview */}
+      <div className="card" style={{ marginBottom: '1.5rem' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.85rem', flexWrap: 'wrap', gap: '0.5rem' }}>
+          <div>
+            <h3 style={{ fontSize: '1.02rem', fontWeight: 700, margin: 0, display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+              <ArrowRightLeft size={18} color="var(--primary)" />
+              Goods Requests &amp; Responses
+            </h3>
+            <p style={{ fontSize: '0.82rem', color: 'var(--text-muted)', margin: '0.2rem 0 0' }}>
+              Track requests at a glance: Pending &rarr; Approved &rarr; Sent (FEFO) &rarr; Received, or Rejected / Cancelled.
+            </p>
+          </div>
+          <Link to="/requests" className="btn btn-primary btn-sm">
+            {hasRole('woreda_officer', 'kebele_officer') ? '+ Request / Manage Goods' : 'Open Requests'} <ArrowUpRight size={14} />
+          </Link>
+        </div>
+
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: '0.65rem', marginBottom: '1rem' }}>
+          {requestStatusSummary.map(st => (
+            <Link
+              key={st.key}
+              to={`/requests?status=${st.key}`}
+              style={{
+                textDecoration: 'none',
+                background: st.bg,
+                border: `1px solid ${st.border}`,
+                borderRadius: '8px',
+                padding: '0.65rem 0.75rem',
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center'
+              }}
+            >
+              <span style={{ fontSize: '0.82rem', fontWeight: 700, color: st.color }}>{st.label}</span>
+              <span style={{ fontSize: '1.15rem', fontWeight: 800, color: st.color }}>{st.count}</span>
+            </Link>
+          ))}
+        </div>
+
+        <div className="table-container" style={{ boxShadow: 'none', border: '1px solid var(--border)' }}>
+          <table>
+            <thead>
+              <tr>
+                <th>Request #</th>
+                <th>From &rarr; To</th>
+                <th>Goods Requested</th>
+                <th>Status</th>
+                <th>Action</th>
+              </tr>
+            </thead>
+            <tbody>
+              {recentOrders.length === 0 ? (
+                <tr>
+                  <td colSpan="5" style={{ textAlign: 'center', color: 'var(--text-muted)' }}>
+                    No goods requests in your office scope yet.
+                  </td>
+                </tr>
+              ) : (
+                recentOrders.map(order => {
+                  const meta = getSimpleStatusMeta(order.status);
+                  const hint = getOrderActionHint(order);
+                  return (
+                    <tr key={order._id}>
+                      <td><strong>{order.orderNo}</strong></td>
+                      <td style={{ fontSize: '0.84rem' }}>
+                        {order.fromLocationId?.name || '—'} &rarr; <strong>{order.toLocationId?.name || '—'}</strong>
+                      </td>
+                      <td style={{ fontSize: '0.82rem' }}>
+                        {order.items.map((it, idx) => (
+                          <div key={idx}>
+                            {it.goodsId?.name}: <strong>{it.quantityRequested}</strong> {it.goodsId?.unit}
+                            {it.quantityApproved > 0 && it.quantityApproved !== it.quantityRequested ? ` (Appr: ${it.quantityApproved})` : ''}
+                          </div>
+                        ))}
+                      </td>
+                      <td>
+                        <span className={`badge ${meta.cls}`}>{meta.label}</span>
+                        {meta.shortage && (
+                          <span className="badge badge-danger" style={{ marginLeft: '0.35rem', fontSize: '0.7rem' }}>
+                            Shortage
+                          </span>
+                        )}
+                      </td>
+                      <td>
+                        <Link to={hint.to} className={`btn btn-sm ${hint.primary ? 'btn-primary' : 'btn-secondary'}`}>
+                          {hint.label}
+                        </Link>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
       </div>
 
       {/* Analytics Charts Grid */}

@@ -112,7 +112,7 @@ export const Sidebar = ({ isOpen = false, onClose = () => {} }) => {
 
         <NavLink to="/requests" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`} onClick={handleLinkClick}>
           <ArrowRightLeft size={18} />
-          <span>{t('nav.supplyOrders', 'Supply Orders')}</span>
+          <span>{t('nav.supplyOrders', 'Goods Requests')}</span>
         </NavLink>
 
         {!hasRole('distributer') || isKebeleDistributer ? (

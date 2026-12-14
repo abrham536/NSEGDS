@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { useAuth } from '../context/AuthContext';
 import api from '../api/client';
 import { extractApiErrorMessage } from '../utils/formValidators';
 import { validatePassword } from '../utils/passwordValidator';
@@ -16,10 +17,13 @@ import {
 } from 'lucide-react';
 
 export const KebeleOfficerPage = () => {
+  const { user } = useAuth();
+  const kebeleId = user?.location?._id || user?.locationId?._id || user?.locationId || '';
   const [activeTab, setActiveTab] = useState('reversals'); // 'reversals' | 'returned' | 'staff'
   const [reversalRequests, setReversalRequests] = useState([]);
   const [returnedHouseholds, setReturnedHouseholds] = useState([]);
   const [kebeleUsers, setKebeleUsers] = useState([]);
+  const [approvedPickupOrders, setApprovedPickupOrders] = useState([]);
   const [loading, setLoading] = useState(true);
   const [msg, setMsg] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
@@ -31,15 +35,22 @@ export const KebeleOfficerPage = () => {
   const fetchData = async () => {
     try {
       setLoading(true);
-      const [revRes, retRes, uRes] = await Promise.all([
+      const [revRes, retRes, uRes, apprRes] = await Promise.all([
         api.get('/distributions?status=Reversal%20requested'),
         api.get('/beneficiaries?status=returned'),
-        api.get('/users')
+        api.get('/users'),
+        api.get('/supply-orders?status=approved')
       ]);
 
       if (revRes.data.success) setReversalRequests(revRes.data.data || []);
       if (retRes.data.success) setReturnedHouseholds(retRes.data.data || []);
       if (uRes.data.success) setKebeleUsers(uRes.data.data || []);
+      if (apprRes.data.success) {
+        const mine = (apprRes.data.data || []).filter(
+          o => (o.fromLocationId?._id || o.fromLocationId)?.toString() === kebeleId?.toString()
+        );
+        setApprovedPickupOrders(mine);
+      }
     } catch (err) {
       setErrorMsg(extractApiErrorMessage(err, 'Failed to load Kebele Officer workstation'));
     } finally {
@@ -94,7 +105,7 @@ export const KebeleOfficerPage = () => {
         password: distForm.password,
         phone: distForm.phone.trim() || undefined,
         role: 'distributer',
-        mustChangePassword: true
+        mustChangePassword: false
       });
       if (res.data.success) {
         setMsg(`Kebele Distributer '${res.data.data.fullName}' (${res.data.data.username}) created successfully.`);
@@ -148,6 +159,19 @@ export const KebeleOfficerPage = () => {
 
       {msg && <div className="alert-banner alert-success" style={{ marginBottom: '1rem' }}><CheckCircle size={16} /> {msg}</div>}
       {errorMsg && <div className="alert-banner alert-danger" style={{ marginBottom: '1rem' }}><AlertTriangle size={16} /> {errorMsg}</div>}
+      {approvedPickupOrders.length > 0 && (
+        <div className="alert-banner alert-success" style={{ marginBottom: '1rem', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+            <CheckCircle size={16} />
+            <span>
+              <strong>{approvedPickupOrders.length}</strong> supply order(s) approved by Woreda! Print the Approval Document for your Kebele Distributer to collect goods from Woreda Store.
+            </span>
+          </div>
+          <Link to="/requests?status=approved" className="btn btn-primary btn-sm">
+            Print Approval Document &rarr;
+          </Link>
+        </div>
+      )}
 
       <div className="tabs" style={{ marginBottom: '1rem' }}>
         <button className={`tab-btn ${activeTab === 'reversals' ? 'active' : ''}`} onClick={() => setActiveTab('reversals')}>
@@ -272,7 +296,7 @@ export const KebeleOfficerPage = () => {
               <div className="form-group"><label>Username</label><input className="form-control" required value={distForm.username} onChange={e => setDistForm({ ...distForm, username: e.target.value })} /></div>
               <div className="form-group"><label>Phone (Optional)</label><input className="form-control" value={distForm.phone} onChange={e => setDistForm({ ...distForm, phone: e.target.value })} placeholder="0911223344" /></div>
               <div className="form-group">
-                <label>Temporary Password</label>
+                <label>Password</label>
                 <input type="password" className="form-control" required value={distForm.password} onChange={e => setDistForm({ ...distForm, password: e.target.value })} />
                 <PasswordRequirements password={distForm.password} username={distForm.username} />
               </div>

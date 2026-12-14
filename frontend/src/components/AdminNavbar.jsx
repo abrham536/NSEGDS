@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useTranslation } from 'react-i18next';
-import { Globe, LogOut, Key, Menu, ShieldCheck, X, CheckCircle, AlertTriangle, ShieldAlert } from 'lucide-react';
+import { Globe, LogOut, Key, Menu, ShieldCheck, X, CheckCircle, AlertTriangle } from 'lucide-react';
 import api from '../api/client';
 import { PasswordRequirements } from './PasswordRequirements';
 import { validatePassword } from '../utils/passwordValidator';
@@ -16,12 +16,6 @@ export const AdminNavbar = ({ onToggleSidebar = () => {} }) => {
   const [confirmPassword, setConfirmPassword] = useState('');
   const [statusMsg, setStatusMsg] = useState({ type: '', text: '' });
   const [submitting, setSubmitting] = useState(false);
-
-  useEffect(() => {
-    if (user?.mustChangePassword) {
-      setShowPasswordModal(true);
-    }
-  }, [user]);
 
   const toggleLanguage = () => {
     changeLanguage(currentLanguage === 'en' ? 'am' : 'en');
@@ -60,7 +54,6 @@ export const AdminNavbar = ({ onToggleSidebar = () => {} }) => {
           if (user?.mustChangePassword) {
             const updatedUser = { ...user, mustChangePassword: false };
             localStorage.setItem('user', JSON.stringify(updatedUser));
-            window.location.reload();
           }
         }, 1500);
       }
@@ -159,7 +152,7 @@ export const AdminNavbar = ({ onToggleSidebar = () => {} }) => {
         </div>
       </header>
 
-      {/* Force or Self Change Password Modal */}
+      {/* Change Password Modal */}
       {showPasswordModal && (
         <div className="modal-backdrop">
           <div className="modal" style={{ maxWidth: '440px', background: '#0f172a', color: '#f8fafc', border: '1px solid #334155' }}>
@@ -167,29 +160,21 @@ export const AdminNavbar = ({ onToggleSidebar = () => {} }) => {
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
                 <Key size={18} color="#38bdf8" />
                 <h3 style={{ fontSize: '1.05rem', fontWeight: 700, margin: 0, color: '#f8fafc' }}>
-                  {user?.mustChangePassword ? 'Mandatory Password Reset' : 'Change Admin Password'}
+                  Change Admin Password
                 </h3>
               </div>
-              {!user?.mustChangePassword && (
-                <button
-                  className="modal-close-btn"
-                  onClick={() => setShowPasswordModal(false)}
-                  disabled={submitting}
-                  style={{ color: '#94a3b8' }}
-                >
-                  <X size={18} />
-                </button>
-              )}
+              <button
+                className="modal-close-btn"
+                onClick={() => setShowPasswordModal(false)}
+                disabled={submitting}
+                style={{ color: '#94a3b8' }}
+              >
+                <X size={18} />
+              </button>
             </div>
 
             <form onSubmit={handleChangePassword}>
               <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-                {user?.mustChangePassword && (
-                  <div style={{ background: 'rgba(234, 179, 8, 0.15)', border: '1px solid #eab308', borderRadius: '6px', padding: '0.75rem', fontSize: '0.85rem', color: '#fef08a', display: 'flex', gap: '0.5rem' }}>
-                    <ShieldAlert size={20} style={{ flexShrink: 0 }} />
-                    <span>For compliance and security, you must update your temporary system password before proceeding.</span>
-                  </div>
-                )}
 
                 {statusMsg.text && (
                   <div
@@ -253,17 +238,15 @@ export const AdminNavbar = ({ onToggleSidebar = () => {} }) => {
               </div>
 
               <div className="modal-footer" style={{ borderTop: '1px solid #334155' }}>
-                {!user?.mustChangePassword && (
-                  <button
-                    type="button"
-                    className="btn btn-secondary"
-                    onClick={() => setShowPasswordModal(false)}
-                    disabled={submitting}
-                    style={{ background: '#334155', color: '#e2e8f0', border: 'none' }}
-                  >
-                    Cancel
-                  </button>
-                )}
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => setShowPasswordModal(false)}
+                  disabled={submitting}
+                  style={{ background: '#334155', color: '#e2e8f0', border: 'none' }}
+                >
+                  Cancel
+                </button>
                 <button
                   type="submit"
                   className="btn btn-primary"

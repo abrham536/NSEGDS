@@ -452,7 +452,7 @@ describe('Enterprise Essential Goods System — North Shewa Zone & Baso Kebele C
       expect(secRes.body.data.recentBackups.length).toBeGreaterThan(0);
     });
 
-    it('allows SYSTEM_ADMIN to provision Woreda Officer with mandatory temporary password reset', async () => {
+    it('allows SYSTEM_ADMIN to provision Woreda Officer who can log in directly without forced password reset', async () => {
       const res = await request(app)
         .post('/api/v1/distribution-management/admin/provision-woreda-officer')
         .set('Authorization', `Bearer ${adminToken}`)
@@ -469,9 +469,9 @@ describe('Enterprise Essential Goods System — North Shewa Zone & Baso Kebele C
       expect(res.body.success).toBe(true);
       expect(res.body.data.username).toBe('tgashaw_w01');
       expect(res.body.data.role).toBe('WOREDA_OFFICER');
-      expect(res.body.data.mustChangePassword).toBe(true);
+      expect(res.body.data.mustChangePassword).toBe(false);
 
-      // Login check: user receives mustChangePassword: true
+      // Login check: user receives mustChangePassword: false
       const loginRes = await request(app)
         .post('/api/v1/auth/login')
         .send({
@@ -480,7 +480,7 @@ describe('Enterprise Essential Goods System — North Shewa Zone & Baso Kebele C
         });
 
       expect(loginRes.status).toBe(200);
-      expect(loginRes.body.data.user.mustChangePassword).toBe(true);
+      expect(loginRes.body.data.user.mustChangePassword).toBe(false);
     });
 
     it('allows WOREDA_OFFICER to delegate-provision Kebele and Storekeeper accounts in their Woreda', async () => {
@@ -499,7 +499,7 @@ describe('Enterprise Essential Goods System — North Shewa Zone & Baso Kebele C
       expect(res.body.success).toBe(true);
       expect(res.body.data.username).toBe('sworku_baso_store');
       expect(res.body.data.role).toBe('STOREKEEPER');
-      expect(res.body.data.mustChangePassword).toBe(true);
+      expect(res.body.data.mustChangePassword).toBe(false);
     });
 
     it('blocks WOREDA_OFFICER from provisioning unauthorized roles like SYSTEM_ADMIN', async () => {

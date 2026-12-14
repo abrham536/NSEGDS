@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import api from '../api/client';
 import { extractApiErrorMessage } from '../utils/formValidators';
@@ -16,13 +17,14 @@ import {
 
 export const StockRequestsPage = () => {
   const { user, hasRole } = useAuth();
+  const [searchParams, setSearchParams] = useSearchParams();
   const currentUserId = (user?.id || user?._id || '').toString();
   const userLocationId = user?.location?._id || user?.locationId?._id || user?.locationId || '';
   const userLocationType = user?.location?.type || user?.locationId?.type || '';
 
   const [orders, setOrders] = useState([]);
   const [goodsList, setGoodsList] = useState([]);
-  const [statusFilter, setStatusFilter] = useState('');
+  const [statusFilter, setStatusFilter] = useState(() => searchParams.get('status') || '');
   const [loading, setLoading] = useState(true);
 
   // Modals
@@ -51,9 +53,9 @@ export const StockRequestsPage = () => {
   const [errorMsg, setErrorMsg] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
 
-  const fetchData = async () => {
+  const fetchData = async (silent = false) => {
     try {
-      setLoading(true);
+      if (!silent) setLoading(true);
       const params = statusFilter ? { status: statusFilter } : {};
       const [ordRes, gRes] = await Promise.all([
         api.get('/supply-orders', { params }),
@@ -62,14 +64,23 @@ export const StockRequestsPage = () => {
       if (ordRes.data.success) setOrders(ordRes.data.data || []);
       if (gRes.data.success) setGoodsList(gRes.data.data || []);
     } catch (err) {
-      setErrorMsg(extractApiErrorMessage(err, 'Failed to load supply orders'));
+      if (!silent) setErrorMsg(extractApiErrorMessage(err, 'Failed to load supply orders'));
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   };
 
   useEffect(() => {
+    const urlStatus = searchParams.get('status') || '';
+    if (urlStatus !== statusFilter) {
+      setStatusFilter(urlStatus);
+    }
+  }, [searchParams]);
+
+  useEffect(() => {
     fetchData();
+    const timer = setInterval(() => fetchData(true), 15000);
+    return () => clearInterval(timer);
   }, [statusFilter]);
 
   const handleCreateOrder = async (e) => {
@@ -105,11 +116,13 @@ export const StockRequestsPage = () => {
       if (res.data.success) {
         const detailed = res.data.data.order;
         setSelectedOrder(detailed);
-        setParentAvailableStock(res.data.data.parentAvailableStock || {});
+        const availMap = res.data.data.parentAvailableStock || {};
+        setParentAvailableStock(availMap);
         const init = {};
         detailed.items.forEach(item => {
           const gid = item.goodsId?._id || item.goodsId;
-          init[gid] = item.quantityRequested;
+          const avail = availMap[gid] ?? item.quantityRequested;
+          init[gid] = Math.min(item.quantityRequested, avail);
         });
         setApprovedQuantities(init);
         setDecisionType('approve');
@@ -209,7 +222,7 @@ export const StockRequestsPage = () => {
       }
     });
     setReceivedInputs(init);
-    setTransferNoteInput('');
+    setTransferNoteInput(order.transfer_note_number || '');
     setReceiptRemark('');
     setShowReceiveModal(true);
   };
@@ -320,9 +333,16 @@ export const StockRequestsPage = () => {
   };
 
   const statusLabel = (st) => {
-    if (st === 'received_with_shortage') return 'Received with shortage';
-    if (st === 'received') return 'Received';
-    return st ? st.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase()) : '';
+    const map = {
+      pending: 'Pending',
+      approved: 'Approved',
+      dispatched: 'Sent',
+      received: 'Received',
+      received_with_shortage: 'Received (Shortage)',
+      rejected: 'Rejected',
+      cancelled: 'Cancelled'
+    };
+    return map[st] || (st ? st.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase()) : '');
   };
 
   const shortageStatusBadge = (st) => {
@@ -360,25 +380,59 @@ export const StockRequestsPage = () => {
 
   const canSubmitOrder = hasRole('woreda_officer', 'kebele_officer') && userLocationType !== 'zone';
 
+  const handleFilterChange = (st) => {
+    setStatusFilter(st);
+    if (st) {
+      setSearchParams({ status: st });
+    } else {
+      setSearchParams({});
+    }
+  };
+
+  const approvedToDispatchCount = hasRole('distributer')
+    ? orders.filter(o => (o.toLocationId?._id || o.toLocationId)?.toString() === userLocationId?.toString() && o.status === 'approved').length
+    : 0;
+  const approvedForPickupCount = hasRole('woreda_officer', 'kebele_officer')
+    ? orders.filter(o => (o.fromLocationId?._id || o.fromLocationId)?.toString() === userLocationId?.toString() && o.status === 'approved').length
+    : 0;
+
   return (
     <div>
       <div className="page-header">
         <div>
           <h2 style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
             <ArrowRightLeft size={22} color="var(--primary)" />
-            Supply Orders (W2 — Single Lifecycle)
+            Goods Requests &amp; Transfers
           </h2>
           <p style={{ color: 'var(--text-muted)', fontSize: '0.88rem' }}>
-            Pending &rarr; Approved &rarr; Dispatched (FEFO) &rarr; Received / Received with shortage. Orders go strictly to the direct parent office.
+            Pending &rarr; Approved (Print Pickup Authorization) &rarr; Sent (FEFO) &rarr; Received. Auto-refreshes every 15 seconds.
           </p>
         </div>
 
         {canSubmitOrder && (
           <button className="btn btn-primary" onClick={() => setShowCreateModal(true)}>
-            <PlusCircle size={16} /> Submit Supply Order
+            <PlusCircle size={16} /> Request Goods
           </button>
         )}
       </div>
+
+      {approvedToDispatchCount > 0 && (
+        <div className="alert-banner alert-info" style={{ marginBottom: '1rem', background: '#eff6ff', borderColor: '#bfdbfe', color: '#1e40af' }}>
+          <Truck size={16} />
+          <span>
+            <strong>{approvedToDispatchCount} Approved Order(s) Ready:</strong> When the requesting office&apos;s Distributer arrives with their printed Approval Document, verify the Order No and click <strong>FEFO Dispatch</strong>.
+          </span>
+        </div>
+      )}
+
+      {approvedForPickupCount > 0 && (
+        <div className="alert-banner alert-success" style={{ marginBottom: '1rem' }}>
+          <CheckCircle size={16} />
+          <span>
+            <strong>{approvedForPickupCount} Order(s) Approved:</strong> Click <strong>Print Approval</strong> on the order below and give the printed document to your Distributer to collect goods from the parent store.
+          </span>
+        </div>
+      )}
 
       {successMsg && (
         <div className="alert-banner alert-success" style={{ marginBottom: '1rem' }}>
@@ -392,13 +446,22 @@ export const StockRequestsPage = () => {
       )}
 
       <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginBottom: '1rem' }}>
-        {['', 'pending', 'approved', 'dispatched', 'received', 'received_with_shortage', 'rejected', 'cancelled'].map(st => (
+        {[
+          { key: '', label: 'All' },
+          { key: 'pending', label: 'Pending' },
+          { key: 'approved', label: 'Approved' },
+          { key: 'dispatched', label: 'Sent' },
+          { key: 'received', label: 'Received' },
+          { key: 'received_with_shortage', label: 'Shortage' },
+          { key: 'rejected', label: 'Rejected' },
+          { key: 'cancelled', label: 'Cancelled' }
+        ].map(tab => (
           <button
-            key={st || 'all'}
-            className={`btn btn-sm ${statusFilter === st ? 'btn-primary' : 'btn-secondary'}`}
-            onClick={() => setStatusFilter(st)}
+            key={tab.key || 'all'}
+            className={`btn btn-sm ${statusFilter === tab.key ? 'btn-primary' : 'btn-secondary'}`}
+            onClick={() => handleFilterChange(tab.key)}
           >
-            {st ? st.replace(/_/g, ' ').toUpperCase() : 'ALL ORDERS'}
+            {tab.label}
           </button>
         ))}
       </div>
@@ -503,10 +566,15 @@ export const StockRequestsPage = () => {
                           </button>
                         )}
                         <button
-                          className="btn btn-secondary btn-sm"
+                          className={`btn btn-sm ${order.status === 'approved' ? 'btn-success' : 'btn-secondary'}`}
                           onClick={() => openDetailModal(order)}
                         >
-                          <Printer size={13} /> Details / Note
+                          <Printer size={13} />{' '}
+                          {order.status === 'approved'
+                            ? 'Print Approval'
+                            : ['dispatched', 'received', 'received_with_shortage'].includes(order.status)
+                              ? 'Print Transfer Note'
+                              : 'Details'}
                         </button>
                       </div>
                     </td>
@@ -606,7 +674,7 @@ export const StockRequestsPage = () => {
               {decisionType === 'approve' && (
                 <div style={{ marginBottom: '1rem' }}>
                   <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '0.5rem' }}>
-                    BR-02: Approved quantity cannot exceed parent store's available unexpired stock.
+                    Approved quantity cannot exceed parent store&apos;s available unexpired stock.
                   </div>
                   {selectedOrder.items.map(it => {
                     const gid = it.goodsId?._id || it.goodsId;
@@ -668,7 +736,7 @@ export const StockRequestsPage = () => {
             {errorMsg && <div className="alert-banner alert-danger" style={{ marginBottom: '1rem' }}>{errorMsg}</div>}
             <form onSubmit={handleConfirmDispatch}>
               <p style={{ fontSize: '0.84rem', color: 'var(--text-muted)', marginBottom: '1rem' }}>
-                Batches are automatically selected earliest-expiry-first (BR-06). Confirming deducts stock from your office store and generates a sequential Transfer Note Number atomically.
+                Batches are automatically selected earliest-expiry-first (FEFO). Confirming deducts stock from your office store and generates a sequential Transfer Note Number atomically.
               </p>
               {dispatchPreview.map((item, idx) => (
                 <div key={idx} style={{ padding: '0.75rem', background: '#f8fafc', borderRadius: '8px', marginBottom: '0.75rem' }}>
@@ -774,25 +842,68 @@ export const StockRequestsPage = () => {
         </div>
       )}
 
-      {/* Order Detail & Printable Supply Order Note */}
+      {/* Order Detail & Printable Approval / Transfer Document */}
       {showNoteModal && selectedOrder && (
         <div className="modal-overlay">
-          <div className="modal-card" style={{ maxWidth: '720px' }}>
-            <div className="modal-header">
-              <h3>Supply Order Details — {selectedOrder.orderNo}</h3>
+          <div className="modal-card printable-document" style={{ maxWidth: '740px' }}>
+            <div className="modal-header no-print">
+              <h3>
+                {selectedOrder.status === 'approved'
+                  ? `Approved Pickup Authorization — ${selectedOrder.orderNo}`
+                  : `Supply Order Document — ${selectedOrder.orderNo}`}
+              </h3>
               <button className="btn btn-secondary btn-sm" onClick={() => setShowNoteModal(false)}><X size={16} /></button>
             </div>
+
             <div style={{ fontSize: '0.88rem', lineHeight: 1.6 }}>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem', marginBottom: '0.75rem', padding: '0.75rem', background: '#f8fafc', borderRadius: '8px' }}>
-                <div><strong>From (Requester):</strong> {selectedOrder.fromLocationId?.name}</div>
-                <div><strong>To (Supplier):</strong> {selectedOrder.toLocationId?.name}</div>
-                <div><strong>Transfer Note No:</strong> {selectedOrder.transfer_note_number ? <code>{selectedOrder.transfer_note_number}</code> : 'Not dispatched yet'}</div>
+              <div style={{ textAlign: 'center', borderBottom: '2px solid #0f172a', paddingBottom: '0.75rem', marginBottom: '1rem' }}>
+                <div style={{ fontSize: '0.76rem', fontWeight: 700, letterSpacing: '0.06em', color: '#475569' }}>
+                  NORTH SHEWA ZONE ADMINISTRATION • ESSENTIAL GOODS DISTRIBUTION SYSTEM
+                </div>
+                <h2 style={{ fontSize: '1.12rem', fontWeight: 800, margin: '0.25rem 0 0', color: '#0f172a' }}>
+                  {selectedOrder.status === 'approved'
+                    ? 'APPROVED GOODS RELEASE & PICKUP AUTHORIZATION'
+                    : ['dispatched', 'received', 'received_with_shortage'].includes(selectedOrder.status)
+                      ? 'OFFICIAL SUPPLY TRANSFER & RECEIPT NOTE'
+                      : 'SUPPLY ORDER RECORD'}
+                </h2>
+                <div style={{ fontSize: '0.82rem', color: '#334155', marginTop: '0.2rem' }}>
+                  Order No: <strong>{selectedOrder.orderNo}</strong>
+                  {selectedOrder.transfer_note_number && (
+                    <> • Transfer Note: <strong>{selectedOrder.transfer_note_number}</strong></>
+                  )}
+                </div>
+              </div>
+
+              {selectedOrder.status === 'approved' && (
+                <div style={{ background: '#f0fdf4', border: '1px solid #86efac', color: '#166534', padding: '0.7rem 0.85rem', borderRadius: '6px', marginBottom: '0.85rem', fontSize: '0.84rem' }}>
+                  <strong>Pickup Authorization:</strong> This document authorizes the Distributer of{' '}
+                  <strong>{selectedOrder.fromLocationId?.name}</strong> to collect the approved commodities below from{' '}
+                  <strong>{selectedOrder.toLocationId?.name} Store</strong>.
+                </div>
+              )}
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem', marginBottom: '0.85rem', padding: '0.75rem', background: '#f8fafc', borderRadius: '8px', border: '1px solid #e2e8f0' }}>
+                <div><strong>Requesting Office (Receiver):</strong> {selectedOrder.fromLocationId?.name}</div>
+                <div><strong>Supplying Office (Issuer):</strong> {selectedOrder.toLocationId?.name}</div>
+                <div><strong>Requested By:</strong> {selectedOrder.requestedBy?.fullName || '—'}</div>
                 <div>
                   <strong>Status:</strong>{' '}
                   <span className={`badge ${statusBadge(selectedOrder.status)}`}>{statusLabel(selectedOrder.status)}</span>
                 </div>
                 {selectedOrder.decidedBy && (
-                  <div><strong>Approving Officer:</strong> {selectedOrder.decidedBy.fullName} (<code>{selectedOrder.decidedBy.username}</code>)</div>
+                  <div>
+                    <strong>Approved / Decided By:</strong> {selectedOrder.decidedBy.fullName} (<code>{selectedOrder.decidedBy.username}</code>)
+                  </div>
+                )}
+                {selectedOrder.decidedAt && (
+                  <div><strong>Decision Date:</strong> {new Date(selectedOrder.decidedAt).toLocaleString()}</div>
+                )}
+                {selectedOrder.dispatchedBy && (
+                  <div><strong>Dispatched By:</strong> {selectedOrder.dispatchedBy.fullName}</div>
+                )}
+                {selectedOrder.receivedBy && (
+                  <div><strong>Received By:</strong> {selectedOrder.receivedBy.fullName}</div>
                 )}
                 {selectedOrder.status === 'received_with_shortage' && (
                   <div>
@@ -835,7 +946,7 @@ export const StockRequestsPage = () => {
                     <tr key={idx}>
                       <td>{it.goodsId?.name} ({it.goodsId?.unit})</td>
                       <td>{it.quantityRequested}</td>
-                      <td>{it.quantityApproved}</td>
+                      <td><strong>{it.quantityApproved}</strong></td>
                       <td>{it.quantitySent}</td>
                       <td>{it.quantityReceived}</td>
                       <td style={{ color: (it.shortageQuantity || 0) > 0 ? 'var(--danger)' : 'inherit', fontWeight: (it.shortageQuantity || 0) > 0 ? 700 : 400 }}>
@@ -845,8 +956,29 @@ export const StockRequestsPage = () => {
                   ))}
                 </tbody>
               </table>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '1rem', marginTop: '1.5rem', paddingTop: '0.75rem', borderTop: '1px dashed #cbd5e1', fontSize: '0.78rem' }}>
+                <div>
+                  <div style={{ fontWeight: 700, marginBottom: '1.25rem' }}>1. Approved By (Officer)</div>
+                  <div style={{ borderTop: '1px solid #64748b', paddingTop: '0.25rem' }}>
+                    {selectedOrder.decidedBy?.fullName || 'Name & Signature'}
+                  </div>
+                </div>
+                <div>
+                  <div style={{ fontWeight: 700, marginBottom: '1.25rem' }}>2. Issued By (Parent Distributer)</div>
+                  <div style={{ borderTop: '1px solid #64748b', paddingTop: '0.25rem' }}>
+                    {selectedOrder.dispatchedBy?.fullName || 'Name & Signature'}
+                  </div>
+                </div>
+                <div>
+                  <div style={{ fontWeight: 700, marginBottom: '1.25rem' }}>3. Collected By (Child Distributer)</div>
+                  <div style={{ borderTop: '1px solid #64748b', paddingTop: '0.25rem' }}>
+                    {selectedOrder.receivedBy?.fullName || 'Name & Signature'}
+                  </div>
+                </div>
+              </div>
             </div>
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '1rem' }}>
+            <div className="no-print" style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '1.25rem' }}>
               {selectedOrder.status === 'received_with_shortage' && isApprovingOfficerForOrder(selectedOrder) && (
                 <button
                   className="btn btn-primary"
@@ -858,8 +990,10 @@ export const StockRequestsPage = () => {
                   <AlertTriangle size={14} /> {selectedOrder.shortage_status === 'none' ? 'Acknowledge Shortage' : 'Update Shortage Status'}
                 </button>
               )}
-              <button className="btn btn-secondary" onClick={() => window.print()}><Printer size={14} /> Print</button>
-              <button className="btn btn-primary" onClick={() => setShowNoteModal(false)}>Close</button>
+              <button className="btn btn-primary" onClick={() => window.print()}>
+                <Printer size={14} /> {selectedOrder.status === 'approved' ? 'Print Approval Document' : 'Print'}
+              </button>
+              <button className="btn btn-secondary" onClick={() => setShowNoteModal(false)}>Close</button>
             </div>
           </div>
         </div>

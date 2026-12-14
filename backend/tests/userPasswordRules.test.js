@@ -133,6 +133,9 @@ describe('Server-side password rules on user creation and reset', () => {
 
       await createUser(mockReq, mockRes);
 
+      expect(User.create).toHaveBeenCalledWith(expect.objectContaining({
+        mustChangePassword: false
+      }));
       expect(statusMock).toHaveBeenCalledWith(201);
       expect(jsonMock).toHaveBeenCalledWith(expect.objectContaining({
         success: true,
@@ -190,15 +193,17 @@ describe('Server-side password rules on user creation and reset', () => {
 
     test('successfully resets password when strong password is provided', async () => {
       const mockSave = jest.fn().mockResolvedValue(true);
-      User.findById = jest.fn().mockResolvedValue({
+      const userRecord = {
         _id: 'user456',
         username: 'store_manager',
         role: 'distributer',
         locationId: null,
         failedLogins: 4,
         lockedUntil: new Date(),
+        mustChangePassword: true,
         save: mockSave
-      });
+      };
+      User.findById = jest.fn().mockResolvedValue(userRecord);
       User.hashPassword = jest.fn().mockResolvedValue('hashed_new_pw');
 
       const mockReq = {
@@ -210,6 +215,7 @@ describe('Server-side password rules on user creation and reset', () => {
 
       await resetPassword(mockReq, mockRes);
 
+      expect(userRecord.mustChangePassword).toBe(false);
       expect(mockSave).toHaveBeenCalled();
       expect(statusMock).toHaveBeenCalledWith(200);
       expect(jsonMock).toHaveBeenCalledWith(expect.objectContaining({

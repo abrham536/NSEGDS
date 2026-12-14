@@ -254,7 +254,7 @@ const createUser = async (req, res) => {
     }
 
     const passwordHash = await User.hashPassword(password);
-    const mustChangePassword = req.body.mustChangePassword !== undefined ? !!req.body.mustChangePassword : true;
+    const mustChangePassword = req.body.mustChangePassword === true;
 
     const newUser = await User.create({
       fullName: fullName.trim(),
@@ -367,7 +367,7 @@ const resetPassword = async (req, res) => {
     }
 
     user.passwordHash = await User.hashPassword(newPassword);
-    const forceReset = req.body.mustChangePassword !== undefined ? !!req.body.mustChangePassword : true;
+    const forceReset = req.body.mustChangePassword === true;
     user.mustChangePassword = forceReset;
     user.failedLogins = 0;
     user.lockedUntil = null;

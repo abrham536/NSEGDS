@@ -143,7 +143,7 @@ const getBackupHistory = async (req, res) => {
 };
 
 /**
- * 4. PROVISION WOREDA TRADE OFFICER (WITH FORCED TEMPORARY PASSWORD RESET)
+ * 4. PROVISION WOREDA TRADE OFFICER
  */
 const provisionWoredaOfficer = async (req, res) => {
   try {
@@ -183,7 +183,7 @@ const provisionWoredaOfficer = async (req, res) => {
       role: 'WOREDA_OFFICER',
       locationId: woreda._id,
       language: language || 'am',
-      mustChangePassword: true, // MANDATORY PASSWORD RESET ON FIRST LOGIN
+      mustChangePassword: false,
       createdBy: req.user._id
     });
 
@@ -191,7 +191,7 @@ const provisionWoredaOfficer = async (req, res) => {
       officerUsername: cleanUsername,
       woredaCode: woreda.code,
       woredaName: woreda.name,
-      mustChangePassword: true
+      mustChangePassword: false
     });
 
     const officerObj = newOfficer.toObject();
@@ -200,7 +200,7 @@ const provisionWoredaOfficer = async (req, res) => {
     return successResponse(
       res,
       officerObj,
-      `Woreda Officer account for ${woreda.name} (${woreda.code}) provisioned successfully with forced password reset`,
+      `Woreda Officer account for ${woreda.name} (${woreda.code}) provisioned successfully`,
       201
     );
   } catch (err) {

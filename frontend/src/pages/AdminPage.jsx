@@ -164,7 +164,7 @@ export const AdminPage = () => {
         password: userForm.password,
         role: 'zone_officer',
         locationId: targetZoneId,
-        mustChangePassword: true
+        mustChangePassword: false
       });
       if (res.data.success) {
         setMsg(`User '${res.data.data.fullName}' (${res.data.data.username}) created successfully as Zone Officer.`);
@@ -223,7 +223,7 @@ export const AdminPage = () => {
     try {
       const res = await api.post(`/users/${selectedUserForReset._id}/reset-password`, {
         newPassword: resetPasswordValue,
-        mustChangePassword: true
+        mustChangePassword: false
       });
       if (res.data.success) {
         setMsg(res.data.message || `Password for '${selectedUserForReset.username}' reset successfully.`);
@@ -340,7 +340,7 @@ export const AdminPage = () => {
             <div>
               <h3 style={{ fontSize: '1.05rem', fontWeight: 700 }}>Zone Officer Accounts</h3>
               <p style={{ fontSize: '0.82rem', color: 'var(--text-muted)' }}>
-                Recover locked Zone Officer accounts, reset temporary passwords, or provision a Zone Officer. At least one active Zone Officer is always required.
+                Recover locked Zone Officer accounts, reset passwords, or provision a Zone Officer. At least one active Zone Officer is always required.
               </p>
             </div>
             <button className="btn btn-primary btn-sm" onClick={() => { setModalError(''); setShowUserModal(true); }}>
@@ -453,7 +453,7 @@ export const AdminPage = () => {
                 <input className="form-control" required value={zoneForm.officerUsername} onChange={e => setZoneForm({ ...zoneForm, officerUsername: e.target.value })} />
               </div>
               <div className="form-group">
-                <label>Temporary Password</label>
+                <label>Password</label>
                 <input type="password" className="form-control" required value={zoneForm.officerPassword} onChange={e => setZoneForm({ ...zoneForm, officerPassword: e.target.value })} />
                 <PasswordRequirements password={zoneForm.officerPassword} username={zoneForm.officerUsername} />
               </div>
@@ -507,7 +507,7 @@ export const AdminPage = () => {
                 <input type="email" className="form-control" value={userForm.email} onChange={e => setUserForm({ ...userForm, email: e.target.value })} placeholder="officer@northshewa.gov.et" />
               </div>
               <div className="form-group">
-                <label>Temporary Password</label>
+                <label>Password</label>
                 <input type="password" className="form-control" required value={userForm.password} onChange={e => setUserForm({ ...userForm, password: e.target.value })} />
                 <PasswordRequirements password={userForm.password} username={userForm.username} />
               </div>
@@ -535,7 +535,7 @@ export const AdminPage = () => {
             )}
             <form onSubmit={handleResetPasswordSubmit}>
               <div className="form-group">
-                <label>New Temporary Password</label>
+                <label>New Password</label>
                 <input
                   type="password"
                   className="form-control"

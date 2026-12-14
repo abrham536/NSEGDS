@@ -154,7 +154,7 @@ export const ZoneExpertPage = () => {
         password: distForm.password,
         phone: distForm.phone.trim() || undefined,
         role: distForm.role || 'distributer',
-        mustChangePassword: true
+        mustChangePassword: false
       };
       if (distForm.role === 'woreda_officer') {
         payload.locationId = distForm.locationId;
@@ -455,7 +455,7 @@ export const ZoneExpertPage = () => {
               <div className="form-group"><label>Officer Username</label><input className="form-control" required value={woredaForm.officerUsername} onChange={e => setWoredaForm({ ...woredaForm, officerUsername: e.target.value })} /></div>
               <div className="form-group"><label>Officer Phone (Optional)</label><input className="form-control" value={woredaForm.officerPhone} onChange={e => setWoredaForm({ ...woredaForm, officerPhone: e.target.value })} placeholder="0911223344" /></div>
               <div className="form-group">
-                <label>Temporary Password</label>
+                <label>Password</label>
                 <input type="password" className="form-control" required value={woredaForm.officerPassword} onChange={e => setWoredaForm({ ...woredaForm, officerPassword: e.target.value })} />
                 <PasswordRequirements password={woredaForm.officerPassword} username={woredaForm.officerUsername} />
               </div>
@@ -495,7 +495,7 @@ export const ZoneExpertPage = () => {
               <div className="form-group"><label>Username</label><input className="form-control" required value={distForm.username} onChange={e => setDistForm({ ...distForm, username: e.target.value })} /></div>
               <div className="form-group"><label>Phone (Optional)</label><input className="form-control" value={distForm.phone} onChange={e => setDistForm({ ...distForm, phone: e.target.value })} placeholder="0911223344" /></div>
               <div className="form-group">
-                <label>Temporary Password</label>
+                <label>Password</label>
                 <input type="password" className="form-control" required value={distForm.password} onChange={e => setDistForm({ ...distForm, password: e.target.value })} />
                 <PasswordRequirements password={distForm.password} username={distForm.username} />
               </div>

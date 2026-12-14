@@ -25,6 +25,7 @@ export const WoredaOfficerPage = () => {
   const [kebeles, setKebeles] = useState([]);
   const [users, setUsers] = useState([]);
   const [pendingOrders, setPendingOrders] = useState([]);
+  const [approvedPickupOrders, setApprovedPickupOrders] = useState([]);
   const [loading, setLoading] = useState(true);
   const [msg, setMsg] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
@@ -47,17 +48,24 @@ export const WoredaOfficerPage = () => {
   const fetchData = async () => {
     try {
       setLoading(true);
-      const [hhRes, kebRes, uRes, ordRes] = await Promise.all([
+      const [hhRes, kebRes, uRes, ordRes, apprRes] = await Promise.all([
         api.get('/beneficiaries?status=registered'),
         api.get(`/locations?type=kebele${woredaId ? `&parentId=${woredaId}` : ''}`),
         api.get('/users'),
-        api.get('/supply-orders?status=pending')
+        api.get('/supply-orders?status=pending'),
+        api.get('/supply-orders?status=approved')
       ]);
 
       if (hhRes.data.success) setPendingHouseholds(hhRes.data.data || []);
       if (kebRes.data.success) setKebeles(kebRes.data.data || []);
       if (uRes.data.success) setUsers(uRes.data.data || []);
       if (ordRes.data.success) setPendingOrders(ordRes.data.data || []);
+      if (apprRes.data.success) {
+        const mine = (apprRes.data.data || []).filter(
+          o => (o.fromLocationId?._id || o.fromLocationId)?.toString() === woredaId?.toString()
+        );
+        setApprovedPickupOrders(mine);
+      }
     } catch (err) {
       setErrorMsg(extractApiErrorMessage(err, 'Failed to load Woreda workstation'));
     } finally {
@@ -172,7 +180,7 @@ export const WoredaOfficerPage = () => {
         password: distForm.password,
         phone: distForm.phone.trim() || undefined,
         role: distForm.role || 'distributer',
-        mustChangePassword: true
+        mustChangePassword: false
       };
       if (distForm.role === 'kebele_officer') {
         payload.locationId = distForm.locationId;
@@ -227,6 +235,19 @@ export const WoredaOfficerPage = () => {
 
       {msg && <div className="alert-banner alert-success" style={{ marginBottom: '1rem' }}><CheckCircle size={16} /> {msg}</div>}
       {errorMsg && <div className="alert-banner alert-danger" style={{ marginBottom: '1rem' }}><AlertTriangle size={16} /> {errorMsg}</div>}
+      {approvedPickupOrders.length > 0 && (
+        <div className="alert-banner alert-success" style={{ marginBottom: '1rem', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+            <CheckCircle size={16} />
+            <span>
+              <strong>{approvedPickupOrders.length}</strong> supply order(s) approved by Zone! Print the Approval Document for your Woreda Distributer to collect goods from Zone Store.
+            </span>
+          </div>
+          <Link to="/requests?status=approved" className="btn btn-primary btn-sm">
+            Print Approval Document &rarr;
+          </Link>
+        </div>
+      )}
 
       <div className="tabs" style={{ marginBottom: '1rem' }}>
         <button className={`tab-btn ${activeTab === 'verify' ? 'active' : ''}`} onClick={() => setActiveTab('verify')}>
@@ -372,7 +393,7 @@ export const WoredaOfficerPage = () => {
               <div className="form-group"><label>Officer Username</label><input className="form-control" required value={kebeleForm.officerUsername} onChange={e => setKebeleForm({ ...kebeleForm, officerUsername: e.target.value })} /></div>
               <div className="form-group"><label>Officer Phone (Optional)</label><input className="form-control" value={kebeleForm.officerPhone} onChange={e => setKebeleForm({ ...kebeleForm, officerPhone: e.target.value })} placeholder="0911223344" /></div>
               <div className="form-group">
-                <label>Temporary Password</label>
+                <label>Password</label>
                 <input type="password" className="form-control" required value={kebeleForm.officerPassword} onChange={e => setKebeleForm({ ...kebeleForm, officerPassword: e.target.value })} />
                 <PasswordRequirements password={kebeleForm.officerPassword} username={kebeleForm.officerUsername} />
               </div>
@@ -411,7 +432,7 @@ export const WoredaOfficerPage = () => {
               <div className="form-group"><label>Username</label><input className="form-control" required value={distForm.username} onChange={e => setDistForm({ ...distForm, username: e.target.value })} /></div>
               <div className="form-group"><label>Phone (Optional)</label><input className="form-control" value={distForm.phone} onChange={e => setDistForm({ ...distForm, phone: e.target.value })} placeholder="0911223344" /></div>
               <div className="form-group">
-                <label>Temporary Password</label>
+                <label>Password</label>
                 <input type="password" className="form-control" required value={distForm.password} onChange={e => setDistForm({ ...distForm, password: e.target.value })} />
                 <PasswordRequirements password={distForm.password} username={distForm.username} />
               </div>

@@ -900,6 +900,14 @@ tr:hover td {
   body * {
     visibility: hidden;
   }
+  .modal-overlay,
+  .modal-backdrop {
+    position: static !important;
+    background: transparent !important;
+    padding: 0 !important;
+    display: block !important;
+    backdrop-filter: none !important;
+  }
   .print-header {
     display: block !important;
     visibility: visible !important;
@@ -925,6 +933,8 @@ tr:hover td {
     top: 0;
     width: 100% !important;
     max-width: 100% !important;
+    max-height: none !important;
+    overflow: visible !important;
     border: none !important;
     box-shadow: none !important;
     padding: 1.5rem !important;

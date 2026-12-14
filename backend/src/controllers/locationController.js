@@ -273,7 +273,7 @@ const createZoneWithOfficer = async (req, res) => {
       role: 'zone_officer',
       locationId: zone._id,
       language: 'en',
-      mustChangePassword: true,
+      mustChangePassword: false,
       createdBy: req.user ? req.user._id : null,
       status: 'active'
     });
@@ -379,7 +379,7 @@ const createWoredaWithOfficer = async (req, res) => {
       role: 'woreda_officer',
       locationId: woreda._id,
       language: 'am',
-      mustChangePassword: true,
+      mustChangePassword: false,
       createdBy: req.user ? req.user._id : null,
       status: 'active'
     });
@@ -489,7 +489,7 @@ const createKebeleWithOfficer = async (req, res) => {
       role: 'kebele_officer',
       locationId: kebele._id,
       language: 'am',
-      mustChangePassword: true,
+      mustChangePassword: false,
       createdBy: req.user._id,
       status: 'active'
     });

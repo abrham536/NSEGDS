@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useTranslation } from 'react-i18next';
-import { Globe, LogOut, Key, MapPin, X, CheckCircle, AlertTriangle, Menu, ShieldAlert, Bell, CheckCheck, Calendar } from 'lucide-react';
+import { Globe, LogOut, Key, MapPin, X, CheckCircle, AlertTriangle, Menu, Bell, CheckCheck, Calendar } from 'lucide-react';
 import api from '../api/client';
 import { PasswordRequirements } from './PasswordRequirements';
 import { validatePassword } from '../utils/passwordValidator';
@@ -23,13 +23,6 @@ export const Navbar = ({ onToggleSidebar = () => {} }) => {
   const [unreadCount, setUnreadCount] = useState(0);
   const [showNotifMenu, setShowNotifMenu] = useState(false);
   const notifRef = useRef(null);
-
-  // Mandatory forced password reset on first login with temporary password
-  useEffect(() => {
-    if (user?.mustChangePassword) {
-      setShowPasswordModal(true);
-    }
-  }, [user]);
 
   const fetchNotifications = async () => {
     if (!user) return;
@@ -135,7 +128,6 @@ export const Navbar = ({ onToggleSidebar = () => {} }) => {
           if (user?.mustChangePassword) {
             const updatedUser = { ...user, mustChangePassword: false };
             localStorage.setItem('user', JSON.stringify(updatedUser));
-            window.location.reload();
           }
         }, 1500);
       }
@@ -321,33 +313,17 @@ export const Navbar = ({ onToggleSidebar = () => {} }) => {
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
                 <Key size={18} color="#1e3a8a" />
                 <h3 style={{ fontSize: '1.1rem', fontWeight: 700, margin: 0 }}>
-                  {user?.mustChangePassword
-                    ? (currentLanguage === 'am' ? 'የግዴታ የይለፍ ቃል መቀየር' : 'Mandatory Password Reset')
-                    : (currentLanguage === 'am' ? 'የይለፍ ቃል ቀይር' : 'Change Your Password')}
+                  {currentLanguage === 'am' ? 'የይለፍ ቃል ቀይር' : 'Change Your Password'}
                 </h3>
               </div>
-              {!user?.mustChangePassword && (
-                <button
-                  onClick={() => setShowPasswordModal(false)}
-                  className="btn btn-secondary btn-sm"
-                  style={{ padding: '4px' }}
-                >
-                  <X size={16} />
-                </button>
-              )}
+              <button
+                onClick={() => setShowPasswordModal(false)}
+                className="btn btn-secondary btn-sm"
+                style={{ padding: '4px' }}
+              >
+                <X size={16} />
+              </button>
             </div>
-
-            {user?.mustChangePassword && (
-              <div style={{ background: '#fef3c7', border: '1px solid #fde68a', color: '#92400e', padding: '0.75rem', borderRadius: '6px', fontSize: '0.84rem', marginBottom: '1rem', display: 'flex', gap: '0.5rem', alignItems: 'flex-start' }}>
-                <ShieldAlert size={18} style={{ flexShrink: 0, marginTop: '2px' }} />
-                <div>
-                  <strong>{currentLanguage === 'am' ? 'የደህንነት ማስጠንቀቂያ:' : 'Security Policy Requirement:'}</strong>{' '}
-                  {currentLanguage === 'am'
-                    ? 'አካውንትዎ በጊዜያዊ የይለፍ ቃል የተዘጋጀ በመሆኑ፣ ስርዓቱን ለመጠቀም አዲስ የግል የይለፍ ቃል ማዘጋጀት ግዴታ ነው።'
-                    : 'Your account was initialized with a temporary password. You must set a new personal password before proceeding.'}
-                </div>
-              </div>
-            )}
 
             {statusMsg.text && (
               <div className={`alert ${statusMsg.type === 'success' ? 'alert-success' : 'alert-danger'}`} style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '1rem' }}>
