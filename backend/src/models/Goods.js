@@ -34,6 +34,11 @@ const goodsSchema = new mongoose.Schema(
       default: 2,
       min: 0
     },
+    defaultMinPerHousehold: {
+      type: Number,
+      default: 0,
+      min: 0
+    },
     defaultMaxPerHousehold: {
       type: Number,
       default: 10,

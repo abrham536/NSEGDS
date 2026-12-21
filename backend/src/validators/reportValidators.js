@@ -42,9 +42,33 @@ const movementsReportSchema = {
   })
 };
 
+const allocationsReportSchema = {
+  query: z.object({
+    locationId: optionalObjectIdSchema('Location ID'),
+    goodsId: optionalObjectIdSchema('Goods ID'),
+    periodKey: z.string().trim().max(16).optional(),
+    level: z.enum(['zone_to_woreda', 'woreda_to_kebele']).optional(),
+    status: z
+      .enum(['allocated', 'letter_issued', 'dispatched', 'received', 'received_with_shortage'])
+      .optional()
+  })
+};
+
+const reconciliationReportSchema = {
+  query: z.object({
+    locationId: optionalObjectIdSchema('Location ID'),
+    goodsId: optionalObjectIdSchema('Goods ID'),
+    status: z.enum(['dispatched', 'received', 'received_with_shortage']).optional(),
+    startDate: optionalDateQuerySchema('Start date'),
+    endDate: optionalDateQuerySchema('End date')
+  })
+};
+
 module.exports = {
   inventoryReportSchema,
   distributionReportSchema,
   beneficiariesReportSchema,
-  movementsReportSchema
+  movementsReportSchema,
+  allocationsReportSchema,
+  reconciliationReportSchema
 };

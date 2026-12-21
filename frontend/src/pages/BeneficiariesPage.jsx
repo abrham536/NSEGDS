@@ -37,6 +37,7 @@ export const BeneficiariesPage = () => {
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [kebeleFilter, setKebeleFilter] = useState('');
+  const [gotFilter, setGotFilter] = useState('');
 
   // Modals
   const [showRegisterModal, setShowRegisterModal] = useState(false);
@@ -46,6 +47,7 @@ export const BeneficiariesPage = () => {
     idType: 'fayda',
     idNumber: '',
     phone: '',
+    got: '',
     address: '',
     kebeleId: '',
     familySize: 1,
@@ -80,6 +82,21 @@ export const BeneficiariesPage = () => {
   const [importing, setImporting] = useState(false);
   const [importReport, setImportReport] = useState(null);
 
+  // Batch Verification Selection (Woreda Officer)
+  const [selectedVerifyIds, setSelectedVerifyIds] = useState([]);
+  const [bulkVerifying, setBulkVerifying] = useState(false);
+
+  // Unified Action Modal (replaces window.prompt dialogs)
+  const [actionModal, setActionModal] = useState({
+    open: false,
+    mode: '', // 'return' | 'resubmit' | 'suspend' | 'removeMember' | 'reassignHead'
+    beneficiary: null,
+    member: null,
+    primaryValue: '',
+    secondaryValue: '',
+    error: ''
+  });
+
   const fetchData = async () => {
     try {
       setLoading(true);
@@ -93,7 +110,12 @@ export const BeneficiariesPage = () => {
         api.get('/locations?type=kebele')
       ]);
 
-      if (bRes.data.success) setBeneficiaries(bRes.data.data);
+      if (bRes.data.success) {
+        const list = bRes.data.data || [];
+        setBeneficiaries(list);
+        const pendingSet = new Set(list.filter(b => b.status === 'registered').map(b => b._id));
+        setSelectedVerifyIds(prev => prev.filter(id => pendingSet.has(id)));
+      }
       if (locRes.data.success) setKebeles(locRes.data.data);
     } catch (err) {
       setErrorMsg('Failed to load beneficiary registry');
@@ -251,11 +273,14 @@ export const BeneficiariesPage = () => {
 
     try {
       const kebeleId = form.kebeleId || user.location?._id || user.locationId;
+      const selectedKebeleObj = kebeles.find(k => k._id === kebeleId);
+      const fallbackGot = (selectedKebeleObj?.gots && selectedKebeleObj.gots[0]) || 'Got 01 (መሀል ሰፈር)';
       const res = await api.post('/beneficiaries', {
         ...form,
         headName: nameCheck.value,
         idNumber: idCheck.value,
         phone: phoneCheck.value,
+        got: form.got || fallbackGot,
         kebeleId,
         familySize: familySizeNum,
         familyMembers: form.familyMembers
@@ -273,6 +298,7 @@ export const BeneficiariesPage = () => {
           idType: 'fayda',
           idNumber: '',
           phone: '',
+          got: '',
           address: '',
           kebeleId: '',
           familySize: 1,
@@ -299,49 +325,54 @@ export const BeneficiariesPage = () => {
     }
   };
 
-  const handleReturnHousehold = async (id) => {
-    const reason = window.prompt('Return registration to Kebele Officer. Enter mandatory reason:');
-    if (!reason || reason.trim().length < 3) return;
-    try {
-      setErrorMsg('');
-      const res = await api.post(`/beneficiaries/${id}/return`, { reason: reason.trim() });
-      if (res.data.success) {
-        setSuccessMsg('Household returned to Kebele Officer with reason.');
-        fetchData();
-      }
-    } catch (err) {
-      setErrorMsg(extractApiErrorMessage(err, 'Failed to return household'));
-    }
+  const closeActionModal = () => {
+    setActionModal({
+      open: false,
+      mode: '',
+      beneficiary: null,
+      member: null,
+      primaryValue: '',
+      secondaryValue: '',
+      error: ''
+    });
   };
 
-  const handleResubmit = async (b) => {
-    const updatedPhone = window.prompt('Confirm / update 10-digit phone before resubmitting:', b.phone);
-    if (!updatedPhone) return;
-    try {
-      setErrorMsg('');
-      const res = await api.put(`/beneficiaries/${b._id}/resubmit`, { phone: updatedPhone.trim() });
-      if (res.data.success) {
-        setSuccessMsg('Household corrected and resubmitted for Woreda verification.');
-        fetchData();
-      }
-    } catch (err) {
-      setErrorMsg(extractApiErrorMessage(err, 'Failed to resubmit household'));
-    }
+  const handleReturnHousehold = (id) => {
+    const target = beneficiaries.find(b => b._id === id) || { _id: id };
+    setActionModal({
+      open: true,
+      mode: 'return',
+      beneficiary: target,
+      member: null,
+      primaryValue: '',
+      secondaryValue: '',
+      error: ''
+    });
   };
 
-  const handleSuspend = async (id) => {
-    const reason = window.prompt('Enter reason for household suspension:', 'Eligibility status change');
-    if (!reason) return;
-    try {
-      setErrorMsg('');
-      const res = await api.post(`/beneficiaries/${id}/suspend`, { reason });
-      if (res.data.success) {
-        setSuccessMsg('Household suspended.');
-        fetchData();
-      }
-    } catch (err) {
-      setErrorMsg(extractApiErrorMessage(err, 'Failed to suspend household'));
-    }
+  const handleResubmit = (b) => {
+    setActionModal({
+      open: true,
+      mode: 'resubmit',
+      beneficiary: b,
+      member: null,
+      primaryValue: b.phone || '',
+      secondaryValue: '',
+      error: ''
+    });
+  };
+
+  const handleSuspend = (id) => {
+    const target = beneficiaries.find(b => b._id === id) || { _id: id };
+    setActionModal({
+      open: true,
+      mode: 'suspend',
+      beneficiary: target,
+      member: null,
+      primaryValue: 'Eligibility status change',
+      secondaryValue: '',
+      error: ''
+    });
   };
 
   const handleReinstate = async (id) => {
@@ -357,39 +388,102 @@ export const BeneficiariesPage = () => {
     }
   };
 
-  const handleRemoveSavedMember = async (beneficiaryId, memberId, memberName) => {
-    const reason = window.prompt(`Remove "${memberName}"? Enter reason (e.g. deceased, marriage, left):`, 'deceased');
-    if (!reason || reason.trim().length < 2) return;
-    try {
-      setErrorMsg('');
-      const res = await api.post(`/beneficiaries/${beneficiaryId}/members/${memberId}/remove`, { reason: reason.trim() });
-      if (res.data.success) {
-        setSuccessMsg(res.data.message);
-        setHistoryBeneficiary(res.data.data);
-        fetchData();
-      }
-    } catch (err) {
-      setErrorMsg(extractApiErrorMessage(err, 'Failed to remove family member'));
-    }
+  const handleRemoveSavedMember = (beneficiaryId, memberId, memberName) => {
+    setActionModal({
+      open: true,
+      mode: 'removeMember',
+      beneficiary: { _id: beneficiaryId },
+      member: { _id: memberId, name: memberName },
+      primaryValue: 'deceased',
+      secondaryValue: '',
+      error: ''
+    });
   };
 
-  const handleReassignHead = async (beneficiaryId, member) => {
-    const newId = member.faydaOrBirthId || window.prompt(`Enter 16-digit Fayda or Kebele ID for new head "${member.name}":`);
-    if (!newId) return;
+  const handleReassignHead = (beneficiaryId, member) => {
+    setActionModal({
+      open: true,
+      mode: 'reassignHead',
+      beneficiary: { _id: beneficiaryId },
+      member,
+      primaryValue: member.faydaOrBirthId || '',
+      secondaryValue: 'Head of household deceased',
+      error: ''
+    });
+  };
+
+  const handleActionModalSubmit = async (e) => {
+    e.preventDefault();
+    const { mode, beneficiary, member, primaryValue, secondaryValue } = actionModal;
+    const val = (primaryValue || '').trim();
+
     try {
       setErrorMsg('');
-      const res = await api.post(`/beneficiaries/${beneficiaryId}/reassign-head`, {
-        newHeadMemberId: member._id,
-        newHeadIdNumber: newId.trim(),
-        reason: 'Head of household deceased'
-      });
-      if (res.data.success) {
-        setSuccessMsg(res.data.message);
-        setHistoryBeneficiary(res.data.data);
-        fetchData();
+      if (mode === 'return') {
+        if (val.length < 3) {
+          setActionModal(prev => ({ ...prev, error: 'Return reason must be at least 3 characters.' }));
+          return;
+        }
+        const res = await api.post(`/beneficiaries/${beneficiary._id}/return`, { reason: val });
+        if (res.data.success) {
+          setSuccessMsg('Household returned to Kebele Officer with reason.');
+          closeActionModal();
+          fetchData();
+        }
+      } else if (mode === 'resubmit') {
+        const phoneCheck = validateHouseholdPhone(val);
+        if (!phoneCheck.valid) {
+          setActionModal(prev => ({ ...prev, error: phoneCheck.message }));
+          return;
+        }
+        const res = await api.put(`/beneficiaries/${beneficiary._id}/resubmit`, { phone: val });
+        if (res.data.success) {
+          setSuccessMsg('Household corrected and resubmitted for Woreda verification.');
+          closeActionModal();
+          fetchData();
+        }
+      } else if (mode === 'suspend') {
+        if (val.length < 3) {
+          setActionModal(prev => ({ ...prev, error: 'Suspension reason must be at least 3 characters.' }));
+          return;
+        }
+        const res = await api.post(`/beneficiaries/${beneficiary._id}/suspend`, { reason: val });
+        if (res.data.success) {
+          setSuccessMsg('Household suspended.');
+          closeActionModal();
+          fetchData();
+        }
+      } else if (mode === 'removeMember') {
+        if (val.length < 2) {
+          setActionModal(prev => ({ ...prev, error: 'Removal reason must be at least 2 characters.' }));
+          return;
+        }
+        const res = await api.post(`/beneficiaries/${beneficiary._id}/members/${member._id}/remove`, { reason: val });
+        if (res.data.success) {
+          setSuccessMsg(res.data.message);
+          setHistoryBeneficiary(res.data.data);
+          closeActionModal();
+          fetchData();
+        }
+      } else if (mode === 'reassignHead') {
+        if (!val) {
+          setActionModal(prev => ({ ...prev, error: '16-digit Fayda or Kebele ID is required for the new household head.' }));
+          return;
+        }
+        const res = await api.post(`/beneficiaries/${beneficiary._id}/reassign-head`, {
+          newHeadMemberId: member._id,
+          newHeadIdNumber: val,
+          reason: (secondaryValue || '').trim() || 'Head of household deceased'
+        });
+        if (res.data.success) {
+          setSuccessMsg(res.data.message);
+          setHistoryBeneficiary(res.data.data);
+          closeActionModal();
+          fetchData();
+        }
       }
     } catch (err) {
-      setErrorMsg(extractApiErrorMessage(err, 'Failed to reassign household head'));
+      setActionModal(prev => ({ ...prev, error: extractApiErrorMessage(err, 'Action failed') }));
     }
   };
 
@@ -472,8 +566,8 @@ export const BeneficiariesPage = () => {
   const handleDownloadTemplate = () => {
     const csv = [
       'headName,gender,idType,idNumber,phone,familySize,got,address',
-      'Abebe Kebede,male,fayda,123456789012,0911223344,4,Got 01,House 101',
-      'Tigist Alemu,female,fayda,987654321098,0922334455,3,Got 02,House 205'
+      'Abebe Kebede,male,fayda,1234567890123456,0911223344,4,Got 01,House 101',
+      'Tigist Alemu,female,fayda,9876543210987654,0922334455,3,Got 02,House 205'
     ].join('\r\n');
     const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
@@ -525,6 +619,61 @@ export const BeneficiariesPage = () => {
   const canManage = hasRole('kebele_officer');
   const canVerify = hasRole('woreda_officer');
   const canSuspend = hasRole('kebele_officer', 'woreda_officer');
+
+  const activeKebeleId = form.kebeleId || user?.location?._id || user?.locationId?._id || user?.locationId || '';
+  const activeKebeleObj = kebeles.find(k => k._id === activeKebeleId);
+  const availableFormGots =
+    (activeKebeleObj?.gots && activeKebeleObj.gots.length > 0
+      ? activeKebeleObj.gots
+      : ['Got 01 (መሀል ሰፈር)', 'Got 02 (አባይ ማዶ)', 'Got 03 (ወይራ ሰፈር)', 'Got 04 (ብርሃን ሰፈር)']);
+
+  const allFilterGots = Array.from(
+    new Set([
+      ...kebeles.flatMap(k => k.gots || []),
+      ...beneficiaries.map(b => b.got).filter(Boolean)
+    ])
+  );
+
+  const displayedBeneficiaries = gotFilter
+    ? beneficiaries.filter(b => b.got === gotFilter)
+    : beneficiaries;
+
+  const pendingVisibleIds = displayedBeneficiaries.filter(b => b.status === 'registered').map(b => b._id);
+  const allPendingSelected =
+    pendingVisibleIds.length > 0 && pendingVisibleIds.every(id => selectedVerifyIds.includes(id));
+
+  const toggleSelectAllPending = () => {
+    if (allPendingSelected) {
+      const pendingSet = new Set(pendingVisibleIds);
+      setSelectedVerifyIds(prev => prev.filter(id => !pendingSet.has(id)));
+    } else {
+      setSelectedVerifyIds(prev => [...new Set([...prev, ...pendingVisibleIds])]);
+    }
+  };
+
+  const toggleSelectPending = (id) => {
+    setSelectedVerifyIds(prev => (prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]));
+  };
+
+  const handleBulkVerify = async () => {
+    if (selectedVerifyIds.length === 0) return;
+    try {
+      setBulkVerifying(true);
+      setErrorMsg('');
+      const res = await api.post('/beneficiaries/bulk-verify', {
+        beneficiaryIds: selectedVerifyIds
+      });
+      if (res.data.success) {
+        setSuccessMsg(res.data.message);
+        setSelectedVerifyIds([]);
+        fetchData();
+      }
+    } catch (err) {
+      setErrorMsg(extractApiErrorMessage(err, 'Failed to bulk verify households'));
+    } finally {
+      setBulkVerifying(false);
+    }
+  };
 
   return (
     <div>
@@ -612,6 +761,18 @@ export const BeneficiariesPage = () => {
         <select
           className="form-control"
           style={{ width: 'auto', minWidth: '160px' }}
+          value={gotFilter}
+          onChange={(e) => setGotFilter(e.target.value)}
+        >
+          <option value="">All Gots</option>
+          {allFilterGots.map(g => (
+            <option key={g} value={g}>{g}</option>
+          ))}
+        </select>
+
+        <select
+          className="form-control"
+          style={{ width: 'auto', minWidth: '160px' }}
           value={statusFilter}
           onChange={(e) => setStatusFilter(e.target.value)}
         >
@@ -621,6 +782,18 @@ export const BeneficiariesPage = () => {
           <option value="returned">Returned (Fix Required)</option>
           <option value="suspended">Suspended</option>
         </select>
+
+        {canVerify && pendingVisibleIds.length > 0 && (
+          <button
+            type="button"
+            className="btn btn-success btn-sm"
+            disabled={selectedVerifyIds.length === 0 || bulkVerifying}
+            onClick={handleBulkVerify}
+          >
+            <ShieldCheck size={15} />
+            {bulkVerifying ? 'Verifying...' : `Verify Selected (${selectedVerifyIds.length})`}
+          </button>
+        )}
       </div>
 
       {/* Beneficiaries Table */}
@@ -628,6 +801,17 @@ export const BeneficiariesPage = () => {
         <table>
           <thead>
             <tr>
+              {canVerify && (
+                <th style={{ width: '38px' }}>
+                  <input
+                    type="checkbox"
+                    aria-label="Select all pending households"
+                    checked={allPendingSelected}
+                    disabled={pendingVisibleIds.length === 0}
+                    onChange={toggleSelectAllPending}
+                  />
+                </th>
+              )}
               <th>Household Head</th>
               <th>ID Type & Number</th>
               <th>Phone</th>
@@ -639,12 +823,24 @@ export const BeneficiariesPage = () => {
           </thead>
           <tbody>
             {loading ? (
-              <tr><td colSpan="7" style={{ textAlign: 'center', padding: '2rem' }}>Loading households...</td></tr>
-            ) : beneficiaries.length === 0 ? (
-              <tr><td colSpan="7" style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-muted)' }}>No beneficiary households found matching query.</td></tr>
+              <tr><td colSpan={canVerify ? 8 : 7} style={{ textAlign: 'center', padding: '2rem' }}>Loading households...</td></tr>
+            ) : displayedBeneficiaries.length === 0 ? (
+              <tr><td colSpan={canVerify ? 8 : 7} style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-muted)' }}>No beneficiary households found matching query.</td></tr>
             ) : (
-              beneficiaries.map((b) => (
+              displayedBeneficiaries.map((b) => (
                 <tr key={b._id}>
+                  {canVerify && (
+                    <td>
+                      {b.status === 'registered' ? (
+                        <input
+                          type="checkbox"
+                          aria-label={`Select ${b.headName}`}
+                          checked={selectedVerifyIds.includes(b._id)}
+                          onChange={() => toggleSelectPending(b._id)}
+                        />
+                      ) : null}
+                    </td>
+                  )}
                   <td>
                     <strong>{b.headName}</strong>
                     <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Gender: {b.gender}</div>
@@ -654,7 +850,10 @@ export const BeneficiariesPage = () => {
                     <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>{b.idType?.toUpperCase()}</div>
                   </td>
                   <td>{b.phone}</td>
-                  <td>{b.kebeleId?.name}</td>
+                  <td>
+                    <div>{b.kebeleId?.name}</div>
+                    {b.got && <div style={{ fontSize: '0.74rem', color: 'var(--primary)', fontWeight: 600 }}>{b.got}</div>}
+                  </td>
                   <td>
                     <span style={{ fontWeight: 600 }}>{b.familySize}</span> members
                   </td>
@@ -862,18 +1061,34 @@ export const BeneficiariesPage = () => {
                 />
               </div>
 
-              <div className="form-group">
-                <label>Kebele Office</label>
-                <select
-                  className="form-control"
-                  value={form.kebeleId}
-                  onChange={(e) => setForm({ ...form, kebeleId: e.target.value })}
-                >
-                  <option value="">Default to current user Kebele</option>
-                  {kebeles.map(k => (
-                    <option key={k._id} value={k._id}>{k.name}</option>
-                  ))}
-                </select>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
+                <div className="form-group">
+                  <label>Kebele Office</label>
+                  <select
+                    className="form-control"
+                    value={form.kebeleId}
+                    onChange={(e) => setForm({ ...form, kebeleId: e.target.value, got: '' })}
+                  >
+                    <option value="">Default to current user Kebele</option>
+                    {kebeles.map(k => (
+                      <option key={k._id} value={k._id}>{k.name}</option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="form-group">
+                  <label>Got / Sub-Village (For Fair Distribution) *</label>
+                  <select
+                    className="form-control"
+                    value={form.got || availableFormGots[0] || ''}
+                    onChange={(e) => setForm({ ...form, got: e.target.value })}
+                    required
+                  >
+                    {availableFormGots.map(g => (
+                      <option key={g} value={g}>{g}</option>
+                    ))}
+                  </select>
+                </div>
               </div>
 
               {/* Multiple Family Members + Special-Case Exemption */}
@@ -1162,7 +1377,7 @@ export const BeneficiariesPage = () => {
 
             <div style={{ marginBottom: '1rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem', background: '#f8fafc', padding: '0.75rem', borderRadius: '8px', border: '1px solid var(--border)' }}>
               <span style={{ fontSize: '0.82rem', color: '#475569' }}>
-                Required columns: <code>headName, gender, idType, idNumber, phone, familySize</code>
+                Excel CSV (max 1,000 rows). Columns: <code>headName, gender, idType, idNumber, phone, familySize</code>
               </span>
               <button type="button" onClick={handleDownloadTemplate} className="btn btn-secondary btn-sm">
                 <Download size={14} /> Download Template
@@ -1251,6 +1466,119 @@ export const BeneficiariesPage = () => {
                 </button>
                 <button type="submit" className="btn btn-primary" disabled={importing || importRows.length === 0}>
                   <Upload size={15} /> {importing ? 'Importing...' : `Import ${importRows.length} Households`}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {actionModal.open && (
+        <div className="modal-overlay">
+          <div className="modal-card" style={{ maxWidth: '460px' }}>
+            <div className="modal-header">
+              <h3>
+                {actionModal.mode === 'return' && 'Return Household to Kebele Officer'}
+                {actionModal.mode === 'resubmit' && 'Resubmit Corrected Household'}
+                {actionModal.mode === 'suspend' && 'Suspend Household'}
+                {actionModal.mode === 'removeMember' && `Remove Dependent: ${actionModal.member?.name}`}
+                {actionModal.mode === 'reassignHead' && `Reassign Household Head: ${actionModal.member?.name}`}
+              </h3>
+              <button type="button" className="btn btn-secondary btn-sm" onClick={closeActionModal}>
+                <X size={16} />
+              </button>
+            </div>
+            {actionModal.error && (
+              <div className="alert-banner alert-danger" style={{ marginBottom: '1rem' }}>
+                <AlertTriangle size={16} /> <span>{actionModal.error}</span>
+              </div>
+            )}
+            <form onSubmit={handleActionModalSubmit}>
+              {actionModal.mode === 'resubmit' && (
+                <>
+                  {actionModal.beneficiary?.returnReason && (
+                    <div style={{ background: '#fef2f2', border: '1px solid #fecaca', color: '#991b1b', padding: '0.65rem 0.8rem', borderRadius: '6px', fontSize: '0.84rem', marginBottom: '0.9rem' }}>
+                      <strong>Woreda Return Note:</strong> {actionModal.beneficiary.returnReason}
+                    </div>
+                  )}
+                  <div className="form-group">
+                    <label>Confirm / Update 10-Digit Phone *</label>
+                    <input
+                      type="text"
+                      className="form-control"
+                      required
+                      maxLength={10}
+                      value={actionModal.primaryValue}
+                      onChange={e => setActionModal(prev => ({ ...prev, primaryValue: sanitizeDigitsOnly(e.target.value, 10) }))}
+                      placeholder="0911223344"
+                    />
+                  </div>
+                </>
+              )}
+
+              {(actionModal.mode === 'return' || actionModal.mode === 'suspend' || actionModal.mode === 'removeMember') && (
+                <div className="form-group">
+                  <label>
+                    {actionModal.mode === 'return' && 'Mandatory Return Reason *'}
+                    {actionModal.mode === 'suspend' && 'Mandatory Suspension Reason *'}
+                    {actionModal.mode === 'removeMember' && 'Removal Reason (e.g. deceased, marriage, left) *'}
+                  </label>
+                  <textarea
+                    className="form-control"
+                    rows={3}
+                    required
+                    value={actionModal.primaryValue}
+                    onChange={e => setActionModal(prev => ({ ...prev, primaryValue: e.target.value }))}
+                    placeholder={
+                      actionModal.mode === 'return'
+                        ? 'Explain what the Kebele Officer needs to correct...'
+                        : actionModal.mode === 'suspend'
+                        ? 'Enter reason for suspending this household...'
+                        : 'e.g. deceased, marriage, moved away'
+                    }
+                  />
+                </div>
+              )}
+
+              {actionModal.mode === 'reassignHead' && (
+                <>
+                  <div className="form-group">
+                    <label>16-Digit Fayda or Kebele ID for New Head *</label>
+                    <input
+                      type="text"
+                      className="form-control"
+                      required
+                      value={actionModal.primaryValue}
+                      onChange={e => setActionModal(prev => ({ ...prev, primaryValue: e.target.value }))}
+                      placeholder="Enter 16-digit Fayda ID or Kebele ID"
+                    />
+                  </div>
+                  <div className="form-group">
+                    <label>Reassignment Reason</label>
+                    <input
+                      type="text"
+                      className="form-control"
+                      value={actionModal.secondaryValue}
+                      onChange={e => setActionModal(prev => ({ ...prev, secondaryValue: e.target.value }))}
+                      placeholder="Head of household deceased"
+                    />
+                  </div>
+                </>
+              )}
+
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '1rem' }}>
+                <button type="button" className="btn btn-secondary" onClick={closeActionModal}>
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className={`btn ${actionModal.mode === 'return' || actionModal.mode === 'suspend' || actionModal.mode === 'removeMember' ? 'btn-danger' : 'btn-primary'}`}
+                >
+                  {actionModal.mode === 'return' && 'Return Household'}
+                  {actionModal.mode === 'resubmit' && 'Resubmit for Verification'}
+                  {actionModal.mode === 'suspend' && 'Confirm Suspension'}
+                  {actionModal.mode === 'removeMember' && 'Remove Member'}
+                  {actionModal.mode === 'reassignHead' && 'Confirm Head Reassignment'}
                 </button>
               </div>
             </form>

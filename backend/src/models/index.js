@@ -16,6 +16,7 @@ const Notification = require('./Notification');
 const AuditLog = require('./AuditLog');
 const Counter = require('./Counter');
 const Setting = require('./Setting');
+const MonthlyAllocation = require('./MonthlyAllocation');
 
 module.exports = {
   Location,
@@ -34,5 +35,6 @@ module.exports = {
   Notification,
   AuditLog,
   Counter,
-  Setting
+  Setting,
+  MonthlyAllocation
 };

@@ -34,9 +34,11 @@ export const StockRequestsPage = () => {
   const [showReceiveModal, setShowReceiveModal] = useState(false);
   const [showNoteModal, setShowNoteModal] = useState(false);
   const [showAcknowledgeModal, setShowAcknowledgeModal] = useState(false);
+  const [cancelModal, setCancelModal] = useState({ open: false, order: null, error: '' });
 
   const [selectedOrder, setSelectedOrder] = useState(null);
   const [parentAvailableStock, setParentAvailableStock] = useState({});
+  const [allocationPlan, setAllocationPlan] = useState(null);
   const [dispatchPreview, setDispatchPreview] = useState([]);
 
   // Forms
@@ -109,15 +111,43 @@ export const StockRequestsPage = () => {
     }
   };
 
+  const handleFillFromQuotaPlan = async () => {
+    setErrorMsg('');
+    try {
+      const res = await api.get('/supply-orders/allocation-plan');
+      if (res.data.success) {
+        const plan = res.data.data;
+        setAllocationPlan(plan);
+        const needed = (plan.commodities || [])
+          .filter(c => c.netOrderRecommended > 0)
+          .map(c => ({
+            goodsId: c.goodsId,
+            quantityRequested: String(c.netOrderRecommended)
+          }));
+        if (needed.length === 0) {
+          setErrorMsg('Current store stock already covers 100% of verified household monthly quotas (0 net shortage).');
+          return;
+        }
+        setOrderItems(needed);
+      }
+    } catch (err) {
+      setErrorMsg(extractApiErrorMessage(err, 'Failed to calculate monthly quota demand'));
+    }
+  };
+
   const openDecideModal = async (order) => {
     setErrorMsg('');
     try {
-      const res = await api.get(`/supply-orders/${order._id}`);
+      const [res, planRes] = await Promise.all([
+        api.get(`/supply-orders/${order._id}`),
+        api.get('/supply-orders/allocation-plan').catch(() => ({ data: { success: false } }))
+      ]);
       if (res.data.success) {
         const detailed = res.data.data.order;
         setSelectedOrder(detailed);
         const availMap = res.data.data.parentAvailableStock || {};
         setParentAvailableStock(availMap);
+        if (planRes.data.success) setAllocationPlan(planRes.data.data);
         const init = {};
         detailed.items.forEach(item => {
           const gid = item.goodsId?._id || item.goodsId;
@@ -162,16 +192,21 @@ export const StockRequestsPage = () => {
     }
   };
 
-  const handleCancelOrder = async (order) => {
-    if (!window.confirm(`Cancel pending order ${order.orderNo}?`)) return;
+  const handleCancelOrder = (order) => {
+    setCancelModal({ open: true, order, error: '' });
+  };
+
+  const handleConfirmCancelOrder = async () => {
+    if (!cancelModal.order) return;
     try {
-      const res = await api.post(`/supply-orders/${order._id}/cancel`);
+      const res = await api.post(`/supply-orders/${cancelModal.order._id}/cancel`);
       if (res.data.success) {
-        setSuccessMsg(`Supply Order ${order.orderNo} cancelled.`);
+        setSuccessMsg(`Supply Order ${cancelModal.order.orderNo} cancelled.`);
+        setCancelModal({ open: false, order: null, error: '' });
         fetchData();
       }
     } catch (err) {
-      setErrorMsg(extractApiErrorMessage(err, 'Failed to cancel supply order'));
+      setCancelModal(prev => ({ ...prev, error: extractApiErrorMessage(err, 'Failed to cancel supply order') }));
     }
   };
 
@@ -503,9 +538,19 @@ export const StockRequestsPage = () => {
                   <tr key={order._id}>
                     <td>
                       <strong>{order.orderNo}</strong>
+                      {order.collectionLetterNo && (
+                        <div style={{ fontSize: '0.75rem', marginTop: '0.2rem', color: '#166534' }}>
+                          Letter: <code>{order.collectionLetterNo}</code>
+                        </div>
+                      )}
                       {order.transfer_note_number && (
                         <div style={{ fontSize: '0.75rem', marginTop: '0.2rem' }}>
                           <code>{order.transfer_note_number}</code>
+                        </div>
+                      )}
+                      {order.assignedDistributerId && (
+                        <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)', marginTop: '0.15rem' }}>
+                          Collector: {order.assignedDistributerId.fullName}
                         </div>
                       )}
                     </td>
@@ -596,6 +641,14 @@ export const StockRequestsPage = () => {
             </div>
             {errorMsg && <div className="alert-banner alert-danger" style={{ marginBottom: '1rem' }}>{errorMsg}</div>}
             <form onSubmit={handleCreateOrder}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem', background: '#eff6ff', border: '1px solid #bfdbfe', padding: '0.6rem 0.75rem', borderRadius: '6px', gap: '0.5rem', flexWrap: 'wrap' }}>
+                <span style={{ fontSize: '0.8rem', color: '#1e3a8a' }}>
+                  Auto-calculate net quantities from verified households&apos; monthly quota minus store stock:
+                </span>
+                <button type="button" className="btn btn-primary btn-sm" onClick={handleFillFromQuotaPlan}>
+                  Calculate Quota Need
+                </button>
+              </div>
               {orderItems.map((item, idx) => (
                 <div key={idx} style={{ display: 'grid', gridTemplateColumns: '1fr 130px auto', gap: '0.5rem', marginBottom: '0.65rem' }}>
                   <select
@@ -673,18 +726,50 @@ export const StockRequestsPage = () => {
 
               {decisionType === 'approve' && (
                 <div style={{ marginBottom: '1rem' }}>
-                  <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '0.5rem' }}>
-                    Approved quantity cannot exceed parent store&apos;s available unexpired stock.
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', marginBottom: '0.5rem', flexWrap: 'wrap' }}>
+                    <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
+                      Approved quantity cannot exceed parent store&apos;s available unexpired stock.
+                    </span>
+                    {allocationPlan && (
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        onClick={() => {
+                          const childId = (selectedOrder.fromLocationId?._id || selectedOrder.fromLocationId)?.toString();
+                          const next = { ...approvedQuantities };
+                          selectedOrder.items.forEach(it => {
+                            const gid = (it.goodsId?._id || it.goodsId)?.toString();
+                            const comm = (allocationPlan.commodities || []).find(c => c.goodsId?.toString() === gid);
+                            const childRow = (comm?.byChild || []).find(ch => ch.locationId?.toString() === childId);
+                            const avail = parentAvailableStock[gid] || 0;
+                            if (childRow) {
+                              next[gid] = Math.min(it.quantityRequested, avail, childRow.fairAllocated);
+                            }
+                          });
+                          setApprovedQuantities(next);
+                        }}
+                      >
+                        Apply Fair-Balanced Share
+                      </button>
+                    )}
                   </div>
                   {selectedOrder.items.map(it => {
                     const gid = it.goodsId?._id || it.goodsId;
                     const available = parentAvailableStock[gid] || 0;
+                    const childId = (selectedOrder.fromLocationId?._id || selectedOrder.fromLocationId)?.toString();
+                    const comm = (allocationPlan?.commodities || []).find(c => c.goodsId?.toString() === gid?.toString());
+                    const childRow = (comm?.byChild || []).find(ch => ch.locationId?.toString() === childId);
                     return (
                       <div key={gid} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.5rem', background: '#f8fafc', borderRadius: '6px', marginBottom: '0.5rem' }}>
                         <div>
                           <strong>{it.goodsId?.name}</strong> ({it.goodsId?.unit})
                           <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
                             Requested: {it.quantityRequested} • Parent Available: <strong>{available}</strong>
+                            {childRow && (
+                              <>
+                                {' '}• Quota Need: <strong>{childRow.netNeed}</strong> • Fair Share: <strong style={{ color: 'var(--primary)' }}>{childRow.fairAllocated}</strong>
+                              </>
+                            )}
                           </div>
                         </div>
                         <input
@@ -869,6 +954,9 @@ export const StockRequestsPage = () => {
                 </h2>
                 <div style={{ fontSize: '0.82rem', color: '#334155', marginTop: '0.2rem' }}>
                   Order No: <strong>{selectedOrder.orderNo}</strong>
+                  {selectedOrder.collectionLetterNo && (
+                    <> • Collection Letter: <strong>{selectedOrder.collectionLetterNo}</strong></>
+                  )}
                   {selectedOrder.transfer_note_number && (
                     <> • Transfer Note: <strong>{selectedOrder.transfer_note_number}</strong></>
                   )}
@@ -877,8 +965,9 @@ export const StockRequestsPage = () => {
 
               {selectedOrder.status === 'approved' && (
                 <div style={{ background: '#f0fdf4', border: '1px solid #86efac', color: '#166534', padding: '0.7rem 0.85rem', borderRadius: '6px', marginBottom: '0.85rem', fontSize: '0.84rem' }}>
-                  <strong>Pickup Authorization:</strong> This document authorizes the Distributer of{' '}
-                  <strong>{selectedOrder.fromLocationId?.name}</strong> to collect the approved commodities below from{' '}
+                  <strong>Pickup Authorization:</strong> This document authorizes{' '}
+                  <strong>{selectedOrder.assignedDistributerId?.fullName || `the Distributer of ${selectedOrder.fromLocationId?.name}`}</strong>{' '}
+                  to collect the approved commodities below from{' '}
                   <strong>{selectedOrder.toLocationId?.name} Store</strong>.
                 </div>
               )}
@@ -1071,6 +1160,42 @@ export const StockRequestsPage = () => {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Confirm Cancel Pending Order */}
+      {cancelModal.open && cancelModal.order && (
+        <div className="modal-overlay">
+          <div className="modal-card" style={{ maxWidth: '420px' }}>
+            <div className="modal-header">
+              <h3>Cancel Supply Order</h3>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => setCancelModal({ open: false, order: null, error: '' })}
+              >
+                <X size={16} />
+              </button>
+            </div>
+            {cancelModal.error && (
+              <div className="alert-banner alert-danger" style={{ marginBottom: '1rem' }}>{cancelModal.error}</div>
+            )}
+            <p style={{ fontSize: '0.9rem', color: 'var(--text-main)', marginBottom: '1rem' }}>
+              Are you sure you want to cancel pending order <code>{cancelModal.order.orderNo}</code>?
+            </p>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem' }}>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => setCancelModal({ open: false, order: null, error: '' })}
+              >
+                Keep Order
+              </button>
+              <button type="button" className="btn btn-danger" onClick={handleConfirmCancelOrder}>
+                Cancel Order
+              </button>
+            </div>
           </div>
         </div>
       )}

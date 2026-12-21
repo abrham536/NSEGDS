@@ -13,6 +13,7 @@ const {
 const {
   registerBeneficiarySchema,
   bulkImportSchema,
+  bulkVerifyBeneficiariesSchema,
   returnBeneficiarySchema,
   reassignHeadSchema
 } = require('../src/validators/beneficiaryValidators');
@@ -218,14 +219,28 @@ describe('Centralized Zod Validation Middleware & Revised Business Rules', () =>
       ).toBe(false);
     });
 
-    test('bulkImportSchema enforces 1..200 rows and valid kebeleId', () => {
+    test('bulkImportSchema enforces 1..1000 rows and valid kebeleId', () => {
       expect(bulkImportSchema.body.safeParse({ kebeleId: VALID_ID_1, households: [] }).success).toBe(false);
       expect(
         bulkImportSchema.body.safeParse({
           kebeleId: VALID_ID_1,
-          households: Array.from({ length: 201 }, () => ({ headName: 'A' }))
+          households: Array.from({ length: 1000 }, () => ({ headName: 'A' }))
+        }).success
+      ).toBe(true);
+      expect(
+        bulkImportSchema.body.safeParse({
+          kebeleId: VALID_ID_1,
+          households: Array.from({ length: 1001 }, () => ({ headName: 'A' }))
         }).success
       ).toBe(false);
+    });
+
+    test('bulkVerifyBeneficiariesSchema enforces 1..1000 valid beneficiaryIds', () => {
+      expect(bulkVerifyBeneficiariesSchema.body.safeParse({ beneficiaryIds: [] }).success).toBe(false);
+      expect(bulkVerifyBeneficiariesSchema.body.safeParse({ beneficiaryIds: ['bad-id'] }).success).toBe(false);
+      expect(
+        bulkVerifyBeneficiariesSchema.body.safeParse({ beneficiaryIds: [VALID_ID_1, VALID_ID_2] }).success
+      ).toBe(true);
     });
 
     test('receiveStockSchema and recordStockCountSchema validate batch & quantities', () => {

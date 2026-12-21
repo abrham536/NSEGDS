@@ -18,6 +18,7 @@ router.use(authenticate);
 
 // Operational staff only (Admin blocked per Section 4.1)
 router.get('/', requireRoles('zone_officer', 'woreda_officer', 'kebele_officer', 'distributer'), validate(listSupplyOrdersSchema), supplyOrderController.getSupplyOrders);
+router.get('/allocation-plan', requireRoles('zone_officer', 'woreda_officer', 'kebele_officer', 'distributer'), supplyOrderController.getAllocationPlan);
 router.get('/:id', requireRoles('zone_officer', 'woreda_officer', 'kebele_officer', 'distributer'), validate(getSupplyOrderByIdSchema), supplyOrderController.getSupplyOrderById);
 
 // W2 Step 1: Child Officer submits order to parent office

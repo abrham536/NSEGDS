@@ -7,8 +7,11 @@ import {
   Package,
   ArrowRightLeft,
   ClipboardCheck,
-  Send
+  Send,
+  FileText,
+  Users
 } from 'lucide-react';
+import { CollectionLetterModal } from '../components/CollectionLetterModal';
 
 export const StorekeeperPage = () => {
   const { user } = useAuth();
@@ -19,20 +22,27 @@ export const StorekeeperPage = () => {
   const [batches, setBatches] = useState([]);
   const [orders, setOrders] = useState([]);
   const [counts, setCounts] = useState([]);
+  const [allocationsData, setAllocationsData] = useState({ incoming: [], outgoing: [], outgoingSummaryByGoods: [] });
+  const [directory, setDirectory] = useState({ childType: '', offices: [] });
+  const [selectedLetter, setSelectedLetter] = useState(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     const load = async (silent = false) => {
       try {
         if (!silent) setLoading(true);
-        const [invRes, ordRes, cntRes] = await Promise.all([
+        const [invRes, ordRes, cntRes, allocRes, dirRes] = await Promise.all([
           api.get(`/inventory${officeId ? `?locationId=${officeId}` : ''}`),
           api.get('/supply-orders'),
-          api.get(`/inventory/stock-counts${officeId ? `?locationId=${officeId}` : ''}`)
+          api.get(`/inventory/stock-counts${officeId ? `?locationId=${officeId}` : ''}`),
+          api.get('/allocations').catch(() => ({ data: { success: false } })),
+          api.get('/users/receiving-directory').catch(() => ({ data: { success: false } }))
         ]);
         if (invRes.data.success) setBatches(invRes.data.data || []);
         if (ordRes.data.success) setOrders(ordRes.data.data || []);
         if (cntRes.data.success) setCounts(cntRes.data.data || []);
+        if (allocRes.data.success) setAllocationsData(allocRes.data.data || { incoming: [], outgoing: [], outgoingSummaryByGoods: [] });
+        if (dirRes.data.success) setDirectory(dirRes.data.data || { childType: '', offices: [] });
       } finally {
         if (!silent) setLoading(false);
       }
@@ -138,8 +148,22 @@ export const StorekeeperPage = () => {
             <tbody>
               {toDispatch.map(o => (
                 <tr key={o._id}>
-                  <td><strong>{o.orderNo}</strong></td>
-                  <td>{o.fromLocationId?.name || '—'}</td>
+                  <td>
+                    <strong>{o.orderNo}</strong>
+                    {o.collectionLetterNo && (
+                      <div style={{ fontSize: '0.75rem', color: '#166534' }}>
+                        Letter: <code>{o.collectionLetterNo}</code>
+                      </div>
+                    )}
+                  </td>
+                  <td>
+                    {o.fromLocationId?.name || '—'}
+                    {o.assignedDistributerId && (
+                      <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+                        Collector: {o.assignedDistributerId.fullName}
+                      </div>
+                    )}
+                  </td>
                   <td style={{ fontSize: '0.82rem' }}>
                     {o.decidedBy?.fullName || 'Approving Officer'}
                     {o.decidedAt && (
@@ -159,6 +183,140 @@ export const StorekeeperPage = () => {
                     <Link to={`/requests?status=approved&orderId=${o._id}`} className="btn btn-primary btn-sm">
                       FEFO Dispatch &rarr;
                     </Link>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {/* Assigned Collection Letters for Receiving Distributers (Woreda / Kebele) */}
+      {officeType !== 'zone' && allocationsData.incoming?.some(a => a.letterNo) && (
+        <div className="table-container" style={{ marginBottom: '1.25rem', border: '1px solid #bbf7d0' }}>
+          <div style={{ padding: '0.85rem 1rem', borderBottom: '1px solid #bbf7d0', background: '#f0fdf4', fontWeight: 700, color: '#166534', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+            <FileText size={16} /> Official Collection Letters for Pickup
+          </div>
+          <table>
+            <thead>
+              <tr>
+                <th>Letter No</th>
+                <th>Commodity</th>
+                <th>Quantity</th>
+                <th>Supplying Office</th>
+                <th>Authorized Collector</th>
+                <th>Status</th>
+                <th>Document</th>
+              </tr>
+            </thead>
+            <tbody>
+              {allocationsData.incoming.filter(a => a.letterNo).map(a => (
+                <tr key={a._id}>
+                  <td><code>{a.letterNo}</code></td>
+                  <td><strong>{a.goodsId?.name}</strong></td>
+                  <td><strong>{a.allocatedQuantity}</strong> {a.goodsId?.unit}</td>
+                  <td>{a.fromLocationId?.name}</td>
+                  <td>{a.assignedDistributerId?.fullName || '—'}</td>
+                  <td><span className="badge badge-info">{a.status.replace(/_/g, ' ')}</span></td>
+                  <td>
+                    <button type="button" className="btn btn-success btn-sm" onClick={() => setSelectedLetter(a)}>
+                      <FileText size={13} /> View / Print Letter
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {/* Allocated Goods Summary & Breakdown Set by Officer (Zone -> Woredas, Woreda -> Kebeles) */}
+      {officeType !== 'kebele' && (
+        <div className="table-container" style={{ marginBottom: '1.25rem' }}>
+          <div style={{ padding: '0.85rem 1rem', borderBottom: '1px solid var(--border)', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+            <Package size={16} color="var(--primary)" />
+            Monthly Allocated Goods for {officeType === 'zone' ? 'Woredas' : 'Kebeles'} (Set by {officeType === 'zone' ? 'Zone' : 'Woreda'} Officer)
+          </div>
+          {allocationsData.outgoingSummaryByGoods?.length > 0 && (
+            <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap', padding: '0.75rem 1rem', background: '#f8fafc', borderBottom: '1px solid var(--border)' }}>
+              {allocationsData.outgoingSummaryByGoods.map(s => (
+                <div key={s.goodsId} style={{ padding: '0.5rem 0.75rem', background: '#fff', border: '1px solid #e2e8f0', borderRadius: '6px', fontSize: '0.82rem' }}>
+                  <strong>{s.goodsName}:</strong> Total Allocated <strong>{s.totalAllocated} {s.unit}</strong> across {s.officesCount} {officeType === 'zone' ? 'Woreda(s)' : 'Kebele(s)'} (Pending Pickup: {s.totalPendingPickup} {s.unit})
+                </div>
+              ))}
+            </div>
+          )}
+          <table>
+            <thead>
+              <tr>
+                <th>Period</th>
+                <th>{officeType === 'zone' ? 'Woreda' : 'Kebele'}</th>
+                <th>Commodity</th>
+                <th>Allocated Qty</th>
+                <th>Collection Letter</th>
+                <th>Authorized Distributer</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              {(allocationsData.outgoing || []).length === 0 ? (
+                <tr><td colSpan="7" style={{ textAlign: 'center', color: 'var(--text-muted)' }}>No monthly allocations set by officer yet.</td></tr>
+              ) : (
+                (allocationsData.outgoing || []).map(a => (
+                  <tr key={a._id}>
+                    <td><code>{a.periodKey}</code></td>
+                    <td><strong>{a.toLocationId?.name}</strong></td>
+                    <td>{a.goodsId?.name}</td>
+                    <td><strong>{a.allocatedQuantity}</strong> {a.goodsId?.unit}</td>
+                    <td>
+                      {a.letterNo ? (
+                        <button type="button" className="btn btn-secondary btn-sm" onClick={() => setSelectedLetter(a)}>
+                          <FileText size={13} /> {a.letterNo}
+                        </button>
+                      ) : 'Pending Letter'}
+                    </td>
+                    <td>{a.assignedDistributerId?.fullName || '—'}</td>
+                    <td><span className="badge badge-info">{a.status.replace(/_/g, ' ')}</span></td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {/* Verified Receiving Distributers Directory from Officer */}
+      {officeType !== 'kebele' && directory.offices?.length > 0 && (
+        <div className="table-container" style={{ marginBottom: '1.25rem' }}>
+          <div style={{ padding: '0.85rem 1rem', borderBottom: '1px solid var(--border)', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+            <Users size={16} color="#0284c7" />
+            Verified {directory.childType === 'woreda' ? 'Woreda' : 'Kebele'} Distributers &amp; Valid Officers Directory
+          </div>
+          <table>
+            <thead>
+              <tr>
+                <th>{directory.childType === 'woreda' ? 'Woreda' : 'Kebele'}</th>
+                <th>Valid Officer(s)</th>
+                <th>Registered Receiving Distributer(s)</th>
+              </tr>
+            </thead>
+            <tbody>
+              {directory.offices.map(off => (
+                <tr key={off._id}>
+                  <td><strong>{off.name}</strong> <code style={{ fontSize: '0.75rem' }}>{off.code}</code></td>
+                  <td style={{ fontSize: '0.82rem' }}>
+                    {off.validOfficers?.length > 0
+                      ? off.validOfficers.map(o => (
+                          <div key={o._id}>{o.fullName} (<code>{o.username}</code>{o.phone ? `, ${o.phone}` : ''})</div>
+                        ))
+                      : <span style={{ color: 'var(--text-muted)' }}>No active officer</span>}
+                  </td>
+                  <td style={{ fontSize: '0.82rem' }}>
+                    {off.distributers?.length > 0
+                      ? off.distributers.map(d => (
+                          <div key={d._id}><strong>{d.fullName}</strong> (<code>{d.username}</code>{d.phone ? `, ${d.phone}` : ''})</div>
+                        ))
+                      : <span style={{ color: 'var(--text-muted)' }}>No active distributer registered</span>}
                   </td>
                 </tr>
               ))}
@@ -201,6 +359,8 @@ export const StorekeeperPage = () => {
           </tbody>
         </table>
       </div>
+
+      <CollectionLetterModal allocation={selectedLetter} onClose={() => setSelectedLetter(null)} />
     </div>
   );
 };

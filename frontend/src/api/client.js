@@ -11,7 +11,7 @@ const api = axios.create({
 api.interceptors.request.use(
   config => {
     const token = localStorage.getItem('token');
-    if (token) {
+    if (token && !config.headers.Authorization) {
       config.headers.Authorization = `Bearer ${token}`;
     }
     return config;
@@ -25,8 +25,9 @@ api.interceptors.response.use(
   error => {
     if (error.response && error.response.status === 401) {
       // If unauthorized, clear token if expired
-      const isLoginRequest = error.config.url.includes('/auth/login');
-      if (!isLoginRequest) {
+      const requestUrl = error.config?.url || '';
+      const isAuthLifecycleRequest = requestUrl.includes('/auth/login') || requestUrl.includes('/auth/logout');
+      if (!isAuthLifecycleRequest) {
         localStorage.removeItem('token');
         localStorage.removeItem('user');
         window.location.href = '/login';

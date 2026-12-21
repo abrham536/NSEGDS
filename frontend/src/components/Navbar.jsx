@@ -292,7 +292,7 @@ export const Navbar = ({ onToggleSidebar = () => {} }) => {
                 </button>
 
                 <button
-                  onClick={logout}
+                  onClick={() => logout()}
                   className="btn btn-secondary btn-sm btn-logout"
                   title={t('nav.logout', 'Sign Out')}
                   aria-label="Sign Out"

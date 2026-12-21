@@ -64,7 +64,8 @@ const createWoredaWithOfficerSchema = {
     adminType: z.enum(['CITY_ADMIN', 'RURAL_WOREDA']).optional(),
     population: z.coerce.number().int().min(0).optional(),
     householdCount: z.coerce.number().int().min(0).optional(),
-    officer: staffPayloadSchema
+    officer: staffPayloadSchema,
+    distributer: staffPayloadSchema.optional()
   })
 };
 
@@ -77,7 +78,8 @@ const createKebeleWithOfficerSchema = {
     population: z.coerce.number().int().min(0).optional(),
     householdCount: z.coerce.number().int().min(0).optional(),
     gots: z.array(z.string().trim().min(1)).optional(),
-    officer: staffPayloadSchema
+    officer: staffPayloadSchema,
+    distributer: staffPayloadSchema.optional()
   })
 };
 

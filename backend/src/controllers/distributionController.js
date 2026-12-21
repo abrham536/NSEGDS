@@ -93,7 +93,8 @@ const recordDistribution = async (req, res) => {
       kebeleId,
       items,
       collectedBy,
-      userId: req.user._id
+      userId: req.user._id,
+      allowedGots: Array.isArray(req.user.assignedGots) ? req.user.assignedGots : []
     });
 
     await logAudit(req, 'DISTRIBUTION_EXECUTE', 'Distribution', distribution._id, {
@@ -110,7 +111,7 @@ const recordDistribution = async (req, res) => {
     const populated = await populateDistribution(Distribution.findById(distribution._id));
     return successResponse(res, populated, 'Distribution recorded successfully and receipt generated', 201);
   } catch (err) {
-    return errorResponse(res, err.message || 'Failed to record distribution', 400);
+    return errorResponse(res, err.message || 'Failed to record distribution', err.statusCode || 400);
   }
 };
 

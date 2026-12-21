@@ -246,7 +246,16 @@ const bulkImportSchema = {
     households: z
       .array(z.record(z.any()))
       .min(1, 'Kebele office and a non-empty households array are required')
-      .max(200, 'Maximum 200 households can be imported per batch')
+      .max(1000, 'Maximum 1000 households can be imported per batch')
+  })
+};
+
+const bulkVerifyBeneficiariesSchema = {
+  body: z.object({
+    beneficiaryIds: z
+      .array(objectIdSchema('Beneficiary ID'))
+      .min(1, 'Select at least one household to verify')
+      .max(1000, 'Maximum 1000 households can be verified per batch')
   })
 };
 
@@ -263,5 +272,6 @@ module.exports = {
   suspendBeneficiarySchema,
   reinstateBeneficiarySchema: { params: idParamSchema },
   transferRequestSchema,
-  bulkImportSchema
+  bulkImportSchema,
+  bulkVerifyBeneficiariesSchema
 };

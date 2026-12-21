@@ -52,6 +52,13 @@ export const InventoryPage = () => {
 
   const [errorMsg, setErrorMsg] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
+  const [actionModal, setActionModal] = useState({
+    open: false,
+    mode: '', // 'writeOff' | 'rejectAdjustment'
+    target: null,
+    reason: '',
+    error: ''
+  });
 
   const fetchData = async () => {
     try {
@@ -161,51 +168,32 @@ export const InventoryPage = () => {
     }
   };
 
-  const handleWriteOff = async (batch) => {
-    const reason = window.prompt(
-      `Write off batch ${batch.batchNumber}? Enter mandatory reason (minimum 10 characters if Officer approval is required):`
-    );
-    if (!reason || reason.trim().length < 3) return;
-    setErrorMsg('');
-    setSuccessMsg('');
-    try {
-      const res = await api.post('/inventory/write-off', {
-        locationId: batch.locationId?._id || batch.locationId,
-        goodsId: batch.goodsId?._id || batch.goodsId,
-        batchNumber: batch.batchNumber,
-        reason: reason.trim()
-      });
-      if (res.data.success) {
-        if (res.data.data?.pendingApproval) {
-          setSuccessMsg(
-            `Write-off request for batch ${batch.batchNumber} submitted to your office Officer for approval.`
-          );
-        } else {
-          setSuccessMsg(`Batch ${batch.batchNumber} written off permanently.`);
-        }
-        fetchData();
-      }
-    } catch (err) {
-      setErrorMsg(extractApiErrorMessage(err, 'Failed to write off batch'));
-    }
+  const handleWriteOff = (batch) => {
+    setActionModal({
+      open: true,
+      mode: 'writeOff',
+      target: batch,
+      reason: '',
+      error: ''
+    });
   };
 
   const handleDecideAdjustmentRequest = async (reqItem, decision) => {
     setErrorMsg('');
     setSuccessMsg('');
-    let decisionReason = '';
     if (decision === 'reject') {
-      const input = window.prompt('Enter rejection reason (minimum 10 characters):');
-      if (!input || input.trim().length < 10) {
-        setErrorMsg('Rejection reason must be at least 10 characters');
-        return;
-      }
-      decisionReason = input.trim();
+      setActionModal({
+        open: true,
+        mode: 'rejectAdjustment',
+        target: reqItem,
+        reason: '',
+        error: ''
+      });
+      return;
     }
     try {
       const res = await api.post(`/inventory/adjustment-requests/${reqItem._id}/decide`, {
-        decision,
-        ...(decisionReason ? { decisionReason } : {})
+        decision
       });
       if (res.data.success) {
         setSuccessMsg(res.data.message);
@@ -213,6 +201,58 @@ export const InventoryPage = () => {
       }
     } catch (err) {
       setErrorMsg(extractApiErrorMessage(err, 'Failed to decide adjustment request'));
+    }
+  };
+
+  const handleActionModalSubmit = async (e) => {
+    e.preventDefault();
+    const { mode, target, reason } = actionModal;
+    const trimmed = reason.trim();
+
+    if (mode === 'writeOff') {
+      if (trimmed.length < 3) {
+        setActionModal(prev => ({ ...prev, error: 'Write-off reason must be at least 3 characters.' }));
+        return;
+      }
+      try {
+        const res = await api.post('/inventory/write-off', {
+          locationId: target.locationId?._id || target.locationId,
+          goodsId: target.goodsId?._id || target.goodsId,
+          batchNumber: target.batchNumber,
+          reason: trimmed
+        });
+        if (res.data.success) {
+          if (res.data.data?.pendingApproval) {
+            setSuccessMsg(
+              `Write-off request for batch ${target.batchNumber} submitted to your office Officer for approval.`
+            );
+          } else {
+            setSuccessMsg(`Batch ${target.batchNumber} written off permanently.`);
+          }
+          setActionModal({ open: false, mode: '', target: null, reason: '', error: '' });
+          fetchData();
+        }
+      } catch (err) {
+        setActionModal(prev => ({ ...prev, error: extractApiErrorMessage(err, 'Failed to write off batch') }));
+      }
+    } else if (mode === 'rejectAdjustment') {
+      if (trimmed.length < 10) {
+        setActionModal(prev => ({ ...prev, error: 'Rejection reason must be at least 10 characters.' }));
+        return;
+      }
+      try {
+        const res = await api.post(`/inventory/adjustment-requests/${target._id}/decide`, {
+          decision: 'reject',
+          decisionReason: trimmed
+        });
+        if (res.data.success) {
+          setSuccessMsg(res.data.message);
+          setActionModal({ open: false, mode: '', target: null, reason: '', error: '' });
+          fetchData();
+        }
+      } catch (err) {
+        setActionModal(prev => ({ ...prev, error: extractApiErrorMessage(err, 'Failed to reject adjustment request') }));
+      }
     }
   };
 
@@ -741,6 +781,63 @@ export const InventoryPage = () => {
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '1rem' }}>
                 <button type="button" className="btn btn-secondary" onClick={() => setShowLevelModal(false)}>Cancel</button>
                 <button type="submit" className="btn btn-primary">Save Threshold</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {actionModal.open && (
+        <div className="modal-overlay">
+          <div className="modal-card" style={{ maxWidth: '460px' }}>
+            <div className="modal-header">
+              <h3>
+                {actionModal.mode === 'writeOff'
+                  ? `Write Off Batch ${actionModal.target?.batchNumber}`
+                  : 'Reject Stock Adjustment Request'}
+              </h3>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => setActionModal({ open: false, mode: '', target: null, reason: '', error: '' })}
+              >
+                <X size={16} />
+              </button>
+            </div>
+            {actionModal.error && (
+              <div className="alert-banner alert-danger" style={{ marginBottom: '1rem' }}>{actionModal.error}</div>
+            )}
+            <form onSubmit={handleActionModalSubmit}>
+              <div className="form-group">
+                <label>
+                  {actionModal.mode === 'writeOff'
+                    ? 'Mandatory Write-Off Reason (min 10 characters if Officer approval is required) *'
+                    : 'Mandatory Rejection Reason (minimum 10 characters) *'}
+                </label>
+                <textarea
+                  className="form-control"
+                  rows={3}
+                  required
+                  value={actionModal.reason}
+                  onChange={e => setActionModal(prev => ({ ...prev, reason: e.target.value }))}
+                  placeholder={
+                    actionModal.mode === 'writeOff'
+                      ? 'Specify expiry, spoilage, or damage reason...'
+                      : 'Explain why this stock adjustment request is rejected...'
+                  }
+                />
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '1rem' }}>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => setActionModal({ open: false, mode: '', target: null, reason: '', error: '' })}
+                >
+                  Cancel
+                </button>
+                <button type="submit" className="btn btn-danger">
+                  {actionModal.mode === 'writeOff' ? 'Confirm Write-Off' : 'Confirm Rejection'}
+                </button>
               </div>
             </form>
           </div>

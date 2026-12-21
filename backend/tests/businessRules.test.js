@@ -11,7 +11,7 @@ const distributionService = require('../src/services/distributionService');
 const inventoryService = require('../src/services/inventoryService');
 
 describe('Essential Goods System — Core Business Rules & Atomic Transactions', () => {
-  let adminToken, kebeleToken;
+  let adminToken, kebeleToken, kebeleDistToken;
   let zone, woreda, kebele;
   let sugar, oil;
   let adminUser, kebeleOfficerUser;
@@ -69,6 +69,14 @@ describe('Essential Goods System — Core Business Rules & Atomic Transactions',
       locationId: kebele._id
     });
 
+    await User.create({
+      fullName: 'Kebele Distributer',
+      username: 'kebele_distributer',
+      passwordHash: pwd,
+      role: 'distributer',
+      locationId: kebele._id
+    });
+
     // Generate tokens
     const adminRes = await request(app)
       .post('/api/v1/auth/login')
@@ -79,6 +87,11 @@ describe('Essential Goods System — Core Business Rules & Atomic Transactions',
       .post('/api/v1/auth/login')
       .send({ username: 'kebele_officer', password: 'Admin@123456' });
     kebeleToken = kebeleRes.body.data.token;
+
+    const kebeleDistRes = await request(app)
+      .post('/api/v1/auth/login')
+      .send({ username: 'kebele_distributer', password: 'Admin@123456' });
+    kebeleDistToken = kebeleDistRes.body.data.token;
 
     // 4. Create Quota Rule: Sugar = 3kg/person, max 15kg/household
     await QuotaRule.create({
@@ -222,10 +235,10 @@ describe('Essential Goods System — Core Business Rules & Atomic Transactions',
       registeredBy: kebeleOfficerUser._id
     });
 
-    // 3. Record distribution of 6kg sugar (within 9kg limit)
+    // 3. Record distribution of 6kg sugar (within 9kg limit) via Kebele Distributer
     const distRes = await request(app)
       .post('/api/v1/distributions')
-      .set('Authorization', `Bearer ${kebeleToken}`)
+      .set('Authorization', `Bearer ${kebeleDistToken}`)
       .send({
         beneficiaryId: ben._id,
         kebeleId: kebele._id,
@@ -246,7 +259,7 @@ describe('Essential Goods System — Core Business Rules & Atomic Transactions',
     // 5. Try distributing 5kg more (which would exceed 9kg total) -> Must be blocked!
     const overDistRes = await request(app)
       .post('/api/v1/distributions')
-      .set('Authorization', `Bearer ${kebeleToken}`)
+      .set('Authorization', `Bearer ${kebeleDistToken}`)
       .send({
         beneficiaryId: ben._id,
         kebeleId: kebele._id,

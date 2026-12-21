@@ -14,7 +14,7 @@ const getQuotaRules = async (req, res) => {
 
 const upsertQuotaRule = async (req, res) => {
   try {
-    const { goodsId, quantityPerPerson, maxPerHousehold, active } = req.body;
+    const { goodsId, quantityPerPerson, minPerHousehold, maxPerHousehold, familyTiers, active } = req.body;
 
     if (!goodsId || quantityPerPerson === undefined || maxPerHousehold === undefined) {
       return errorResponse(res, 'Goods, quantity per person, and max per household are required', 400);
@@ -24,11 +24,18 @@ const upsertQuotaRule = async (req, res) => {
       return errorResponse(res, 'Quota quantities must be greater than zero', 400);
     }
 
+    const parsedMin = minPerHousehold !== undefined ? Number(minPerHousehold) : 0;
+    if (!Number.isFinite(parsedMin) || parsedMin < 0 || parsedMin > Number(maxPerHousehold)) {
+      return errorResponse(res, 'Minimum per household must be between 0 and max per household', 400);
+    }
+
     const rule = await QuotaRule.findOneAndUpdate(
       { goodsId },
       {
         quantityPerPerson: Number(quantityPerPerson),
+        minPerHousehold: parsedMin,
         maxPerHousehold: Number(maxPerHousehold),
+        ...(Array.isArray(familyTiers) ? { familyTiers } : {}),
         active: active !== undefined ? active : true
       },
       { new: true, upsert: true, runValidators: true }
@@ -37,6 +44,7 @@ const upsertQuotaRule = async (req, res) => {
     await logAudit(req, 'QUOTA_RULE_UPSERT', 'QuotaRule', rule._id, {
       goodsId,
       quantityPerPerson,
+      minPerHousehold: parsedMin,
       maxPerHousehold
     });
 

@@ -16,6 +16,22 @@ const ROLE_RAW_VALUES = {
   distributer: ['distributer', 'DISTRIBUTER', 'STOREKEEPER', 'store_manager']
 };
 
+const normalizeAssignedGots = (raw) => {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set();
+  const out = [];
+  for (const item of raw) {
+    const val = String(item || '').trim();
+    if (!val) continue;
+    const key = val.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      out.push(val);
+    }
+  }
+  return out;
+};
+
 const getCallerLocationId = (user) => {
   if (!user || !user.locationId) return null;
   return (user.locationId._id || user.locationId).toString();
@@ -49,14 +65,24 @@ const validateCreationPermission = async (caller, targetRoleRaw, targetLocationI
 
   if (callerRole === 'zone_officer') {
     if (!['woreda_officer', 'distributer'].includes(targetRole)) {
-      return { error: 'Zone Officer can only create Woreda Officers or Zone Distributers', status: 403 };
+      return { error: 'Zone Officer can only create Woreda Officers or Distributers (Zone or Woreda)', status: 403 };
     }
     if (targetRole === 'distributer') {
       const assignedLocId = targetLocationId || callerLocId;
-      if (!assignedLocId || (callerLocId && assignedLocId.toString() !== callerLocId)) {
-        return { error: 'Zone Officer can only create Distributers for their own Zone office', status: 403 };
+      if (!assignedLocId) {
+        return { error: 'Office location is required for Distributer', status: 400 };
       }
-      return { canonicalRole: targetRole, locationId: assignedLocId };
+      if (callerLocId && assignedLocId.toString() === callerLocId) {
+        return { canonicalRole: targetRole, locationId: assignedLocId };
+      }
+      const loc = await Location.findById(assignedLocId).lean();
+      if (!loc || loc.type !== 'woreda') {
+        return { error: 'Zone Officer can only create Distributers for their Zone office or a valid Woreda under their Zone', status: 403 };
+      }
+      if (callerLocId && (!loc.parentId || loc.parentId.toString() !== callerLocId)) {
+        return { error: 'Target Woreda is outside your Zone', status: 403 };
+      }
+      return { canonicalRole: targetRole, locationId: loc._id };
     }
     // woreda_officer
     if (!targetLocationId) {
@@ -74,14 +100,21 @@ const validateCreationPermission = async (caller, targetRoleRaw, targetLocationI
 
   if (callerRole === 'woreda_officer') {
     if (!['kebele_officer', 'distributer'].includes(targetRole)) {
-      return { error: 'Woreda Officer can only create Kebele Officers or Woreda Distributers', status: 403 };
+      return { error: 'Woreda Officer can only create Kebele Officers or Distributers', status: 403 };
     }
     if (targetRole === 'distributer') {
       const assignedLocId = targetLocationId || callerLocId;
-      if (!assignedLocId || (callerLocId && assignedLocId.toString() !== callerLocId)) {
-        return { error: 'Woreda Officer can only create Distributers for their own Woreda office', status: 403 };
+      if (!assignedLocId) {
+        return { error: 'Office location is required for Distributer', status: 400 };
       }
-      return { canonicalRole: targetRole, locationId: assignedLocId };
+      if (callerLocId && assignedLocId.toString() === callerLocId) {
+        return { canonicalRole: targetRole, locationId: assignedLocId };
+      }
+      const loc = await Location.findById(assignedLocId).lean();
+      if (!loc || loc.type !== 'kebele' || !callerLocId || !loc.parentId || loc.parentId.toString() !== callerLocId) {
+        return { error: 'Woreda Officer can only create Distributers for their own Woreda or Kebeles under their Woreda', status: 403 };
+      }
+      return { canonicalRole: targetRole, locationId: loc._id };
     }
     // kebele_officer
     if (!targetLocationId) {
@@ -255,6 +288,8 @@ const createUser = async (req, res) => {
 
     const passwordHash = await User.hashPassword(password);
     const mustChangePassword = req.body.mustChangePassword === true;
+    const assignedGots =
+      finalRole === 'distributer' ? normalizeAssignedGots(req.body.assignedGots) : [];
 
     const newUser = await User.create({
       fullName: fullName.trim(),
@@ -264,6 +299,7 @@ const createUser = async (req, res) => {
       phone: phone || '',
       role: finalRole,
       locationId: finalLocationId,
+      assignedGots,
       language: language || 'en',
       mustChangePassword,
       createdBy: req.user ? req.user._id : null
@@ -272,7 +308,8 @@ const createUser = async (req, res) => {
     await logAudit(req, 'USER_CREATE', 'User', newUser._id, {
       username: newUser.username,
       role: newUser.role,
-      locationId: newUser.locationId
+      locationId: newUser.locationId,
+      assignedGots: newUser.assignedGots
     });
 
     const userObj = newUser.toObject();
@@ -287,7 +324,7 @@ const createUser = async (req, res) => {
 
 const updateUser = async (req, res) => {
   try {
-    const { fullName, email, phone, role, locationId, language, password } = req.body;
+    const { fullName, email, phone, role, locationId, language, password, assignedGots } = req.body;
     const user = await User.findById(req.params.id);
 
     if (!user) {
@@ -319,6 +356,9 @@ const updateUser = async (req, res) => {
     if (email !== undefined) user.email = email;
     if (phone !== undefined) user.phone = phone;
     if (language) user.language = language;
+    if (assignedGots !== undefined && normalizeRole(user.role) === 'distributer') {
+      user.assignedGots = normalizeAssignedGots(assignedGots);
+    }
 
     if (password) {
       const validation = validatePassword(password, user.username);
@@ -449,8 +489,122 @@ const updateUserStatus = async (req, res) => {
   }
 };
 
+/**
+ * Returns verified receiving offices, their valid active Officers, and registered active Distributers.
+ * - For Zone Officer / Zone Distributer: returns Woredas under the Zone with Woreda Officers & Woreda Distributers.
+ * - For Woreda Officer / Woreda Distributer: returns Kebeles under the Woreda with Kebele Officers & Kebele Distributers.
+ * - For Kebele Officer / Kebele Distributer: returns their own Kebele's Officers & Distributers.
+ */
+const getReceivingDirectory = async (req, res) => {
+  try {
+    const callerLocId = getCallerLocationId(req.user);
+    if (!callerLocId) {
+      return errorResponse(res, 'Caller must be assigned to an office location', 400);
+    }
+
+    const callerOffice = await Location.findById(callerLocId).lean();
+    if (!callerOffice) {
+      return errorResponse(res, 'Office location not found', 404);
+    }
+
+    let childType = null;
+    let offices = [];
+
+    if (callerOffice.type === 'zone') {
+      childType = 'woreda';
+      offices = await Location.find({ parentId: callerOffice._id, type: 'woreda', status: 'active' })
+        .sort({ name: 1 })
+        .lean();
+    } else if (callerOffice.type === 'woreda') {
+      childType = 'kebele';
+      offices = await Location.find({ parentId: callerOffice._id, type: 'kebele', status: 'active' })
+        .sort({ name: 1 })
+        .lean();
+    } else {
+      childType = callerOffice.type;
+      offices = [callerOffice];
+    }
+
+    const officeIds = offices.map(o => o._id);
+    const staffRoles = [
+      ...ROLE_RAW_VALUES.woreda_officer,
+      ...ROLE_RAW_VALUES.kebele_officer,
+      ...ROLE_RAW_VALUES.distributer
+    ];
+
+    const staff =
+      officeIds.length > 0
+        ? await User.find({
+            locationId: { $in: officeIds },
+            status: 'active',
+            role: { $in: staffRoles }
+          })
+            .select('_id fullName username phone role status locationId assignedGots createdAt')
+            .sort({ fullName: 1 })
+            .lean()
+        : [];
+
+    const byOffice = new Map();
+    staff.forEach(u => {
+      const locKey = (u.locationId?._id || u.locationId || '').toString();
+      if (!byOffice.has(locKey)) {
+        byOffice.set(locKey, { validOfficers: [], distributers: [] });
+      }
+      const bucket = byOffice.get(locKey);
+      const cRole = normalizeRole(u.role);
+      const entry = {
+        _id: u._id,
+        fullName: u.fullName,
+        username: u.username,
+        phone: u.phone || '',
+        role: cRole,
+        status: u.status,
+        assignedGots: u.assignedGots || []
+      };
+      if (cRole === 'distributer') {
+        bucket.distributers.push(entry);
+      } else if (OFFICER_ROLES.includes(cRole)) {
+        bucket.validOfficers.push(entry);
+      }
+    });
+
+    const directory = offices.map(o => {
+      const entry = byOffice.get(o._id.toString()) || { validOfficers: [], distributers: [] };
+      return {
+        _id: o._id,
+        name: o.name,
+        nameAm: o.nameAm || '',
+        code: o.code,
+        type: o.type,
+        adminType: o.adminType,
+        validOfficers: entry.validOfficers,
+        distributers: entry.distributers
+      };
+    });
+
+    return successResponse(
+      res,
+      {
+        parentOffice: {
+          _id: callerOffice._id,
+          name: callerOffice.name,
+          nameAm: callerOffice.nameAm || '',
+          code: callerOffice.code,
+          type: callerOffice.type
+        },
+        childType,
+        offices: directory
+      },
+      'Receiving office directory retrieved successfully'
+    );
+  } catch (err) {
+    return errorResponse(res, err.message || 'Failed to fetch receiving directory', 500);
+  }
+};
+
 module.exports = {
   getUsers,
+  getReceivingDirectory,
   getUserById,
   createUser,
   updateUser,

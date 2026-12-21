@@ -19,7 +19,9 @@ const populateOrder = (query) =>
     .populate('decidedBy', 'fullName username role status')
     .populate('dispatchedBy', 'fullName username role')
     .populate('receivedBy', 'fullName username role')
-    .populate('shortageAcknowledgedBy', 'fullName username role');
+    .populate('shortageAcknowledgedBy', 'fullName username role')
+    .populate('assignedDistributerId', 'fullName username role phone')
+    .populate('letterIssuedBy', 'fullName username role phone');
 
 const getSupplyOrders = async (req, res) => {
   try {
@@ -318,8 +320,29 @@ const acknowledgeSupplyOrderShortage = async (req, res) => {
   }
 };
 
+const getAllocationPlan = async (req, res) => {
+  try {
+    const userLocId = getUserLocationId(req.user);
+    const targetLocId = req.query.locationId || userLocId;
+    if (!targetLocId) {
+      return errorResponse(res, 'Office location is required', 400);
+    }
+
+    const allowed = await canAccessLocation(req.user, targetLocId);
+    if (!allowed) {
+      return errorResponse(res, 'Access denied for this office allocation plan', 403);
+    }
+
+    const plan = await supplyOrderService.getQuotaAllocationPlan(targetLocId);
+    return successResponse(res, plan, 'Quota-based fair allocation plan generated');
+  } catch (err) {
+    return errorResponse(res, err.message || 'Failed to compute quota allocation plan', 400);
+  }
+};
+
 module.exports = {
   getSupplyOrders,
+  getAllocationPlan,
   getSupplyOrderById,
   createSupplyOrder,
   decideSupplyOrder,

@@ -17,7 +17,8 @@ const {
   suspendBeneficiarySchema,
   reinstateBeneficiarySchema,
   transferRequestSchema,
-  bulkImportSchema
+  bulkImportSchema,
+  bulkVerifyBeneficiariesSchema
 } = require('../validators/beneficiaryValidators');
 
 router.use(authenticate);
@@ -109,6 +110,13 @@ router.post(
 );
 
 // BR-11: Only Woreda Officer verifies or returns households (never Kebele Officer or Admin)
+router.post(
+  '/bulk-verify',
+  requireRoles('woreda_officer'),
+  validate(bulkVerifyBeneficiariesSchema),
+  beneficiaryController.bulkVerifyBeneficiaries
+);
+
 router.post(
   '/:id/verify',
   requireRoles('woreda_officer'),

@@ -1138,4 +1138,164 @@ describe('Revised End-to-End Business Logic (W1-W8, BR-01..BR-22)', () => {
     const batchAfterFail = await Inventory.findById(legacyInsert.insertedId);
     expect(batchAfterFail.quantity).toBe(15);
   });
+
+  test('Kebele Officer bulk-imports households via CSV and Woreda Officer bulk-verifies them (BR-11)', async () => {
+    const importRes = await request(app)
+      .post('/api/v1/beneficiaries/bulk-import')
+      .set('Authorization', `Bearer ${kebeleOfficerToken}`)
+      .send({
+        kebeleId: kebele._id,
+        households: [
+          {
+            headName: 'Almaz Tesfaye',
+            gender: 'female',
+            idType: 'fayda',
+            idNumber: '5555666677778881',
+            phone: '0911556677',
+            familySize: 4
+          },
+          {
+            headName: 'Bekele Tadesse',
+            gender: 'male',
+            idType: 'fayda',
+            idNumber: '5555666677778882',
+            phone: '0911556678',
+            familySize: 3
+          }
+        ]
+      });
+
+    expect(importRes.status).toBe(201);
+    expect(importRes.body.data.importedCount).toBe(2);
+    const importedIds = importRes.body.data.imported.map(h => h._id);
+
+    // Kebele Officer cannot bulk-verify their own imported households (One Owner Per Step)
+    const kebeleAttempt = await request(app)
+      .post('/api/v1/beneficiaries/bulk-verify')
+      .set('Authorization', `Bearer ${kebeleOfficerToken}`)
+      .send({ beneficiaryIds: importedIds });
+    expect(kebeleAttempt.status).toBe(403);
+
+    // Woreda Officer bulk-verifies both households in one action
+    const verifyRes = await request(app)
+      .post('/api/v1/beneficiaries/bulk-verify')
+      .set('Authorization', `Bearer ${woredaOfficerToken}`)
+      .send({ beneficiaryIds: importedIds });
+
+    expect(verifyRes.status).toBe(200);
+    expect(verifyRes.body.data.verifiedCount).toBe(2);
+    expect(verifyRes.body.data.skippedCount).toBe(0);
+
+    const Beneficiary = require('../src/models/Beneficiary');
+    const verifiedRows = await Beneficiary.find({ _id: { $in: importedIds } });
+    expect(verifiedRows.every(r => r.status === 'verified' && r.verifiedBy)).toBe(true);
+
+    const auditEntry = await AuditLog.findOne({ action: 'BENEFICIARY_BULK_VERIFY' });
+    expect(auditEntry).toBeTruthy();
+    expect(auditEntry.details.verifiedCount).toBe(2);
+  });
+
+  test('Option B Got-locked Distributer & Quota-based Fair Allocation Plan', async () => {
+    // 1. Kebele Officer creates a Got-01-locked Distributer
+    const got1DistCreate = await request(app)
+      .post('/api/v1/users')
+      .set('Authorization', `Bearer ${kebeleOfficerToken}`)
+      .send({
+        fullName: 'Got 01 Distributer',
+        username: 'got1_dist',
+        password: 'Strong#Pass2026!',
+        role: 'distributer',
+        assignedGots: ['Got 01 (መሀል ሰፈር)'],
+        mustChangePassword: false
+      });
+    expect(got1DistCreate.status).toBe(201);
+    const got1DistToken = await loginAs('got1_dist');
+
+    // 2. Register and Woreda-verify two households in Got 01 and Got 02
+    const hh1Res = await request(app)
+      .post('/api/v1/beneficiaries')
+      .set('Authorization', `Bearer ${kebeleOfficerToken}`)
+      .send({
+        headName: 'Got One Citizen',
+        gender: 'male',
+        idType: 'fayda',
+        idNumber: '6666777788889991',
+        phone: '0911667781',
+        got: 'Got 01 (መሀል ሰፈር)',
+        kebeleId: kebele._id,
+        familySize: 2 // Quota = 2 * 3 = 6 kg Sugar
+      });
+    expect(hh1Res.status).toBe(201);
+
+    const hh2Res = await request(app)
+      .post('/api/v1/beneficiaries')
+      .set('Authorization', `Bearer ${kebeleOfficerToken}`)
+      .send({
+        headName: 'Got Two Citizen',
+        gender: 'female',
+        idType: 'fayda',
+        idNumber: '6666777788889992',
+        phone: '0911667782',
+        got: 'Got 02 (አባይ ማዶ)',
+        kebeleId: kebele._id,
+        familySize: 1 // Quota = 1 * 3 = 3 kg Sugar
+      });
+    expect(hh2Res.status).toBe(201);
+
+    const hh1Id = hh1Res.body.data.beneficiary._id;
+    const hh2Id = hh2Res.body.data.beneficiary._id;
+
+    const bulkVerifyRes = await request(app)
+      .post('/api/v1/beneficiaries/bulk-verify')
+      .set('Authorization', `Bearer ${woredaOfficerToken}`)
+      .send({ beneficiaryIds: [hh1Id, hh2Id] });
+    expect(bulkVerifyRes.status).toBe(200);
+
+    // 3. Seed 6 kg Sugar in Kebele store (total demand = 6 + 3 = 9 kg -> fair balance = 4 kg Got 01, 2 kg Got 02; netOrderRecommended = 3 kg)
+    await Inventory.create({
+      locationId: kebele._id,
+      goodsId: sugar._id,
+      batchNumber: 'SUG-GOT-BAL-01',
+      quantity: 6,
+      receivedDate: new Date(),
+      expiryDate: new Date(Date.now() + 90 * 86400000),
+      status: 'available'
+    });
+
+    const planRes = await request(app)
+      .get('/api/v1/supply-orders/allocation-plan')
+      .set('Authorization', `Bearer ${kebeleOfficerToken}`);
+    expect(planRes.status).toBe(200);
+    const sugarPlan = planRes.body.data.commodities.find(c => c.goodsName === 'Sugar');
+    expect(sugarPlan.remainingQuotaDemand).toBe(9);
+    expect(sugarPlan.currentStock).toBe(6);
+    expect(sugarPlan.netOrderRecommended).toBe(3);
+    expect(sugarPlan.isBalancedWithoutShortage).toBe(false);
+    const g1Plan = sugarPlan.byGot.find(g => g.got === 'Got 01 (መሀል ሰፈር)');
+    const g2Plan = sugarPlan.byGot.find(g => g.got === 'Got 02 (አባይ ማዶ)');
+    expect(g1Plan.fairAllocated).toBe(4);
+    expect(g2Plan.fairAllocated).toBe(2);
+
+    // 4. Got-01 Distributer can distribute to Got 01 household (201) but is strictly blocked (403) on Got 02 household
+    const okDist = await request(app)
+      .post('/api/v1/distributions')
+      .set('Authorization', `Bearer ${got1DistToken}`)
+      .send({
+        beneficiaryId: hh1Id,
+        kebeleId: kebele._id,
+        items: [{ goodsId: sugar._id, quantity: 3 }]
+      });
+    expect(okDist.status).toBe(201);
+
+    const blockedDist = await request(app)
+      .post('/api/v1/distributions')
+      .set('Authorization', `Bearer ${got1DistToken}`)
+      .send({
+        beneficiaryId: hh2Id,
+        kebeleId: kebele._id,
+        items: [{ goodsId: sugar._id, quantity: 2 }]
+      });
+    expect(blockedDist.status).toBe(403);
+    expect(blockedDist.body.message).toMatch(/Option B|assigned strictly/i);
+  });
 });

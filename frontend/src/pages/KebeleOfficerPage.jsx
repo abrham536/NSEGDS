@@ -13,33 +13,48 @@ import {
   RotateCcw,
   CheckCircle,
   AlertTriangle,
+  FileText,
   X
 } from 'lucide-react';
+import { CollectionLetterModal } from '../components/CollectionLetterModal';
 
 export const KebeleOfficerPage = () => {
   const { user } = useAuth();
   const kebeleId = user?.location?._id || user?.locationId?._id || user?.locationId || '';
-  const [activeTab, setActiveTab] = useState('reversals'); // 'reversals' | 'returned' | 'staff'
+  const [activeTab, setActiveTab] = useState('reversals'); // 'reversals' | 'allocations' | 'returned' | 'staff'
   const [reversalRequests, setReversalRequests] = useState([]);
   const [returnedHouseholds, setReturnedHouseholds] = useState([]);
   const [kebeleUsers, setKebeleUsers] = useState([]);
   const [approvedPickupOrders, setApprovedPickupOrders] = useState([]);
+  const [allocationsData, setAllocationsData] = useState({ incoming: [] });
+  const [selectedLetter, setSelectedLetter] = useState(null);
+  const [issueLetterModal, setIssueLetterModal] = useState({ open: false, allocation: null, assignedDistributerId: '', letterNote: '', error: '' });
   const [loading, setLoading] = useState(true);
   const [msg, setMsg] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
   const [modalError, setModalError] = useState('');
 
   const [showDistModal, setShowDistModal] = useState(false);
-  const [distForm, setDistForm] = useState({ fullName: '', username: '', password: '', phone: '' });
+  const [distForm, setDistForm] = useState({ fullName: '', username: '', password: '', phone: '', assignedGots: [] });
+  const [kebeleGots, setKebeleGots] = useState([
+    'Got 01 (መሀል ሰፈር)',
+    'Got 02 (አባይ ማዶ)',
+    'Got 03 (ወይራ ሰፈር)',
+    'Got 04 (ብርሃን ሰፈር)'
+  ]);
+  const [gotEditModal, setGotEditModal] = useState({ open: false, user: null, assignedGots: [], error: '' });
+  const [reversalModal, setReversalModal] = useState({ open: false, dist: null, decision: 'approve', note: '', error: '' });
 
   const fetchData = async () => {
     try {
       setLoading(true);
-      const [revRes, retRes, uRes, apprRes] = await Promise.all([
+      const [revRes, retRes, uRes, apprRes, locRes, allocRes] = await Promise.all([
         api.get('/distributions?status=Reversal%20requested'),
         api.get('/beneficiaries?status=returned'),
         api.get('/users'),
-        api.get('/supply-orders?status=approved')
+        api.get('/supply-orders?status=approved'),
+        api.get('/locations?type=kebele'),
+        api.get('/allocations').catch(() => ({ data: { success: false } }))
       ]);
 
       if (revRes.data.success) setReversalRequests(revRes.data.data || []);
@@ -50,6 +65,13 @@ export const KebeleOfficerPage = () => {
           o => (o.fromLocationId?._id || o.fromLocationId)?.toString() === kebeleId?.toString()
         );
         setApprovedPickupOrders(mine);
+      }
+      if (locRes.data.success) {
+        const myLoc = (locRes.data.data || []).find(l => l._id === kebeleId) || (locRes.data.data || [])[0];
+        if (myLoc?.gots && myLoc.gots.length > 0) setKebeleGots(myLoc.gots);
+      }
+      if (allocRes.data.success) {
+        setAllocationsData(allocRes.data.data || { incoming: [] });
       }
     } catch (err) {
       setErrorMsg(extractApiErrorMessage(err, 'Failed to load Kebele Officer workstation'));
@@ -62,27 +84,39 @@ export const KebeleOfficerPage = () => {
     fetchData();
   }, []);
 
-  const handleDecideReversal = async (dist, decision) => {
-    const decisionNote =
-      decision === 'reject'
-        ? window.prompt('Enter mandatory reason for rejecting reversal:')
-        : window.prompt('Optional approval note:', 'Approved by Kebele Officer');
+  const handleDecideReversal = (dist, decision) => {
+    setReversalModal({
+      open: true,
+      dist,
+      decision,
+      note: decision === 'approve' ? 'Approved by Kebele Officer' : '',
+      error: ''
+    });
+  };
 
-    if (decision === 'reject' && (!decisionNote || decisionNote.trim().length < 3)) return;
+  const handleSubmitReversalDecision = async (e) => {
+    e.preventDefault();
+    const { dist, decision, note } = reversalModal;
+    if (!dist) return;
+    if (decision === 'reject' && (!note || note.trim().length < 3)) {
+      setReversalModal(prev => ({ ...prev, error: 'Rejection reason must be at least 3 characters.' }));
+      return;
+    }
 
     try {
       setMsg('');
       setErrorMsg('');
       const res = await api.post(`/distributions/${dist._id}/decide-reversal`, {
         decision,
-        decisionNote: decisionNote || ''
+        decisionNote: note.trim()
       });
       if (res.data.success) {
         setMsg(res.data.message);
+        setReversalModal({ open: false, dist: null, decision: 'approve', note: '', error: '' });
         fetchData();
       }
     } catch (err) {
-      setErrorMsg(extractApiErrorMessage(err, 'Failed to decide reversal'));
+      setReversalModal(prev => ({ ...prev, error: extractApiErrorMessage(err, 'Failed to decide reversal') }));
     }
   };
 
@@ -105,17 +139,48 @@ export const KebeleOfficerPage = () => {
         password: distForm.password,
         phone: distForm.phone.trim() || undefined,
         role: 'distributer',
+        assignedGots: distForm.assignedGots || [],
         mustChangePassword: false
       });
       if (res.data.success) {
         setMsg(`Kebele Distributer '${res.data.data.fullName}' (${res.data.data.username}) created successfully.`);
         setShowDistModal(false);
-        setDistForm({ fullName: '', username: '', password: '', phone: '' });
+        setDistForm({ fullName: '', username: '', password: '', phone: '', assignedGots: [] });
         fetchData();
         window.scrollTo({ top: 0, behavior: 'smooth' });
       }
     } catch (err) {
       setModalError(extractApiErrorMessage(err, 'Failed to create Kebele Distributer'));
+    }
+  };
+
+  const toggleDistFormGot = (gotName) => {
+    setDistForm(prev => {
+      const exists = prev.assignedGots.includes(gotName);
+      return {
+        ...prev,
+        assignedGots: exists
+          ? prev.assignedGots.filter(g => g !== gotName)
+          : [...prev.assignedGots, gotName]
+      };
+    });
+  };
+
+  const handleSaveUserGots = async (e) => {
+    e.preventDefault();
+    if (!gotEditModal.user) return;
+    try {
+      setMsg('');
+      const res = await api.put(`/users/${gotEditModal.user._id}`, {
+        assignedGots: gotEditModal.assignedGots
+      });
+      if (res.data.success) {
+        setMsg(`Updated Got assignment for ${gotEditModal.user.fullName}.`);
+        setGotEditModal({ open: false, user: null, assignedGots: [], error: '' });
+        fetchData();
+      }
+    } catch (err) {
+      setGotEditModal(prev => ({ ...prev, error: extractApiErrorMessage(err, 'Failed to update Got assignment') }));
     }
   };
 
@@ -131,6 +196,43 @@ export const KebeleOfficerPage = () => {
       }
     } catch (err) {
       setErrorMsg(extractApiErrorMessage(err, 'Failed to update status'));
+    }
+  };
+
+  const kebeleDistributers = kebeleUsers.filter(
+    u => ['distributer', 'STOREKEEPER', 'store_manager'].includes(u.role) && u.status === 'active'
+  );
+
+  const openIssueLetterModal = (alloc) => {
+    setIssueLetterModal({
+      open: true,
+      allocation: alloc,
+      assignedDistributerId: kebeleDistributers[0]?._id || '',
+      letterNote: '',
+      error: ''
+    });
+  };
+
+  const handleIssueLetter = async (e) => {
+    e.preventDefault();
+    if (!issueLetterModal.allocation || !issueLetterModal.assignedDistributerId) {
+      setIssueLetterModal(prev => ({ ...prev, error: 'Please select a registered Kebele Distributer.' }));
+      return;
+    }
+    try {
+      setMsg('');
+      const res = await api.post(`/allocations/${issueLetterModal.allocation._id}/issue-letter`, {
+        assignedDistributerId: issueLetterModal.assignedDistributerId,
+        letterNote: issueLetterModal.letterNote.trim()
+      });
+      if (res.data.success) {
+        setMsg(res.data.message);
+        setIssueLetterModal({ open: false, allocation: null, assignedDistributerId: '', letterNote: '', error: '' });
+        setSelectedLetter(res.data.data);
+        fetchData();
+      }
+    } catch (err) {
+      setIssueLetterModal(prev => ({ ...prev, error: extractApiErrorMessage(err, 'Failed to issue collection letter') }));
     }
   };
 
@@ -173,9 +275,26 @@ export const KebeleOfficerPage = () => {
         </div>
       )}
 
+      {allocationsData.incoming?.some(a => a.status === 'allocated') && (
+        <div className="alert-banner alert-info" style={{ marginBottom: '1rem', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem', background: '#eff6ff', borderColor: '#bfdbfe', color: '#1e40af' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+            <FileText size={16} />
+            <span>
+              <strong>{allocationsData.incoming.filter(a => a.status === 'allocated').length}</strong> monthly Woreda allocation(s) ready! Issue a Collection Letter to your Kebele Distributer.
+            </span>
+          </div>
+          <button type="button" className="btn btn-primary btn-sm" onClick={() => setActiveTab('allocations')}>
+            Issue Collection Letter &rarr;
+          </button>
+        </div>
+      )}
+
       <div className="tabs" style={{ marginBottom: '1rem' }}>
         <button className={`tab-btn ${activeTab === 'reversals' ? 'active' : ''}`} onClick={() => setActiveTab('reversals')}>
           <RotateCcw size={15} /> Pending Reversals ({reversalRequests.length})
+        </button>
+        <button className={`tab-btn ${activeTab === 'allocations' ? 'active' : ''}`} onClick={() => setActiveTab('allocations')}>
+          <FileText size={15} /> Monthly Allocations &amp; Letters ({allocationsData.incoming?.length || 0})
         </button>
         <button className={`tab-btn ${activeTab === 'returned' ? 'active' : ''}`} onClick={() => setActiveTab('returned')}>
           Returned Households ({returnedHouseholds.length})
@@ -187,6 +306,53 @@ export const KebeleOfficerPage = () => {
 
       {loading ? (
         <div className="card" style={{ textAlign: 'center', padding: '2rem' }}>Loading Kebele workstation...</div>
+      ) : activeTab === 'allocations' ? (
+        <div className="card">
+          <h3 style={{ marginBottom: '0.5rem' }}>Monthly Goods Allocated by Woreda Officer</h3>
+          <p style={{ fontSize: '0.83rem', color: 'var(--text-muted)', marginBottom: '0.85rem' }}>
+            Issue a one-time Collection Letter to your Kebele Distributer to collect from the Woreda Distributer.
+          </p>
+          <table>
+            <thead>
+              <tr>
+                <th>Period</th>
+                <th>Commodity</th>
+                <th>Allocated Qty</th>
+                <th>Price / Family Quota</th>
+                <th>Authorized Distributer</th>
+                <th>Status</th>
+                <th>Collection Letter</th>
+              </tr>
+            </thead>
+            <tbody>
+              {(allocationsData.incoming || []).length === 0 ? (
+                <tr><td colSpan="7" style={{ textAlign: 'center', color: 'var(--text-muted)' }}>No monthly Woreda allocations published for this Kebele yet.</td></tr>
+              ) : (
+                (allocationsData.incoming || []).map(a => (
+                  <tr key={a._id}>
+                    <td><code>{a.periodKey}</code></td>
+                    <td><strong>{a.goodsId?.name}</strong></td>
+                    <td><strong>{a.allocatedQuantity}</strong> {a.goodsId?.unit}</td>
+                    <td style={{ fontSize: '0.8rem' }}>{a.unitPrice} ETB • {a.quotaPerPerson}/person (max {a.maxPerHousehold})</td>
+                    <td>{a.assignedDistributerId?.fullName || '—'}</td>
+                    <td><span className="badge badge-info">{a.status.replace(/_/g, ' ')}</span></td>
+                    <td>
+                      {a.status === 'allocated' ? (
+                        <button type="button" className="btn btn-primary btn-sm" onClick={() => openIssueLetterModal(a)}>
+                          <FileText size={13} /> Issue Letter
+                        </button>
+                      ) : (
+                        <button type="button" className="btn btn-success btn-sm" onClick={() => setSelectedLetter(a)}>
+                          <FileText size={13} /> Print {a.letterNo}
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
       ) : activeTab === 'reversals' ? (
         <div className="table-container">
           <table>
@@ -258,7 +424,7 @@ export const KebeleOfficerPage = () => {
           </div>
           <table>
             <thead>
-              <tr><th>Full Name</th><th>Username</th><th>Role</th><th>Status</th><th>Action</th></tr>
+              <tr><th>Full Name</th><th>Username</th><th>Role</th><th>Assigned Gots (Option B)</th><th>Status</th><th>Action</th></tr>
             </thead>
             <tbody>
               {kebeleUsers.filter(u => ['distributer', 'STOREKEEPER', 'store_manager'].includes(u.role)).map(u => (
@@ -266,16 +432,83 @@ export const KebeleOfficerPage = () => {
                   <td><strong>{u.fullName}</strong></td>
                   <td><code>{u.username}</code></td>
                   <td><span className="badge badge-info">{u.role}</span></td>
+                  <td>
+                    {u.assignedGots && u.assignedGots.length > 0 ? (
+                      <span className="badge badge-info">{u.assignedGots.join(', ')}</span>
+                    ) : (
+                      <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>All Gots</span>
+                    )}
+                  </td>
                   <td><span className={`badge ${u.status === 'active' ? 'badge-success' : 'badge-danger'}`}>{u.status}</span></td>
                   <td>
-                    <button className="btn btn-secondary btn-sm" onClick={() => handleToggleUserStatus(u)}>
-                      {u.status === 'active' ? 'Deactivate' : 'Activate'}
-                    </button>
+                    <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+                      <button
+                        className="btn btn-primary btn-sm"
+                        onClick={() => setGotEditModal({ open: true, user: u, assignedGots: u.assignedGots || [], error: '' })}
+                      >
+                        Assign Gots
+                      </button>
+                      <button className="btn btn-secondary btn-sm" onClick={() => handleToggleUserStatus(u)}>
+                        {u.status === 'active' ? 'Deactivate' : 'Activate'}
+                      </button>
+                    </div>
                   </td>
                 </tr>
               ))}
             </tbody>
           </table>
+        </div>
+      )}
+
+      {reversalModal.open && reversalModal.dist && (
+        <div className="modal-overlay">
+          <div className="modal-card" style={{ maxWidth: '460px' }}>
+            <div className="modal-header">
+              <h3>{reversalModal.decision === 'approve' ? 'Approve Distribution Reversal' : 'Reject Distribution Reversal'}</h3>
+              <button
+                className="btn btn-secondary btn-sm"
+                onClick={() => setReversalModal({ open: false, dist: null, decision: 'approve', note: '', error: '' })}
+              >
+                <X size={16} />
+              </button>
+            </div>
+            {reversalModal.error && (
+              <div className="alert-banner alert-danger" style={{ marginBottom: '1rem' }}>
+                <AlertTriangle size={16} /> <span>{reversalModal.error}</span>
+              </div>
+            )}
+            <form onSubmit={handleSubmitReversalDecision}>
+              <p style={{ fontSize: '0.88rem', color: 'var(--text-muted)', marginBottom: '0.85rem' }}>
+                Receipt <code>{reversalModal.dist.receiptNo}</code> • Household: <strong>{reversalModal.dist.beneficiaryId?.headName}</strong>
+              </p>
+              <div className="form-group">
+                <label>{reversalModal.decision === 'reject' ? 'Mandatory Rejection Reason' : 'Approval Note (Optional)'}</label>
+                <textarea
+                  className="form-control"
+                  rows={3}
+                  required={reversalModal.decision === 'reject'}
+                  value={reversalModal.note}
+                  onChange={e => setReversalModal(prev => ({ ...prev, note: e.target.value }))}
+                  placeholder={reversalModal.decision === 'reject' ? 'Explain why this reversal is rejected...' : 'Optional approval note'}
+                />
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '1rem' }}>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => setReversalModal({ open: false, dist: null, decision: 'approve', note: '', error: '' })}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className={`btn ${reversalModal.decision === 'approve' ? 'btn-primary' : 'btn-danger'}`}
+                >
+                  {reversalModal.decision === 'approve' ? 'Confirm Approval' : 'Confirm Rejection'}
+                </button>
+              </div>
+            </form>
+          </div>
         </div>
       )}
 
@@ -300,6 +533,24 @@ export const KebeleOfficerPage = () => {
                 <input type="password" className="form-control" required value={distForm.password} onChange={e => setDistForm({ ...distForm, password: e.target.value })} />
                 <PasswordRequirements password={distForm.password} username={distForm.username} />
               </div>
+              <div className="form-group">
+                <label>Assigned Gots (Option B — Strict Got Scope)</label>
+                <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)', marginBottom: '0.4rem' }}>
+                  Select specific Gots this distributer serves (leave all unchecked to allow all Gots in Kebele).
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.4rem' }}>
+                  {kebeleGots.map(g => (
+                    <label key={g} style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.82rem', fontWeight: 500 }}>
+                      <input
+                        type="checkbox"
+                        checked={distForm.assignedGots.includes(g)}
+                        onChange={() => toggleDistFormGot(g)}
+                      />
+                      {g}
+                    </label>
+                  ))}
+                </div>
+              </div>
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '1rem' }}>
                 <button type="button" className="btn btn-secondary" onClick={() => { setModalError(''); setShowDistModal(false); }}>Cancel</button>
                 <button type="submit" className="btn btn-primary">Create Kebele Distributer</button>
@@ -308,6 +559,102 @@ export const KebeleOfficerPage = () => {
           </div>
         </div>
       )}
+
+      {gotEditModal.open && gotEditModal.user && (
+        <div className="modal-overlay">
+          <div className="modal-card" style={{ maxWidth: '460px' }}>
+            <div className="modal-header">
+              <h3>Assign Gots — {gotEditModal.user.fullName}</h3>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => setGotEditModal({ open: false, user: null, assignedGots: [], error: '' })}
+              >
+                <X size={16} />
+              </button>
+            </div>
+            {gotEditModal.error && (
+              <div className="alert-banner alert-danger" style={{ marginBottom: '1rem' }}>
+                <AlertTriangle size={16} /> <span>{gotEditModal.error}</span>
+              </div>
+            )}
+            <form onSubmit={handleSaveUserGots}>
+              <p style={{ fontSize: '0.84rem', color: 'var(--text-muted)', marginBottom: '0.75rem' }}>
+                Strict Option B: Checked Gots restrict this distributer to serving only households registered in those Gots. Leave all unchecked for unrestricted Kebele access.
+              </p>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem', marginBottom: '1rem' }}>
+                {kebeleGots.map(g => (
+                  <label key={g} style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.84rem', fontWeight: 500 }}>
+                    <input
+                      type="checkbox"
+                      checked={gotEditModal.assignedGots.includes(g)}
+                      onChange={() => {
+                        setGotEditModal(prev => ({
+                          ...prev,
+                          assignedGots: prev.assignedGots.includes(g)
+                            ? prev.assignedGots.filter(x => x !== g)
+                            : [...prev.assignedGots, g]
+                        }));
+                      }}
+                    />
+                    {g}
+                  </label>
+                ))}
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem' }}>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => setGotEditModal({ open: false, user: null, assignedGots: [], error: '' })}
+                >
+                  Cancel
+                </button>
+                <button type="submit" className="btn btn-primary">Save Got Assignment</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {issueLetterModal.open && issueLetterModal.allocation && (
+        <div className="modal-overlay">
+          <div className="modal-card" style={{ maxWidth: '480px' }}>
+            <div className="modal-header">
+              <h3>Issue Collection Letter</h3>
+              <button type="button" className="btn btn-secondary btn-sm" onClick={() => setIssueLetterModal({ open: false, allocation: null, assignedDistributerId: '', letterNote: '', error: '' })}><X size={16} /></button>
+            </div>
+            {issueLetterModal.error && <div className="alert-banner alert-danger" style={{ marginBottom: '1rem' }}>{issueLetterModal.error}</div>}
+            <form onSubmit={handleIssueLetter}>
+              <div style={{ padding: '0.75rem', background: '#f8fafc', borderRadius: '8px', marginBottom: '0.85rem', fontSize: '0.85rem' }}>
+                <div><strong>Commodity:</strong> {issueLetterModal.allocation.goodsId?.name} ({issueLetterModal.allocation.allocatedQuantity} {issueLetterModal.allocation.goodsId?.unit})</div>
+                <div><strong>Period:</strong> {issueLetterModal.allocation.periodKey} • <strong>Price:</strong> {issueLetterModal.allocation.unitPrice} ETB</div>
+              </div>
+              <div className="form-group">
+                <label>Select Valid Kebele Distributer *</label>
+                <select className="form-control" required value={issueLetterModal.assignedDistributerId} onChange={e => setIssueLetterModal(prev => ({ ...prev, assignedDistributerId: e.target.value }))}>
+                  <option value="">Select Kebele Distributer...</option>
+                  {kebeleDistributers.map(d => (
+                    <option key={d._id} value={d._id}>{d.fullName} ({d.username})</option>
+                  ))}
+                </select>
+                {kebeleDistributers.length === 0 && (
+                  <small style={{ color: 'var(--danger)' }}>No active Kebele Distributer registered yet. Add one in the Kebele Distributers tab first.</small>
+                )}
+              </div>
+              <div className="form-group">
+                <label>Letter Note (Optional)</label>
+                <input className="form-control" value={issueLetterModal.letterNote} onChange={e => setIssueLetterModal(prev => ({ ...prev, letterNote: e.target.value }))} placeholder="Authorize collection from Woreda store..." />
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem' }}>
+                <button type="button" className="btn btn-secondary" onClick={() => setIssueLetterModal({ open: false, allocation: null, assignedDistributerId: '', letterNote: '', error: '' })}>Cancel</button>
+                <button type="submit" className="btn btn-primary" disabled={kebeleDistributers.length === 0}>Issue One-Time Letter</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      <CollectionLetterModal allocation={selectedLetter} onClose={() => setSelectedLetter(null)} />
     </div>
   );
 };

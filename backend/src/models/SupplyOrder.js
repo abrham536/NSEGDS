@@ -168,6 +168,27 @@ const supplyOrderSchema = new mongoose.Schema(
       type: String,
       trim: true,
       default: ''
+    },
+    allocationId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'MonthlyAllocation',
+      default: null
+    },
+    collectionLetterNo: {
+      type: String,
+      uppercase: true,
+      trim: true,
+      default: ''
+    },
+    assignedDistributerId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null
+    },
+    letterIssuedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null
     }
   },
   {

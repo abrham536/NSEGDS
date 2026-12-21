@@ -24,6 +24,7 @@ const alertRoutes = require('./routes/alertRoutes');
 const auditLogRoutes = require('./routes/auditLogRoutes');
 const notificationRoutes = require('./routes/notificationRoutes');
 const settingRoutes = require('./routes/settingRoutes');
+const allocationRoutes = require('./routes/allocationRoutes');
 
 const app = express();
 
@@ -87,6 +88,7 @@ app.use('/api/v1/alerts', alertRoutes);
 app.use('/api/v1/audit-logs', auditLogRoutes);
 app.use('/api/v1/notifications', notificationRoutes);
 app.use('/api/v1/settings', settingRoutes);
+app.use('/api/v1/allocations', allocationRoutes);
 
 // 404 Handler
 app.use((req, res) => {

@@ -112,7 +112,18 @@ const upsertQuotaRuleSchema = {
   body: z.object({
     goodsId: objectIdSchema('Goods'),
     quantityPerPerson: positiveNumberSchema('Quantity per person'),
+    minPerHousehold: nonNegativeNumberSchema('Min per household').optional(),
     maxPerHousehold: positiveNumberSchema('Max per household'),
+    familyTiers: z
+      .array(
+        z.object({
+          minMembers: z.coerce.number().int().min(1),
+          maxMembers: z.coerce.number().int().min(1).nullable().optional(),
+          quantity: nonNegativeNumberSchema('Tier quantity')
+        })
+      )
+      .max(20)
+      .optional(),
     active: z.boolean().optional()
   })
 };

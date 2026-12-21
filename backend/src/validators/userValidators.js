@@ -50,6 +50,7 @@ const createUserSchema = {
       errorMap: () => ({ message: 'Invalid user role specified' })
     }),
     locationId: optionalObjectIdSchema('Location ID'),
+    assignedGots: z.array(z.string().trim().min(1).max(100)).max(50).optional(),
     language: z.enum(['en', 'am']).optional(),
     mustChangePassword: z.boolean().optional()
   })
@@ -65,6 +66,7 @@ const updateUserSchema = {
       errorMap: () => ({ message: 'Invalid user role specified' })
     }).optional(),
     locationId: optionalObjectIdSchema('Location ID'),
+    assignedGots: z.array(z.string().trim().min(1).max(100)).max(50).optional(),
     language: z.enum(['en', 'am']).optional(),
     password: z.string().min(1).optional()
   })

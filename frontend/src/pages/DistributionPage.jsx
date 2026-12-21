@@ -29,6 +29,7 @@ export const DistributionPage = () => {
   const [activeTab, setActiveTab] = useState(isKebeleDistributer ? 'new' : 'history'); // 'new' | 'history' | 'verify'
   const [beneficiaries, setBeneficiaries] = useState([]);
   const [distributions, setDistributions] = useState([]);
+  const [zoneQuotaRules, setZoneQuotaRules] = useState([]);
   const [selectedBeneficiaryId, setSelectedBeneficiaryId] = useState('');
   const [quotaInfo, setQuotaInfo] = useState(null);
   const [distQuantities, setDistQuantities] = useState({});
@@ -52,18 +53,27 @@ export const DistributionPage = () => {
   const [verifying, setVerifying] = useState(false);
 
   const [currentReceipt, setCurrentReceipt] = useState(null);
+  const [householdSearch, setHouseholdSearch] = useState('');
+  const [gotFilter, setGotFilter] = useState('');
+  const [allocationPlan, setAllocationPlan] = useState(null);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
 
+  const assignedGots = Array.isArray(user?.assignedGots) ? user.assignedGots.filter(Boolean) : [];
+
   const fetchInitialData = async () => {
     try {
-      const [benRes, distRes] = await Promise.all([
+      const [benRes, distRes, planRes, qrRes] = await Promise.all([
         api.get('/beneficiaries?status=verified'),
-        api.get('/distributions')
+        api.get('/distributions'),
+        api.get('/supply-orders/allocation-plan').catch(() => ({ data: { success: false } })),
+        api.get('/quota-rules').catch(() => ({ data: { success: false } }))
       ]);
       if (benRes.data.success) setBeneficiaries(benRes.data.data || []);
       if (distRes.data.success) setDistributions(distRes.data.data || []);
+      if (planRes.data.success) setAllocationPlan(planRes.data.data);
+      if (qrRes.data.success) setZoneQuotaRules((qrRes.data.data || []).filter(r => r.active !== false));
     } catch {
       setErrorMsg('Failed to initialize distribution module');
     }
@@ -247,22 +257,118 @@ export const DistributionPage = () => {
       {activeTab === 'new' && isKebeleDistributer && (
         <div style={{ display: 'grid', gridTemplateColumns: currentReceipt ? '1.3fr 1fr' : '1fr', gap: '1.25rem' }}>
           <form className="card" onSubmit={handleExecuteDistribution}>
-            <div className="form-group">
-              <label>1. Search / Select Verified Household in Your Kebele</label>
-              <select className="form-control" value={selectedBeneficiaryId} onChange={e => handleSelectBeneficiary(e.target.value)}>
-                <option value="">Choose Verified Household...</option>
-                {beneficiaries.map(b => (
-                  <option key={b._id} value={b._id}>
-                    {b.headName} — ID: {b.faydaId || b.idNumber} ({b.rationCardId}) • Family: {b.familySize}
-                  </option>
-                ))}
-              </select>
-            </div>
+            {assignedGots.length > 0 && (
+              <div style={{ background: '#eff6ff', border: '1px solid #bfdbfe', color: '#1e3a8a', padding: '0.65rem 0.85rem', borderRadius: '6px', marginBottom: '0.9rem', fontSize: '0.84rem' }}>
+                <strong>Strict Got Scope (Option B):</strong> Assigned exclusively to <strong>{assignedGots.join(', ')}</strong>.
+              </div>
+            )}
+
+            {allocationPlan && allocationPlan.commodities && allocationPlan.commodities.length > 0 && (
+              <div style={{ background: '#f8fafc', border: '1px solid var(--border)', borderRadius: '8px', padding: '0.75rem 0.9rem', marginBottom: '1rem', fontSize: '0.8rem' }}>
+                <div style={{ fontWeight: 700, color: '#0f172a', marginBottom: '0.35rem' }}>
+                  Fair-Balanced Quota Allocation ({allocationPlan.periodKey})
+                </div>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.75rem' }}>
+                  {allocationPlan.commodities.filter(c => c.remainingQuotaDemand > 0 || c.currentStock > 0).map(c => {
+                    const gotSummary = assignedGots.length > 0
+                      ? (c.byGot || []).filter(g => assignedGots.some(ag => ag.toLowerCase() === g.got.toLowerCase()))
+                      : (c.byGot || []);
+                    const gotAlloc = gotSummary.reduce((s, g) => s + (g.fairAllocated || 0), 0);
+                    const gotDemand = gotSummary.reduce((s, g) => s + (g.remainingDemand || 0), 0);
+                    return (
+                      <div key={c.goodsId} style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: '6px', padding: '0.4rem 0.65rem' }}>
+                        <strong>{c.goodsName}:</strong>{' '}
+                        <span>Allocated <strong>{gotAlloc}</strong> / {gotDemand} {c.unit}</span>{' '}
+                        <span style={{ color: c.isBalancedWithoutShortage ? 'var(--success)' : '#d97706', fontWeight: 600 }}>
+                          ({c.isBalancedWithoutShortage ? '100% covered' : 'Balanced share'})
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {(() => {
+              const scopeGots = assignedGots.length > 0
+                ? assignedGots
+                : Array.from(new Set(beneficiaries.map(b => b.got).filter(Boolean)));
+              const q = householdSearch.trim().toLowerCase();
+              const scopedBeneficiaries = beneficiaries.filter(b => {
+                if (assignedGots.length > 0) {
+                  const bGot = String(b.got || '').trim().toLowerCase();
+                  if (!assignedGots.some(ag => ag.toLowerCase() === bGot)) return false;
+                }
+                if (gotFilter && b.got !== gotFilter) return false;
+                if (!q) return true;
+                return (
+                  (b.headName || '').toLowerCase().includes(q) ||
+                  (b.faydaId || b.idNumber || '').toLowerCase().includes(q) ||
+                  (b.rationCardId || '').toLowerCase().includes(q) ||
+                  (b.phone || '').toLowerCase().includes(q)
+                );
+              });
+              return (
+                <div className="form-group">
+                  <label>1. Search &amp; Select Verified Household ({scopedBeneficiaries.length} matching)</label>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: '0.5rem', marginBottom: '0.5rem' }}>
+                    <div style={{ position: 'relative' }}>
+                      <Search size={15} style={{ position: 'absolute', left: '10px', top: '11px', color: 'var(--text-muted)' }} />
+                      <input
+                        type="text"
+                        className="form-control"
+                        style={{ paddingLeft: '2rem' }}
+                        placeholder="Search by Name, 16-digit Fayda ID, Ration ID, or Phone..."
+                        value={householdSearch}
+                        onChange={e => setHouseholdSearch(e.target.value)}
+                      />
+                    </div>
+                    <select
+                      className="form-control"
+                      style={{ width: 'auto', minWidth: '150px' }}
+                      value={gotFilter}
+                      onChange={e => setGotFilter(e.target.value)}
+                    >
+                      <option value="">All Assigned Gots</option>
+                      {scopeGots.map(g => (
+                        <option key={g} value={g}>{g}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <select className="form-control" value={selectedBeneficiaryId} onChange={e => handleSelectBeneficiary(e.target.value)}>
+                    <option value="">Choose Verified Household ({scopedBeneficiaries.length})...</option>
+                    {scopedBeneficiaries.slice(0, 200).map(b => {
+                      const fSize = Math.max(1, Number(b.familySize || 1));
+                      const autoQuotaSummary = zoneQuotaRules
+                        .map(r => {
+                          const base = Number(r.quantityPerPerson || 0) * fSize;
+                          const floored = Number(r.minPerHousehold || 0) > 0 ? Math.max(Number(r.minPerHousehold), base) : base;
+                          const allowed = Math.min(floored, Number(r.maxPerHousehold || floored));
+                          return `${r.goodsId?.name}: ${allowed} ${r.goodsId?.unit}`;
+                        })
+                        .join(', ');
+                      return (
+                        <option key={b._id} value={b._id}>
+                          {b.headName} — [{b.got || 'Got 01'}] • ID: {b.faydaId || b.idNumber} • Family: {b.familySize}
+                          {autoQuotaSummary ? ` • Zone Quota: ${autoQuotaSummary}` : ''}
+                        </option>
+                      );
+                    })}
+                  </select>
+                </div>
+              );
+            })()}
 
             {quotaInfo && (
               <>
                 <div style={{ padding: '0.75rem', background: '#f0fdf4', border: '1px solid #bbf7d0', borderRadius: '8px', marginBottom: '1rem', fontSize: '0.84rem' }}>
-                  <strong><UserCheck size={14} /> {quotaInfo.beneficiary.headName}</strong> &bull; Active Members: <strong>{quotaInfo.beneficiary.familySize}</strong> &bull; EC Period: <strong>{quotaInfo.periodKey}</strong>
+                  <div>
+                    <strong><UserCheck size={14} /> {quotaInfo.beneficiary.headName}</strong> &bull; Family Size: <strong>{quotaInfo.beneficiary.familySize}</strong> &bull; EC Period: <strong>{quotaInfo.periodKey}</strong>
+                  </div>
+                  <div style={{ marginTop: '0.35rem', color: '#166534', fontSize: '0.8rem' }}>
+                    <strong>Auto-Assigned Monthly Quota from Zone:</strong>{' '}
+                    {quotaInfo.quotas.map(q => `${q.goods?.name}: ${q.allowed} ${q.goods?.unit}`).join(' • ')}
+                  </div>
                 </div>
 
                 {/* BR-20 Collector Selection */}
@@ -300,27 +406,32 @@ export const DistributionPage = () => {
 
                 {/* Quota & Quantities */}
                 <div style={{ marginBottom: '1rem' }}>
-                  <div style={{ fontWeight: 700, fontSize: '0.85rem', marginBottom: '0.5rem' }}>3. Enter Quantities (Remaining EC Month Quota)</div>
-                  {quotaInfo.quotas.map(q => (
-                    <div key={q.goods._id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.6rem', border: '1px solid var(--border)', borderRadius: '6px', marginBottom: '0.5rem' }}>
-                      <div>
-                        <strong>{q.goods.name}</strong> ({q.goods.unit})
-                        <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
-                          Allowed: {q.allowed} &bull; Used: {q.used} &bull; <strong>Remaining: {q.remaining}</strong>
-                          {q.goods.priceCeiling > 0 ? ` • Max Price: ${q.goods.priceCeiling} ETB` : ''}
+                  <div style={{ fontWeight: 700, fontSize: '0.85rem', marginBottom: '0.5rem' }}>3. Enter Quantities (Zone-Assigned Monthly Family Quota)</div>
+                  {quotaInfo.quotas.map(q => {
+                    const enteredQty = Number(distQuantities[q.goods._id] || 0);
+                    const price = Number(q.goods.priceCeiling || 0);
+                    return (
+                      <div key={q.goods._id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.6rem', border: '1px solid var(--border)', borderRadius: '6px', marginBottom: '0.5rem' }}>
+                        <div>
+                          <strong>{q.goods.name}</strong> ({q.goods.unit})
+                          <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+                            Zone Assigned Quota: <strong>{q.allowed} {q.goods.unit}</strong> &bull; Used: {q.used} &bull; <strong>Remaining: {q.remaining}</strong>
+                            {price > 0 ? ` • Official Price: ${price} ETB/${q.goods.unit}` : ''}
+                            {price > 0 && enteredQty > 0 ? ` • Payable: ${(enteredQty * price).toFixed(2)} ETB` : ''}
+                          </div>
                         </div>
+                        <input
+                          type="number"
+                          min="0"
+                          step="0.01"
+                          className="form-control"
+                          style={{ width: '110px' }}
+                          value={distQuantities[q.goods._id] ?? 0}
+                          onChange={e => setDistQuantities({ ...distQuantities, [q.goods._id]: e.target.value })}
+                        />
                       </div>
-                      <input
-                        type="number"
-                        min="0"
-                        step="0.01"
-                        className="form-control"
-                        style={{ width: '110px' }}
-                        value={distQuantities[q.goods._id] ?? 0}
-                        onChange={e => setDistQuantities({ ...distQuantities, [q.goods._id]: e.target.value })}
-                      />
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
 
                 <button type="submit" className="btn btn-primary" disabled={loading}>

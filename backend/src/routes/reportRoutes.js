@@ -7,7 +7,9 @@ const {
   inventoryReportSchema,
   distributionReportSchema,
   beneficiariesReportSchema,
-  movementsReportSchema
+  movementsReportSchema,
+  allocationsReportSchema,
+  reconciliationReportSchema
 } = require('../validators/reportValidators');
 
 router.use(authenticate);
@@ -19,5 +21,7 @@ router.get('/inventory', operationalRoles, validate(inventoryReportSchema), repo
 router.get('/distribution', operationalRoles, validate(distributionReportSchema), reportController.getDistributionReport);
 router.get('/beneficiaries', operationalRoles, validate(beneficiariesReportSchema), reportController.getBeneficiariesReport);
 router.get('/movements', operationalRoles, validate(movementsReportSchema), reportController.getStockMovementsReport);
+router.get('/allocations', operationalRoles, validate(allocationsReportSchema), reportController.getAllocationsReport);
+router.get('/reconciliation', operationalRoles, validate(reconciliationReportSchema), reportController.getReconciliationReport);
 
 module.exports = router;

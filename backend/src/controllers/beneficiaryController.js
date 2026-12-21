@@ -953,6 +953,113 @@ const verifyBeneficiary = async (req, res) => {
 };
 
 /**
+ * Batch verification of registered households by Woreda Officer (BR-11).
+ * Preserves separation of duties while allowing 100-1000 households to be approved in one batch.
+ */
+const bulkVerifyBeneficiaries = async (req, res) => {
+  try {
+    const rawIds = Array.isArray(req.body?.beneficiaryIds) ? req.body.beneficiaryIds : [];
+    const uniqueIds = [...new Set(rawIds.map(id => String(id).trim()).filter(Boolean))];
+    if (uniqueIds.length === 0) {
+      return errorResponse(res, 'Select at least one household to verify', 400);
+    }
+    if (uniqueIds.length > 1000) {
+      return errorResponse(res, 'Maximum 1000 households can be verified per batch', 400);
+    }
+
+    const accessible = await getAccessibleLocationIds(req.user);
+    const accessibleSet = accessible ? new Set(accessible.map(id => id.toString())) : null;
+
+    const households = await Beneficiary.find({ _id: { $in: uniqueIds } });
+    if (households.length === 0) {
+      return errorResponse(res, 'No matching households found', 404);
+    }
+
+    if (accessibleSet) {
+      const hasOutOfScope = households.some(
+        h => !h.kebeleId || !accessibleSet.has(h.kebeleId.toString())
+      );
+      if (hasOutOfScope) {
+        return errorResponse(
+          res,
+          'Access denied: one or more selected households are outside your Woreda jurisdiction',
+          403
+        );
+      }
+    }
+
+    const eligible = households.filter(h => h.status === 'registered');
+    const skippedCount = households.length - eligible.length;
+
+    if (eligible.length === 0) {
+      return errorResponse(
+        res,
+        'No pending (registered) households in selection. Only registered households can be verified.',
+        400
+      );
+    }
+
+    const eligibleIds = eligible.map(h => h._id);
+    const now = new Date();
+
+    await Beneficiary.updateMany(
+      { _id: { $in: eligibleIds }, status: 'registered' },
+      {
+        $set: {
+          status: 'verified',
+          returnReason: '',
+          verifiedBy: req.user._id,
+          verifiedAt: now
+        }
+      }
+    );
+
+    const countByKebele = new Map();
+    for (const h of eligible) {
+      const kid = h.kebeleId.toString();
+      countByKebele.set(kid, (countByKebele.get(kid) || 0) + 1);
+    }
+
+    for (const [kebeleId, count] of countByKebele.entries()) {
+      await notifyUsers({
+        locationId: kebeleId,
+        roles: ['kebele_officer'],
+        category: 'workflow',
+        type: 'household_verified',
+        refType: 'Location',
+        refId: kebeleId,
+        message: `${count} household(s) verified by Woreda Officer.`
+      });
+    }
+
+    await logAudit(
+      req,
+      'BENEFICIARY_BULK_VERIFY',
+      'Beneficiary',
+      req.user.locationId || eligibleIds[0],
+      {
+        verifiedCount: eligible.length,
+        skippedCount,
+        kebeleCount: countByKebele.size,
+        beneficiaryIds: eligibleIds.slice(0, 50)
+      }
+    );
+
+    return successResponse(
+      res,
+      {
+        verifiedCount: eligible.length,
+        skippedCount,
+        verifiedIds: eligibleIds
+      },
+      `Verified ${eligible.length} household(s)${skippedCount > 0 ? ` (${skippedCount} skipped)` : ''}`
+    );
+  } catch (err) {
+    return errorResponse(res, 'Failed to bulk verify households', 500);
+  }
+};
+
+/**
  * W3 Step 2: Woreda Officer returns a household registration to Kebele Officer with a written reason.
  */
 const returnBeneficiary = async (req, res) => {
@@ -1287,8 +1394,8 @@ const bulkImportBeneficiaries = async (req, res) => {
       return errorResponse(res, 'Kebele office and a non-empty households array are required', 400);
     }
 
-    if (households.length > 200) {
-      return errorResponse(res, 'Maximum 200 households can be imported per batch', 400);
+    if (households.length > 1000) {
+      return errorResponse(res, 'Maximum 1000 households can be imported per batch', 400);
     }
 
     const kebele = await Location.findById(kebeleId);
@@ -1479,6 +1586,7 @@ module.exports = {
   removeFamilyMember,
   reassignHead,
   verifyBeneficiary,
+  bulkVerifyBeneficiaries,
   returnBeneficiary,
   suspendBeneficiary,
   reinstateBeneficiary,

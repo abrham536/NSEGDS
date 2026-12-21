@@ -53,6 +53,10 @@ const userSchema = new mongoose.Schema(
       ref: 'Location',
       default: null
     },
+    assignedGots: {
+      type: [String],
+      default: []
+    },
     language: {
       type: String,
       enum: ['en', 'am'],

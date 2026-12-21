@@ -14,6 +14,9 @@ const {
 
 router.use(authenticate);
 
+// Verified receiving office directory (Officers + Distributers of child offices) for parent Officers & Distributers
+router.get('/receiving-directory', requireRoles('zone_officer', 'woreda_officer', 'kebele_officer', 'distributer'), userController.getReceivingDirectory);
+
 // List and get user (Officers see own hierarchy; Admin sees Zone Officers)
 router.get('/', requireRoles('admin', 'zone_officer', 'woreda_officer', 'kebele_officer'), validate(listUsersSchema), userController.getUsers);
 router.get('/:id', requireRoles('admin', 'zone_officer', 'woreda_officer', 'kebele_officer'), validate(getUserByIdSchema), userController.getUserById);

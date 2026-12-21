@@ -13,19 +13,30 @@ import {
   ArrowRightLeft,
   CheckCircle,
   AlertTriangle,
+  FileText,
+  Package,
   X
 } from 'lucide-react';
+import { CollectionLetterModal } from '../components/CollectionLetterModal';
 
 export const WoredaOfficerPage = () => {
   const { user } = useAuth();
   const woredaId = user?.location?._id || user?.locationId?._id || user?.locationId || '';
 
-  const [activeTab, setActiveTab] = useState('verify'); // 'verify' | 'kebeles' | 'staff'
+  const [activeTab, setActiveTab] = useState('verify'); // 'verify' | 'allocations' | 'kebeles' | 'staff'
   const [pendingHouseholds, setPendingHouseholds] = useState([]);
   const [kebeles, setKebeles] = useState([]);
   const [users, setUsers] = useState([]);
+  const [goods, setGoods] = useState([]);
+  const [quotaRules, setQuotaRules] = useState([]);
+  const [woredaInventory, setWoredaInventory] = useState([]);
+  const [allocationsData, setAllocationsData] = useState({ currentPeriodKey: '', incoming: [], outgoing: [], outgoingSummaryByGoods: [] });
   const [pendingOrders, setPendingOrders] = useState([]);
   const [approvedPickupOrders, setApprovedPickupOrders] = useState([]);
+  const [selectedLetter, setSelectedLetter] = useState(null);
+  const [issueLetterModal, setIssueLetterModal] = useState({ open: false, allocation: null, assignedDistributerId: '', letterNote: '', error: '' });
+  const [showKebeleAllocModal, setShowKebeleAllocModal] = useState(false);
+  const [kebeleAllocForm, setKebeleAllocForm] = useState({ goodsId: '', unitPrice: '', quotaPerPerson: '', minPerHousehold: '0', maxPerHousehold: '', note: '', quantities: {} });
   const [loading, setLoading] = useState(true);
   const [msg, setMsg] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
@@ -44,19 +55,32 @@ export const WoredaOfficerPage = () => {
 
   const [showDistModal, setShowDistModal] = useState(false);
   const [distForm, setDistForm] = useState({ role: 'distributer', locationId: '', fullName: '', username: '', password: '', phone: '' });
+  const [returnModal, setReturnModal] = useState({ open: false, beneficiaryId: null, reason: '', error: '' });
+  const [verifyKebeleFilter, setVerifyKebeleFilter] = useState('');
+  const [selectedVerifyIds, setSelectedVerifyIds] = useState([]);
+  const [bulkVerifying, setBulkVerifying] = useState(false);
 
   const fetchData = async () => {
     try {
       setLoading(true);
-      const [hhRes, kebRes, uRes, ordRes, apprRes] = await Promise.all([
+      const [hhRes, kebRes, uRes, ordRes, apprRes, gRes, qRes, invRes, allocRes] = await Promise.all([
         api.get('/beneficiaries?status=registered'),
         api.get(`/locations?type=kebele${woredaId ? `&parentId=${woredaId}` : ''}`),
         api.get('/users'),
         api.get('/supply-orders?status=pending'),
-        api.get('/supply-orders?status=approved')
+        api.get('/supply-orders?status=approved'),
+        api.get('/goods'),
+        api.get('/quota-rules'),
+        api.get('/inventory?status=available'),
+        api.get('/allocations').catch(() => ({ data: { success: false } }))
       ]);
 
-      if (hhRes.data.success) setPendingHouseholds(hhRes.data.data || []);
+      if (hhRes.data.success) {
+        const list = hhRes.data.data || [];
+        setPendingHouseholds(list);
+        const validIds = new Set(list.map(h => h._id));
+        setSelectedVerifyIds(prev => prev.filter(id => validIds.has(id)));
+      }
       if (kebRes.data.success) setKebeles(kebRes.data.data || []);
       if (uRes.data.success) setUsers(uRes.data.data || []);
       if (ordRes.data.success) setPendingOrders(ordRes.data.data || []);
@@ -65,6 +89,18 @@ export const WoredaOfficerPage = () => {
           o => (o.fromLocationId?._id || o.fromLocationId)?.toString() === woredaId?.toString()
         );
         setApprovedPickupOrders(mine);
+      }
+      if (gRes.data.success) setGoods(gRes.data.data || []);
+      if (qRes.data.success) setQuotaRules(qRes.data.data || []);
+      if (invRes.data.success) {
+        setWoredaInventory(
+          (invRes.data.data || []).filter(
+            b => (b.locationId?._id || b.locationId)?.toString() === woredaId?.toString() && b.quantity > 0
+          )
+        );
+      }
+      if (allocRes.data.success) {
+        setAllocationsData(allocRes.data.data || { currentPeriodKey: '', incoming: [], outgoing: [], outgoingSummaryByGoods: [] });
       }
     } catch (err) {
       setErrorMsg(extractApiErrorMessage(err, 'Failed to load Woreda workstation'));
@@ -91,19 +127,72 @@ export const WoredaOfficerPage = () => {
     }
   };
 
-  const handleReturnHousehold = async (id) => {
-    const reason = window.prompt('Return household to Kebele Officer. Enter mandatory reason:');
-    if (!reason || reason.trim().length < 3) return;
+  const filteredPendingHouseholds = verifyKebeleFilter
+    ? pendingHouseholds.filter(b => (b.kebeleId?._id || b.kebeleId)?.toString() === verifyKebeleFilter)
+    : pendingHouseholds;
+
+  const visiblePendingIds = filteredPendingHouseholds.map(b => b._id);
+  const allVisibleSelected =
+    visiblePendingIds.length > 0 && visiblePendingIds.every(id => selectedVerifyIds.includes(id));
+
+  const toggleSelectAllVisible = () => {
+    if (allVisibleSelected) {
+      const visibleSet = new Set(visiblePendingIds);
+      setSelectedVerifyIds(prev => prev.filter(id => !visibleSet.has(id)));
+    } else {
+      setSelectedVerifyIds(prev => [...new Set([...prev, ...visiblePendingIds])]);
+    }
+  };
+
+  const toggleSelectOne = (id) => {
+    setSelectedVerifyIds(prev =>
+      prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]
+    );
+  };
+
+  const handleBulkVerify = async () => {
+    if (selectedVerifyIds.length === 0) return;
     try {
+      setBulkVerifying(true);
       setMsg('');
       setErrorMsg('');
-      const res = await api.post(`/beneficiaries/${id}/return`, { reason: reason.trim() });
+      const res = await api.post('/beneficiaries/bulk-verify', {
+        beneficiaryIds: selectedVerifyIds
+      });
       if (res.data.success) {
-        setMsg('Household returned to Kebele Officer.');
+        setMsg(res.data.message || `Verified ${res.data.data?.verifiedCount || selectedVerifyIds.length} household(s).`);
+        setSelectedVerifyIds([]);
         fetchData();
       }
     } catch (err) {
-      setErrorMsg(extractApiErrorMessage(err, 'Failed to return household'));
+      setErrorMsg(extractApiErrorMessage(err, 'Failed to bulk verify households'));
+    } finally {
+      setBulkVerifying(false);
+    }
+  };
+
+  const handleReturnHousehold = (id) => {
+    setReturnModal({ open: true, beneficiaryId: id, reason: '', error: '' });
+  };
+
+  const handleSubmitReturnHousehold = async (e) => {
+    e.preventDefault();
+    const trimmed = returnModal.reason.trim();
+    if (trimmed.length < 3) {
+      setReturnModal(prev => ({ ...prev, error: 'Return reason must be at least 3 characters.' }));
+      return;
+    }
+    try {
+      setMsg('');
+      setErrorMsg('');
+      const res = await api.post(`/beneficiaries/${returnModal.beneficiaryId}/return`, { reason: trimmed });
+      if (res.data.success) {
+        setMsg('Household returned to Kebele Officer.');
+        setReturnModal({ open: false, beneficiaryId: null, reason: '', error: '' });
+        fetchData();
+      }
+    } catch (err) {
+      setReturnModal(prev => ({ ...prev, error: extractApiErrorMessage(err, 'Failed to return household') }));
     }
   };
 
@@ -168,27 +257,34 @@ export const WoredaOfficerPage = () => {
       return;
     }
 
-    if (distForm.role === 'kebele_officer' && !distForm.locationId) {
-      setModalError('Please select a target Kebele for the Kebele Officer.');
+    const needsKebele = distForm.role === 'kebele_officer' || distForm.role === 'kebele_distributer';
+    if (needsKebele && !distForm.locationId) {
+      setModalError('Please select a target Kebele.');
       return;
     }
 
     try {
+      const apiRole = distForm.role === 'kebele_distributer' ? 'distributer' : (distForm.role || 'distributer');
       const payload = {
         fullName: distForm.fullName.trim(),
         username: cleanUsername,
         password: distForm.password,
         phone: distForm.phone.trim() || undefined,
-        role: distForm.role || 'distributer',
+        role: apiRole,
         mustChangePassword: false
       };
-      if (distForm.role === 'kebele_officer') {
+      if (needsKebele) {
         payload.locationId = distForm.locationId;
       }
 
       const res = await api.post('/users', payload);
       if (res.data.success) {
-        const roleLabel = distForm.role === 'kebele_officer' ? 'Kebele Officer' : 'Woreda Distributer';
+        const roleLabel =
+          distForm.role === 'kebele_officer'
+            ? 'Kebele Officer'
+            : distForm.role === 'kebele_distributer'
+              ? 'Kebele Distributer'
+              : 'Woreda Distributer';
         setMsg(`${roleLabel} '${res.data.data.fullName}' (${res.data.data.username}) created successfully.`);
         setShowDistModal(false);
         setDistForm({ role: 'distributer', locationId: '', fullName: '', username: '', password: '', phone: '' });
@@ -197,6 +293,114 @@ export const WoredaOfficerPage = () => {
       }
     } catch (err) {
       setModalError(extractApiErrorMessage(err, 'Failed to create user'));
+    }
+  };
+
+  const woredaDistributers = users.filter(
+    u =>
+      ['distributer', 'STOREKEEPER', 'store_manager'].includes(u.role) &&
+      u.status === 'active' &&
+      (u.locationId?._id || u.locationId)?.toString() === woredaId?.toString()
+  );
+
+  const getWoredaStockForGood = (gid) => {
+    const now = new Date();
+    return woredaInventory
+      .filter(b => (b.goodsId?._id || b.goodsId)?.toString() === gid?.toString() && new Date(b.expiryDate) > now)
+      .reduce((sum, b) => sum + (b.quantity || 0), 0);
+  };
+
+  const openIssueLetterModal = (alloc) => {
+    setIssueLetterModal({
+      open: true,
+      allocation: alloc,
+      assignedDistributerId: woredaDistributers[0]?._id || '',
+      letterNote: '',
+      error: ''
+    });
+  };
+
+  const handleIssueLetter = async (e) => {
+    e.preventDefault();
+    if (!issueLetterModal.allocation || !issueLetterModal.assignedDistributerId) {
+      setIssueLetterModal(prev => ({ ...prev, error: 'Please select a registered Woreda Distributer.' }));
+      return;
+    }
+    try {
+      setMsg('');
+      const res = await api.post(`/allocations/${issueLetterModal.allocation._id}/issue-letter`, {
+        assignedDistributerId: issueLetterModal.assignedDistributerId,
+        letterNote: issueLetterModal.letterNote.trim()
+      });
+      if (res.data.success) {
+        setMsg(res.data.message);
+        setIssueLetterModal({ open: false, allocation: null, assignedDistributerId: '', letterNote: '', error: '' });
+        setSelectedLetter(res.data.data);
+        fetchData();
+      }
+    } catch (err) {
+      setIssueLetterModal(prev => ({ ...prev, error: extractApiErrorMessage(err, 'Failed to issue collection letter') }));
+    }
+  };
+
+  const getZoneRuleForGood = (gid) => {
+    const g = goods.find(item => item._id === gid);
+    const rule = quotaRules.find(r => (r.goodsId?._id || r.goodsId) === gid);
+    return {
+      unitPrice: String(g?.priceCeiling ?? 0),
+      quotaPerPerson: String(rule?.quantityPerPerson ?? g?.defaultQuotaPerPerson ?? 2),
+      minPerHousehold: String(rule?.minPerHousehold ?? g?.defaultMinPerHousehold ?? 0),
+      maxPerHousehold: String(rule?.maxPerHousehold ?? g?.defaultMaxPerHousehold ?? 10)
+    };
+  };
+
+  const openKebeleAllocModal = () => {
+    setModalError('');
+    const gid = goods[0]?._id || '';
+    const zoneRule = getZoneRuleForGood(gid);
+    const initQ = {};
+    kebeles.forEach(k => {
+      const existing = (allocationsData.outgoing || []).find(
+        a =>
+          a.periodKey === allocationsData.currentPeriodKey &&
+          (a.toLocationId?._id || a.toLocationId) === k._id &&
+          (a.goodsId?._id || a.goodsId) === gid
+      );
+      initQ[k._id] = existing ? String(existing.allocatedQuantity) : '';
+    });
+    setKebeleAllocForm({
+      goodsId: gid,
+      ...zoneRule,
+      note: '',
+      quantities: initQ
+    });
+    setShowKebeleAllocModal(true);
+  };
+
+  const handlePublishKebeleAllocations = async (e) => {
+    e.preventDefault();
+    setMsg('');
+    setModalError('');
+    const entries = Object.entries(kebeleAllocForm.quantities)
+      .filter(([, qty]) => Number(qty) > 0)
+      .map(([toLocationId, qty]) => ({ toLocationId, allocatedQuantity: Number(qty) }));
+    if (!kebeleAllocForm.goodsId || entries.length === 0) {
+      setModalError('Select a commodity and enter a positive quantity for at least one Kebele.');
+      return;
+    }
+    try {
+      const res = await api.post('/allocations/publish', {
+        goodsId: kebeleAllocForm.goodsId,
+        note: kebeleAllocForm.note.trim(),
+        allocations: entries
+      });
+      if (res.data.success) {
+        setMsg(res.data.message);
+        setShowKebeleAllocModal(false);
+        fetchData();
+      }
+    } catch (err) {
+      setModalError(extractApiErrorMessage(err, 'Failed to allocate to Kebeles'));
     }
   };
 
@@ -249,9 +453,26 @@ export const WoredaOfficerPage = () => {
         </div>
       )}
 
+      {allocationsData.incoming?.some(a => a.status === 'allocated') && (
+        <div className="alert-banner alert-info" style={{ marginBottom: '1rem', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem', background: '#eff6ff', borderColor: '#bfdbfe', color: '#1e40af' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+            <FileText size={16} />
+            <span>
+              <strong>{allocationsData.incoming.filter(a => a.status === 'allocated').length}</strong> monthly Zone allocation(s) ready! Issue a Collection Letter to your Woreda Distributer so they can collect from the Zone Distributer.
+            </span>
+          </div>
+          <button type="button" className="btn btn-primary btn-sm" onClick={() => setActiveTab('allocations')}>
+            Issue Collection Letter &rarr;
+          </button>
+        </div>
+      )}
+
       <div className="tabs" style={{ marginBottom: '1rem' }}>
         <button className={`tab-btn ${activeTab === 'verify' ? 'active' : ''}`} onClick={() => setActiveTab('verify')}>
           <ShieldCheck size={15} /> Verify Households ({pendingHouseholds.length})
+        </button>
+        <button className={`tab-btn ${activeTab === 'allocations' ? 'active' : ''}`} onClick={() => setActiveTab('allocations')}>
+          <FileText size={15} /> Monthly Allocations &amp; Letters ({allocationsData.incoming?.length || 0})
         </button>
         <button className={`tab-btn ${activeTab === 'kebeles' ? 'active' : ''}`} onClick={() => setActiveTab('kebeles')}>
           <MapPin size={15} /> Kebeles ({kebeles.length})
@@ -263,41 +484,190 @@ export const WoredaOfficerPage = () => {
 
       {loading ? (
         <div className="card" style={{ textAlign: 'center', padding: '2rem' }}>Loading Woreda workstation...</div>
+      ) : activeTab === 'allocations' ? (
+        <div style={{ display: 'grid', gap: '1.25rem' }}>
+          <div className="card">
+            <h3 style={{ marginBottom: '0.5rem' }}>1. Monthly Goods Allocated to Your Woreda by Zone Officer</h3>
+            <p style={{ fontSize: '0.83rem', color: 'var(--text-muted)', marginBottom: '0.85rem' }}>
+              Issue a one-time official Collection Letter to a valid Woreda Distributer to collect your monthly allocation from the Zone Distributer.
+            </p>
+            <table>
+              <thead>
+                <tr>
+                  <th>Period</th>
+                  <th>Commodity</th>
+                  <th>Allocated Qty</th>
+                  <th>Price / Family Quota</th>
+                  <th>Authorized Distributer</th>
+                  <th>Status</th>
+                  <th>Collection Letter</th>
+                </tr>
+              </thead>
+              <tbody>
+                {(allocationsData.incoming || []).length === 0 ? (
+                  <tr><td colSpan="7" style={{ textAlign: 'center', color: 'var(--text-muted)' }}>No monthly Zone allocations published for your Woreda yet.</td></tr>
+                ) : (
+                  (allocationsData.incoming || []).map(a => (
+                    <tr key={a._id}>
+                      <td><code>{a.periodKey}</code></td>
+                      <td><strong>{a.goodsId?.name}</strong></td>
+                      <td><strong>{a.allocatedQuantity}</strong> {a.goodsId?.unit}</td>
+                      <td style={{ fontSize: '0.8rem' }}>{a.unitPrice} ETB • {a.quotaPerPerson}/person (max {a.maxPerHousehold})</td>
+                      <td>{a.assignedDistributerId?.fullName || '—'}</td>
+                      <td><span className="badge badge-info">{a.status.replace(/_/g, ' ')}</span></td>
+                      <td>
+                        {a.status === 'allocated' ? (
+                          <button type="button" className="btn btn-primary btn-sm" onClick={() => openIssueLetterModal(a)}>
+                            <FileText size={13} /> Issue Letter
+                          </button>
+                        ) : (
+                          <button type="button" className="btn btn-success btn-sm" onClick={() => setSelectedLetter(a)}>
+                            <FileText size={13} /> Print {a.letterNo}
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+
+          <div className="card">
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem', flexWrap: 'wrap', gap: '0.5rem' }}>
+              <div>
+                <h3>2. Allocate Woreda Stock to Kebeles</h3>
+                <p style={{ fontSize: '0.83rem', color: 'var(--text-muted)', margin: 0 }}>
+                  Kebele Officers will see their monthly allocation and issue Collection Letters to Kebele Distributers.
+                </p>
+              </div>
+              <button type="button" className="btn btn-primary btn-sm" onClick={openKebeleAllocModal}>
+                <Package size={14} /> Allocate to Kebeles
+              </button>
+            </div>
+            <table>
+              <thead>
+                <tr>
+                  <th>Period</th>
+                  <th>Kebele</th>
+                  <th>Commodity</th>
+                  <th>Allocated</th>
+                  <th>Letter No</th>
+                  <th>Kebele Distributer</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                {(allocationsData.outgoing || []).length === 0 ? (
+                  <tr><td colSpan="7" style={{ textAlign: 'center', color: 'var(--text-muted)' }}>No Kebele allocations published yet.</td></tr>
+                ) : (
+                  (allocationsData.outgoing || []).map(a => (
+                    <tr key={a._id}>
+                      <td><code>{a.periodKey}</code></td>
+                      <td><strong>{a.toLocationId?.name}</strong></td>
+                      <td>{a.goodsId?.name}</td>
+                      <td><strong>{a.allocatedQuantity}</strong> {a.goodsId?.unit}</td>
+                      <td>
+                        {a.letterNo ? (
+                          <button type="button" className="btn btn-secondary btn-sm" onClick={() => setSelectedLetter(a)}>
+                            <FileText size={13} /> {a.letterNo}
+                          </button>
+                        ) : 'Pending'}
+                      </td>
+                      <td>{a.assignedDistributerId?.fullName || '—'}</td>
+                      <td><span className="badge badge-info">{a.status.replace(/_/g, ' ')}</span></td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
       ) : activeTab === 'verify' ? (
-        <div className="table-container">
-          <table>
-            <thead>
-              <tr>
-                <th>Ration ID</th>
-                <th>Household Head</th>
-                <th>Fayda / Kebele ID</th>
-                <th>Kebele</th>
-                <th>Family Size</th>
-                <th>Actions (W3 Step 2)</th>
-              </tr>
-            </thead>
-            <tbody>
-              {pendingHouseholds.length === 0 ? (
-                <tr><td colSpan="6" style={{ textAlign: 'center', color: 'var(--text-muted)' }}>No households awaiting Woreda verification.</td></tr>
-              ) : (
-                pendingHouseholds.map(b => (
-                  <tr key={b._id}>
-                    <td><code>{b.rationCardId}</code></td>
-                    <td><strong>{b.headName}</strong></td>
-                    <td><code>{b.faydaId || b.idNumber}</code></td>
-                    <td>{b.kebeleId?.name}</td>
-                    <td>{b.familySize}</td>
-                    <td>
-                      <div style={{ display: 'flex', gap: '0.4rem' }}>
-                        <button className="btn btn-success btn-sm" onClick={() => handleVerifyHousehold(b._id)}>Verify</button>
-                        <button className="btn btn-secondary btn-sm" onClick={() => handleReturnHousehold(b._id)}>Return with Reason</button>
-                      </div>
-                    </td>
-                  </tr>
-                ))
+        <div className="card">
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap', marginBottom: '1rem' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
+              <select
+                className="form-control"
+                style={{ width: 'auto', minWidth: '200px' }}
+                value={verifyKebeleFilter}
+                onChange={(e) => setVerifyKebeleFilter(e.target.value)}
+              >
+                <option value="">All Kebeles ({pendingHouseholds.length} pending)</option>
+                {kebeles.map(k => (
+                  <option key={k._id} value={k._id}>{k.name}</option>
+                ))}
+              </select>
+              {selectedVerifyIds.length > 0 && (
+                <span style={{ fontSize: '0.85rem', color: 'var(--primary)', fontWeight: 600 }}>
+                  {selectedVerifyIds.length} selected
+                </span>
               )}
-            </tbody>
-          </table>
+            </div>
+
+            <button
+              type="button"
+              className="btn btn-success btn-sm"
+              disabled={selectedVerifyIds.length === 0 || bulkVerifying}
+              onClick={handleBulkVerify}
+            >
+              <ShieldCheck size={15} />
+              {bulkVerifying ? 'Verifying...' : `Verify Selected (${selectedVerifyIds.length})`}
+            </button>
+          </div>
+
+          <div className="table-container">
+            <table>
+              <thead>
+                <tr>
+                  <th style={{ width: '40px' }}>
+                    <input
+                      type="checkbox"
+                      aria-label="Select all visible pending households"
+                      checked={allVisibleSelected}
+                      disabled={filteredPendingHouseholds.length === 0}
+                      onChange={toggleSelectAllVisible}
+                    />
+                  </th>
+                  <th>Ration ID</th>
+                  <th>Household Head</th>
+                  <th>Fayda / Kebele ID</th>
+                  <th>Kebele</th>
+                  <th>Family Size</th>
+                  <th>Actions (W3 Step 2)</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filteredPendingHouseholds.length === 0 ? (
+                  <tr><td colSpan="7" style={{ textAlign: 'center', color: 'var(--text-muted)' }}>No households awaiting Woreda verification.</td></tr>
+                ) : (
+                  filteredPendingHouseholds.map(b => (
+                    <tr key={b._id}>
+                      <td>
+                        <input
+                          type="checkbox"
+                          aria-label={`Select ${b.headName}`}
+                          checked={selectedVerifyIds.includes(b._id)}
+                          onChange={() => toggleSelectOne(b._id)}
+                        />
+                      </td>
+                      <td><code>{b.rationCardId}</code></td>
+                      <td><strong>{b.headName}</strong></td>
+                      <td><code>{b.faydaId || b.idNumber}</code></td>
+                      <td>{b.kebeleId?.name}</td>
+                      <td>{b.familySize}</td>
+                      <td>
+                        <div style={{ display: 'flex', gap: '0.4rem' }}>
+                          <button className="btn btn-success btn-sm" onClick={() => handleVerifyHousehold(b._id)}>Verify</button>
+                          <button className="btn btn-secondary btn-sm" onClick={() => handleReturnHousehold(b._id)}>Return with Reason</button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
         </div>
       ) : activeTab === 'kebeles' ? (
         <div className="card">
@@ -339,6 +709,16 @@ export const WoredaOfficerPage = () => {
                 <UserPlus size={15} /> Add Kebele Officer
               </button>
               <button
+                className="btn btn-secondary btn-sm"
+                onClick={() => {
+                  setModalError('');
+                  setDistForm({ role: 'kebele_distributer', locationId: kebeles[0]?._id || '', fullName: '', username: '', password: '', phone: '' });
+                  setShowDistModal(true);
+                }}
+              >
+                <UserPlus size={15} /> Add Kebele Distributer
+              </button>
+              <button
                 className="btn btn-primary btn-sm"
                 onClick={() => {
                   setModalError('');
@@ -371,6 +751,52 @@ export const WoredaOfficerPage = () => {
               ))}
             </tbody>
           </table>
+        </div>
+      )}
+
+      {returnModal.open && (
+        <div className="modal-overlay">
+          <div className="modal-card" style={{ maxWidth: '460px' }}>
+            <div className="modal-header">
+              <h3>Return Household to Kebele Officer</h3>
+              <button
+                className="btn btn-secondary btn-sm"
+                onClick={() => setReturnModal({ open: false, beneficiaryId: null, reason: '', error: '' })}
+              >
+                <X size={16} />
+              </button>
+            </div>
+            {returnModal.error && (
+              <div className="alert-banner alert-danger" style={{ marginBottom: '1rem' }}>
+                <AlertTriangle size={16} /> <span>{returnModal.error}</span>
+              </div>
+            )}
+            <form onSubmit={handleSubmitReturnHousehold}>
+              <div className="form-group">
+                <label>Mandatory Return Reason</label>
+                <textarea
+                  className="form-control"
+                  rows={3}
+                  required
+                  value={returnModal.reason}
+                  onChange={e => setReturnModal(prev => ({ ...prev, reason: e.target.value }))}
+                  placeholder="Specify what the Kebele Officer needs to correct..."
+                />
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '1rem' }}>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => setReturnModal({ open: false, beneficiaryId: null, reason: '', error: '' })}
+                >
+                  Cancel
+                </button>
+                <button type="submit" className="btn btn-danger">
+                  Return Household
+                </button>
+              </div>
+            </form>
+          </div>
         </div>
       )}
 
@@ -410,7 +836,13 @@ export const WoredaOfficerPage = () => {
         <div className="modal-overlay">
           <div className="modal-card" style={{ maxWidth: '460px' }}>
             <div className="modal-header">
-              <h3>{distForm.role === 'kebele_officer' ? 'Add Kebele Officer' : 'Add Woreda Distributer'}</h3>
+              <h3>
+                {distForm.role === 'kebele_officer'
+                  ? 'Add Kebele Officer'
+                  : distForm.role === 'kebele_distributer'
+                    ? 'Add Kebele Distributer'
+                    : 'Add Woreda Distributer'}
+              </h3>
               <button className="btn btn-secondary btn-sm" onClick={() => { setModalError(''); setShowDistModal(false); }}><X size={16} /></button>
             </div>
             {modalError && (
@@ -419,7 +851,7 @@ export const WoredaOfficerPage = () => {
               </div>
             )}
             <form onSubmit={handleCreateWoredaDistributer}>
-              {distForm.role === 'kebele_officer' && (
+              {(distForm.role === 'kebele_officer' || distForm.role === 'kebele_distributer') && (
                 <div className="form-group">
                   <label>Target Kebele</label>
                   <select className="form-control" required value={distForm.locationId} onChange={e => setDistForm({ ...distForm, locationId: e.target.value })}>
@@ -438,12 +870,115 @@ export const WoredaOfficerPage = () => {
               </div>
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '1rem' }}>
                 <button type="button" className="btn btn-secondary" onClick={() => { setModalError(''); setShowDistModal(false); }}>Cancel</button>
-                <button type="submit" className="btn btn-primary">{distForm.role === 'kebele_officer' ? 'Create Kebele Officer' : 'Create Woreda Distributer'}</button>
+                <button type="submit" className="btn btn-primary">
+                  {distForm.role === 'kebele_officer'
+                    ? 'Create Kebele Officer'
+                    : distForm.role === 'kebele_distributer'
+                      ? 'Create Kebele Distributer'
+                      : 'Create Woreda Distributer'}
+                </button>
               </div>
             </form>
           </div>
         </div>
       )}
+
+      {issueLetterModal.open && issueLetterModal.allocation && (
+        <div className="modal-overlay">
+          <div className="modal-card" style={{ maxWidth: '480px' }}>
+            <div className="modal-header">
+              <h3>Issue Collection Letter</h3>
+              <button type="button" className="btn btn-secondary btn-sm" onClick={() => setIssueLetterModal({ open: false, allocation: null, assignedDistributerId: '', letterNote: '', error: '' })}><X size={16} /></button>
+            </div>
+            {issueLetterModal.error && <div className="alert-banner alert-danger" style={{ marginBottom: '1rem' }}>{issueLetterModal.error}</div>}
+            <form onSubmit={handleIssueLetter}>
+              <div style={{ padding: '0.75rem', background: '#f8fafc', borderRadius: '8px', marginBottom: '0.85rem', fontSize: '0.85rem' }}>
+                <div><strong>Commodity:</strong> {issueLetterModal.allocation.goodsId?.name} ({issueLetterModal.allocation.allocatedQuantity} {issueLetterModal.allocation.goodsId?.unit})</div>
+                <div><strong>Period:</strong> {issueLetterModal.allocation.periodKey} • <strong>Price:</strong> {issueLetterModal.allocation.unitPrice} ETB</div>
+              </div>
+              <div className="form-group">
+                <label>Select Valid Woreda Distributer *</label>
+                <select className="form-control" required value={issueLetterModal.assignedDistributerId} onChange={e => setIssueLetterModal(prev => ({ ...prev, assignedDistributerId: e.target.value }))}>
+                  <option value="">Select Woreda Distributer...</option>
+                  {woredaDistributers.map(d => (
+                    <option key={d._id} value={d._id}>{d.fullName} ({d.username})</option>
+                  ))}
+                </select>
+                {woredaDistributers.length === 0 && (
+                  <small style={{ color: 'var(--danger)' }}>No active Woreda Distributer registered yet. Add one in the Staff tab first.</small>
+                )}
+              </div>
+              <div className="form-group">
+                <label>Letter Note (Optional)</label>
+                <input className="form-control" value={issueLetterModal.letterNote} onChange={e => setIssueLetterModal(prev => ({ ...prev, letterNote: e.target.value }))} placeholder="Authorize collection from Zone store..." />
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem' }}>
+                <button type="button" className="btn btn-secondary" onClick={() => setIssueLetterModal({ open: false, allocation: null, assignedDistributerId: '', letterNote: '', error: '' })}>Cancel</button>
+                <button type="submit" className="btn btn-primary" disabled={woredaDistributers.length === 0}>Issue One-Time Letter</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {showKebeleAllocModal && (
+        <div className="modal-overlay">
+          <div className="modal-card" style={{ maxWidth: '600px' }}>
+            <div className="modal-header">
+              <h3>Allocate Woreda Stock to Kebeles</h3>
+              <button type="button" className="btn btn-secondary btn-sm" onClick={() => setShowKebeleAllocModal(false)}><X size={16} /></button>
+            </div>
+            {modalError && <div className="alert-banner alert-danger" style={{ marginBottom: '1rem' }}>{modalError}</div>}
+            <form onSubmit={handlePublishKebeleAllocations}>
+              <div className="form-group">
+                <label>Commodity (Woreda Available: {getWoredaStockForGood(kebeleAllocForm.goodsId)})</label>
+                <select className="form-control" required value={kebeleAllocForm.goodsId} onChange={e => {
+                  const gid = e.target.value;
+                  const zoneRule = getZoneRuleForGood(gid);
+                  setKebeleAllocForm(prev => ({
+                    ...prev,
+                    goodsId: gid,
+                    ...zoneRule
+                  }));
+                }}>
+                  <option value="">Select Commodity...</option>
+                  {goods.map(g => <option key={g._id} value={g._id}>{g.name} ({g.unit}) — Avail: {getWoredaStockForGood(g._id)}</option>)}
+                </select>
+              </div>
+              <div style={{ padding: '0.55rem 0.75rem', background: '#f1f5f9', borderRadius: '6px', marginBottom: '0.75rem', fontSize: '0.8rem', color: '#334155', border: '1px solid #cbd5e1' }}>
+                <strong>Zone-Configured Rules (Read-Only):</strong>{' '}
+                Price: <strong>{kebeleAllocForm.unitPrice} ETB</strong> •{' '}
+                Per Person: <strong>{kebeleAllocForm.quotaPerPerson}</strong> •{' '}
+                Min Household: <strong>{kebeleAllocForm.minPerHousehold}</strong> •{' '}
+                Max Household: <strong>{kebeleAllocForm.maxPerHousehold}</strong>
+              </div>
+              <div style={{ maxHeight: '210px', overflowY: 'auto', border: '1px solid #e2e8f0', borderRadius: '8px', padding: '0.5rem', marginBottom: '0.75rem' }}>
+                {kebeles.map(k => (
+                  <div key={k._id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.35rem 0.25rem', borderBottom: '1px solid #f1f5f9' }}>
+                    <span><strong>{k.name}</strong> <code style={{ fontSize: '0.75rem' }}>{k.code}</code></span>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      className="form-control"
+                      style={{ width: '120px' }}
+                      placeholder="Qty"
+                      value={kebeleAllocForm.quantities[k._id] ?? ''}
+                      onChange={e => setKebeleAllocForm(prev => ({ ...prev, quantities: { ...prev.quantities, [k._id]: e.target.value } }))}
+                    />
+                  </div>
+                ))}
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem' }}>
+                <button type="button" className="btn btn-secondary" onClick={() => setShowKebeleAllocModal(false)}>Cancel</button>
+                <button type="submit" className="btn btn-primary">Publish Kebele Allocations</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      <CollectionLetterModal allocation={selectedLetter} onClose={() => setSelectedLetter(null)} />
     </div>
   );
 };

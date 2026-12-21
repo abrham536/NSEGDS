@@ -138,7 +138,7 @@ export const AdminNavbar = ({ onToggleSidebar = () => {} }) => {
                 </button>
 
                 <button
-                  onClick={logout}
+                  onClick={() => logout()}
                   className="btn btn-secondary btn-sm"
                   title="Sign Out"
                   aria-label="Sign Out"

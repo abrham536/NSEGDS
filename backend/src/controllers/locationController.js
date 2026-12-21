@@ -310,7 +310,8 @@ const createWoredaWithOfficer = async (req, res) => {
       adminType = 'RURAL_WOREDA',
       population = 0,
       householdCount = 0,
-      officer
+      officer,
+      distributer
     } = req.body;
 
     if (!name || !code || !officer) {
@@ -338,6 +339,25 @@ const createWoredaWithOfficer = async (req, res) => {
     const validation = validatePassword(password, cleanUsername);
     if (!validation.isValid) {
       return errorResponse(res, validation.message, 400);
+    }
+
+    let cleanDistUsername = null;
+    if (distributer) {
+      if (!distributer.fullName || !distributer.username || !distributer.password) {
+        return errorResponse(res, 'Woreda Distributer full name, username, and password are required', 400);
+      }
+      cleanDistUsername = distributer.username.toLowerCase().trim();
+      if (cleanDistUsername === cleanUsername) {
+        return errorResponse(res, 'Woreda Officer and Woreda Distributer must have different usernames', 400);
+      }
+      const existingDist = await User.findOne({ username: cleanDistUsername });
+      if (existingDist) {
+        return errorResponse(res, `Distributer username '${cleanDistUsername}' is already taken`, 409);
+      }
+      const distValidation = validatePassword(distributer.password, cleanDistUsername);
+      if (!distValidation.isValid) {
+        return errorResponse(res, distValidation.message, 400);
+      }
     }
 
     let zoneId = null;
@@ -384,10 +404,31 @@ const createWoredaWithOfficer = async (req, res) => {
       status: 'active'
     });
 
+    let distributerObj = null;
+    if (distributer && cleanDistUsername) {
+      const distPasswordHash = await User.hashPassword(distributer.password);
+      const newDist = await User.create({
+        fullName: distributer.fullName.trim(),
+        username: cleanDistUsername,
+        email: distributer.email ? distributer.email.trim() : '',
+        phone: distributer.phone ? distributer.phone.trim() : '',
+        passwordHash: distPasswordHash,
+        role: 'distributer',
+        locationId: woreda._id,
+        language: 'am',
+        mustChangePassword: false,
+        createdBy: req.user ? req.user._id : null,
+        status: 'active'
+      });
+      distributerObj = newDist.toObject();
+      delete distributerObj.passwordHash;
+    }
+
     await logAudit(req, 'PROVISION_WOREDA_OFFICER', 'Location', woreda._id, {
       woredaCode: woreda.code,
       woredaName: woreda.name,
-      officerUsername: newOfficer.username
+      officerUsername: newOfficer.username,
+      ...(distributerObj ? { distributerUsername: distributerObj.username } : {})
     });
 
     const officerObj = newOfficer.toObject();
@@ -395,8 +436,10 @@ const createWoredaWithOfficer = async (req, res) => {
 
     return successResponse(
       res,
-      { woreda, officer: officerObj },
-      `Woreda '${woreda.name}' (${woreda.code}) and Woreda Officer '${newOfficer.username}' provisioned successfully!`,
+      { woreda, officer: officerObj, ...(distributerObj ? { distributer: distributerObj } : {}) },
+      distributerObj
+        ? `Woreda '${woreda.name}' (${woreda.code}), Woreda Officer '${newOfficer.username}', and Woreda Distributer '${distributerObj.username}' provisioned successfully!`
+        : `Woreda '${woreda.name}' (${woreda.code}) and Woreda Officer '${newOfficer.username}' provisioned successfully!`,
       201
     );
   } catch (err) {
@@ -418,7 +461,8 @@ const createKebeleWithOfficer = async (req, res) => {
       population = 0,
       householdCount = 0,
       gots,
-      officer
+      officer,
+      distributer
     } = req.body;
 
     if (!name || !code || !officer) {
@@ -458,6 +502,25 @@ const createKebeleWithOfficer = async (req, res) => {
       return errorResponse(res, validation.message, 400);
     }
 
+    let cleanDistUsername = null;
+    if (distributer) {
+      if (!distributer.fullName || !distributer.username || !distributer.password) {
+        return errorResponse(res, 'Kebele Distributer full name, username, and password are required', 400);
+      }
+      cleanDistUsername = distributer.username.toLowerCase().trim();
+      if (cleanDistUsername === cleanUsername) {
+        return errorResponse(res, 'Kebele Officer and Kebele Distributer must have different usernames', 400);
+      }
+      const existingDist = await User.findOne({ username: cleanDistUsername });
+      if (existingDist) {
+        return errorResponse(res, `Distributer username '${cleanDistUsername}' is already taken`, 409);
+      }
+      const distValidation = validatePassword(distributer.password, cleanDistUsername);
+      if (!distValidation.isValid) {
+        return errorResponse(res, distValidation.message, 400);
+      }
+    }
+
     const defaultGots = [
       'Got 01 (መሀል ሰፈር)',
       'Got 02 (አባይ ማዶ)',
@@ -494,11 +557,32 @@ const createKebeleWithOfficer = async (req, res) => {
       status: 'active'
     });
 
+    let distributerObj = null;
+    if (distributer && cleanDistUsername) {
+      const distPasswordHash = await User.hashPassword(distributer.password);
+      const newDist = await User.create({
+        fullName: distributer.fullName.trim(),
+        username: cleanDistUsername,
+        email: distributer.email ? distributer.email.trim() : '',
+        phone: distributer.phone ? distributer.phone.trim() : '',
+        passwordHash: distPasswordHash,
+        role: 'distributer',
+        locationId: kebele._id,
+        language: 'am',
+        mustChangePassword: false,
+        createdBy: req.user._id,
+        status: 'active'
+      });
+      distributerObj = newDist.toObject();
+      delete distributerObj.passwordHash;
+    }
+
     await logAudit(req, 'PROVISION_KEBELE_OFFICER', 'Location', kebele._id, {
       kebeleCode: kebele.code,
       kebeleName: kebele.name,
       woredaCode: woreda.code,
-      officerUsername: newOfficer.username
+      officerUsername: newOfficer.username,
+      ...(distributerObj ? { distributerUsername: distributerObj.username } : {})
     });
 
     const officerObj = newOfficer.toObject();
@@ -506,8 +590,10 @@ const createKebeleWithOfficer = async (req, res) => {
 
     return successResponse(
       res,
-      { kebele, officer: officerObj },
-      `Kebele '${kebele.name}' (${kebele.code}) and Officer '${newOfficer.username}' created successfully!`,
+      { kebele, officer: officerObj, ...(distributerObj ? { distributer: distributerObj } : {}) },
+      distributerObj
+        ? `Kebele '${kebele.name}' (${kebele.code}), Officer '${newOfficer.username}', and Distributer '${distributerObj.username}' created successfully!`
+        : `Kebele '${kebele.name}' (${kebele.code}) and Officer '${newOfficer.username}' created successfully!`,
       201
     );
   } catch (err) {

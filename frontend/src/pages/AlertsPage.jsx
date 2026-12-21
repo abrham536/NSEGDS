@@ -120,14 +120,14 @@ export const AlertsPage = () => {
           value={filterType}
           onChange={(e) => setFilterType(e.target.value)}
         >
-          <option value="">All Alert Categories</option>
-          <option value="low_stock">Low Stock Threshold</option>
-          <option value="expiring">Expiring Batches (30 Days)</option>
-          <option value="transfer_overdue">Overdue Transfers (&gt;3 Days)</option>
-          <option value="order_shortage">Supply Order Shortages</option>
-          <option value="stock_count_variance">Physical Count Variance (&gt;5%)</option>
-          <option value="proxy_collector_warning">Proxy Collector Warning (&gt;3 Households)</option>
-          <option value="quota_blocked">Quota Over-Limit Blocked</option>
+          <option value="">{t('alerts.allCategories', 'All Alert Categories')}</option>
+          <option value="low_stock">{t('alerts.lowStock', 'Low Stock Threshold')}</option>
+          <option value="expiring">{t('alerts.expiring', 'Expiring Batches (30 Days)')}</option>
+          <option value="transfer_overdue">{t('alerts.transferOverdue', 'Overdue Transfers (>3 Days)')}</option>
+          <option value="order_shortage">{t('alerts.orderShortage', 'Supply Order Shortages')}</option>
+          <option value="stock_count_variance">{t('alerts.stockCountVariance', 'Physical Count Variance (>5%)')}</option>
+          <option value="proxy_collector_warning">{t('alerts.proxyWarning', 'Proxy Collector Warning (>3 Households)')}</option>
+          <option value="quota_blocked">{t('alerts.quotaBlocked', 'Quota Over-Limit Blocked')}</option>
         </select>
 
         <label style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.85rem', cursor: 'pointer' }}>
@@ -136,7 +136,7 @@ export const AlertsPage = () => {
             checked={showDismissed}
             onChange={(e) => setShowDismissed(e.target.checked)}
           />
-          Show Dismissed Alerts
+          {t('alerts.showDismissed', 'Show Dismissed Alerts')}
         </label>
       </div>
 
@@ -146,21 +146,21 @@ export const AlertsPage = () => {
           <thead>
             <tr>
               <th style={{ width: '50px' }}></th>
-              <th>Category</th>
-              <th>Office</th>
-              <th>Description / Details</th>
-              <th>Date</th>
-              <th>Action</th>
+              <th>{t('alerts.category', 'Category')}</th>
+              <th>{t('alerts.office', 'Office')}</th>
+              <th>{t('alerts.description', 'Description / Details')}</th>
+              <th>{t('alerts.date', 'Date')}</th>
+              <th>{t('alerts.action', 'Action')}</th>
             </tr>
           </thead>
           <tbody>
             {loading ? (
-              <tr><td colSpan="6" style={{ textAlign: 'center', padding: '2rem' }}>Loading alerts...</td></tr>
+              <tr><td colSpan="6" style={{ textAlign: 'center', padding: '2rem' }}>{t('alerts.loading', 'Loading alerts...')}</td></tr>
             ) : alerts.length === 0 ? (
               <tr>
                 <td colSpan="6" style={{ textAlign: 'center', padding: '2.5rem', color: 'var(--text-muted)' }}>
                   <CheckCircle size={32} color="var(--success)" style={{ margin: '0 auto 0.5rem', display: 'block' }} />
-                  No active warnings! All stocks, transfers, and quotas are within healthy operational thresholds.
+                  {t('alerts.empty', 'No active warnings! All stocks, transfers, and quotas are within healthy operational thresholds.')}
                 </td>
               </tr>
             ) : (
@@ -181,7 +181,7 @@ export const AlertsPage = () => {
                         onClick={() => handleDismiss(a._id)}
                         className="btn btn-secondary btn-sm"
                       >
-                        Dismiss
+                        {t('alerts.dismiss', 'Dismiss')}
                       </button>
                     )}
                   </td>

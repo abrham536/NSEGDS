@@ -77,6 +77,7 @@ const login = async (req, res) => {
         role: user.role,
         language: user.language,
         location: user.locationId,
+        assignedGots: user.assignedGots || [],
         mustChangePassword: user.mustChangePassword || false
       }
     }, 'Login successful');

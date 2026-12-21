@@ -48,7 +48,7 @@ export const AuthProvider = ({ children }) => {
             }
           }
         } catch {
-          logout();
+          logout(false);
         }
       }
       setLoading(false);
@@ -74,10 +74,13 @@ export const AuthProvider = ({ children }) => {
     throw new Error(res.data.message || 'Login failed');
   };
 
-  const logout = () => {
+  const logout = (notifyServer = true) => {
+    const shouldNotify = notifyServer !== false;
     const activeToken = token || localStorage.getItem('token');
-    if (activeToken) {
-      api.post('/auth/logout').catch(() => {});
+    if (shouldNotify && activeToken) {
+      api
+        .post('/auth/logout', {}, { headers: { Authorization: `Bearer ${activeToken}` } })
+        .catch(() => {});
     }
     setUser(null);
     setToken(null);

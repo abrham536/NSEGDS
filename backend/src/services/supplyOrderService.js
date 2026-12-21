@@ -1,12 +1,19 @@
 const mongoose = require('mongoose');
 const SupplyOrder = require('../models/SupplyOrder');
+const MonthlyAllocation = require('../models/MonthlyAllocation');
 const Location = require('../models/Location');
 const Inventory = require('../models/Inventory');
 const Counter = require('../models/Counter');
 const User = require('../models/User');
+const Beneficiary = require('../models/Beneficiary');
+const QuotaRule = require('../models/QuotaRule');
+const QuotaBalance = require('../models/QuotaBalance');
+const Goods = require('../models/Goods');
 const inventoryService = require('./inventoryService');
 const { normalizeRole } = require('../middleware/auth');
 const { notifyUsers } = require('../utils/notify');
+const { getEthiopianPeriodKey } = require('../utils/ethiopianDate');
+const { computeAllowedQuota } = require('../utils/quotaHelper');
 
 const generateOrderNo = async (session = null) => {
   const year = new Date().getFullYear();
@@ -311,6 +318,7 @@ const dispatchSupplyOrder = async ({ orderId, items = null, userId }) => {
     }
 
     const senderLocation = await Location.findById(order.toLocationId).session(session);
+    const receiverLocation = await Location.findById(order.fromLocationId).session(session);
     const officeCode = (senderLocation?.code || senderLocation?.name || 'OFFICE')
       .toString()
       .toUpperCase()
@@ -328,18 +336,42 @@ const dispatchSupplyOrder = async ({ orderId, items = null, userId }) => {
     order.dispatchedAt = dispatchDate;
     await order.save({ session });
 
+    if (order.allocationId) {
+      await MonthlyAllocation.findByIdAndUpdate(
+        order.allocationId,
+        { status: 'dispatched' },
+        { session }
+      );
+    }
+
     await session.commitTransaction();
 
-    await notifyUsers({
-      userIds: [order.requestedBy],
-      locationId: order.fromLocationId,
-      roles: ['distributer', 'woreda_officer', 'kebele_officer'],
-      category: 'workflow',
-      type: 'order_dispatched',
-      refType: 'SupplyOrder',
-      refId: order._id,
-      message: `Supply order ${order.orderNo} (Transfer Note: ${transferNoteNumber}) has been dispatched via FEFO and is in transit to your store.`
-    });
+    const letterPart = order.collectionLetterNo ? ` (Letter: ${order.collectionLetterNo})` : '';
+    const senderName = senderLocation?.name || 'Parent office';
+    const receiverName = receiverLocation?.name || 'Receiving office';
+
+    await Promise.all([
+      notifyUsers({
+        userIds: [order.requestedBy, order.letterIssuedBy, order.assignedDistributerId].filter(Boolean),
+        locationId: order.fromLocationId,
+        roles: ['distributer', 'woreda_officer', 'kebele_officer'],
+        category: 'workflow',
+        type: 'order_dispatched',
+        refType: 'SupplyOrder',
+        refId: order._id,
+        message: `Supply order ${order.orderNo}${letterPart} (Transfer Note: ${transferNoteNumber}) was dispatched by ${senderName} and is in transit to ${receiverName}.`
+      }),
+      notifyUsers({
+        userIds: [order.decidedBy].filter(Boolean),
+        locationId: order.toLocationId,
+        roles: ['zone_officer', 'woreda_officer'],
+        category: 'workflow',
+        type: 'order_dispatched',
+        refType: 'SupplyOrder',
+        refId: order._id,
+        message: `${senderName} Distributer dispatched supply order ${order.orderNo}${letterPart} (Transfer Note: ${transferNoteNumber}) to ${receiverName}.`
+      })
+    ]);
 
     return order;
   } catch (err) {
@@ -447,17 +479,32 @@ const confirmReceipt = async ({
     order.shortageNote = remark;
 
     await order.save({ session });
+
+    if (order.allocationId) {
+      await MonthlyAllocation.findByIdAndUpdate(
+        order.allocationId,
+        { status: order.status },
+        { session }
+      );
+    }
+
     await session.commitTransaction();
 
-    // Notify Requester Officer and Approver Officer (Section 8)
+    const [senderLoc, receiverLoc] = await Promise.all([
+      Location.findById(order.toLocationId).select('name').lean(),
+      Location.findById(order.fromLocationId).select('name').lean()
+    ]);
+    const letterPart = order.collectionLetterNo ? ` (Letter: ${order.collectionLetterNo})` : '';
+
+    // Notify Officers at BOTH levels (and supplying Distributer)
     const notifyType = hasShortage ? 'order_shortage' : 'order_received';
     const notifyMsg = hasShortage
-      ? `Shortage reported on supply order ${order.orderNo} (${expectedTN}): ${remark}`
-      : `Supply order ${order.orderNo} (${expectedTN}) receipt confirmed in full.`;
+      ? `Shortage reported on supply order ${order.orderNo}${letterPart} (${expectedTN}) from ${senderLoc?.name || 'supplier'} to ${receiverLoc?.name || 'receiver'}: ${remark}`
+      : `Supply order ${order.orderNo}${letterPart} (${expectedTN}) from ${senderLoc?.name || 'supplier'} was accepted in full by ${receiverLoc?.name || 'receiver'}.`;
 
     await Promise.all([
       notifyUsers({
-        userIds: [order.requestedBy],
+        userIds: [order.requestedBy, order.letterIssuedBy].filter(Boolean),
         locationId: order.fromLocationId,
         roles: ['woreda_officer', 'kebele_officer'],
         category: hasShortage ? 'alert' : 'workflow',
@@ -467,9 +514,9 @@ const confirmReceipt = async ({
         message: notifyMsg
       }),
       notifyUsers({
-        userIds: [order.decidedBy],
+        userIds: [order.decidedBy, order.dispatchedBy].filter(Boolean),
         locationId: order.toLocationId,
-        roles: ['zone_officer', 'woreda_officer'],
+        roles: ['zone_officer', 'woreda_officer', 'distributer'],
         category: hasShortage ? 'alert' : 'workflow',
         type: notifyType,
         refType: 'SupplyOrder',
@@ -582,8 +629,322 @@ const acknowledgeShortage = async ({ orderId, shortage_status, shortage_reason, 
   return { order, previousStatus, originalOfficerInactive, originalDecidedBy };
 };
 
+/**
+ * Proportional fair-share allocator with largest-remainder rounding.
+ * Guarantees sum(allocated) <= pool and never exceeds each bucket's demand.
+ */
+const allocateFairShare = (pool, buckets) => {
+  const safePool = Math.max(0, Number(pool) || 0);
+  const totalDemand = buckets.reduce((sum, b) => sum + Math.max(0, Number(b.demand) || 0), 0);
+  const result = {};
+
+  if (totalDemand <= 0 || safePool <= 0) {
+    buckets.forEach(b => {
+      result[b.key] = 0;
+    });
+    return result;
+  }
+
+  if (safePool >= totalDemand) {
+    buckets.forEach(b => {
+      result[b.key] = Math.round(Math.max(0, Number(b.demand) || 0) * 100) / 100;
+    });
+    return result;
+  }
+
+  const intPool = Math.floor(safePool);
+  const rows = buckets.map(b => {
+    const demand = Math.max(0, Number(b.demand) || 0);
+    const exact = (intPool * demand) / totalDemand;
+    const floored = Math.min(Math.floor(demand), Math.floor(exact));
+    return {
+      key: b.key,
+      demand,
+      allocated: floored,
+      remainder: exact - floored
+    };
+  });
+
+  let remaining = intPool - rows.reduce((s, r) => s + r.allocated, 0);
+  rows.sort((a, b) => b.remainder - a.remainder);
+  for (const row of rows) {
+    if (remaining <= 0) break;
+    if (row.allocated + 1 <= row.demand) {
+      row.allocated += 1;
+      remaining -= 1;
+    }
+  }
+
+  rows.forEach(r => {
+    result[r.key] = r.allocated;
+  });
+  return result;
+};
+
+/**
+ * Computes monthly Ethiopian-calendar quota demand across verified households and
+ * balances available stock fairly across Gots (at Kebele) or child offices (at Woreda/Zone).
+ */
+const getQuotaAllocationPlan = async (locationId) => {
+  const office = await Location.findById(locationId).lean();
+  if (!office) {
+    throw new Error('Office location not found');
+  }
+
+  const periodKey = getEthiopianPeriodKey(new Date());
+  const [activeGoods, activeRules, officeStock] = await Promise.all([
+    Goods.find({ status: 'active' }).sort({ name: 1 }).lean(),
+    QuotaRule.find({ active: true }).lean(),
+    getAvailableStockMap(office._id)
+  ]);
+
+  const ruleByGoods = new Map();
+  activeRules.forEach(r => {
+    if (r.goodsId) ruleByGoods.set(r.goodsId.toString(), r);
+  });
+
+  const computeHouseholdsDemand = async (kebeleIds, groupKeyFn) => {
+    const households = await Beneficiary.find({
+      kebeleId: { $in: kebeleIds },
+      status: 'verified'
+    })
+      .select('_id familySize got kebeleId')
+      .lean();
+
+    const benIds = households.map(h => h._id);
+    const balances =
+      benIds.length > 0
+        ? await QuotaBalance.find({ beneficiaryId: { $in: benIds }, periodKey }).lean()
+        : [];
+
+    const usedMap = new Map();
+    balances.forEach(b => {
+      usedMap.set(`${b.beneficiaryId.toString()}:${b.goodsId.toString()}`, b.used || 0);
+    });
+
+    const groups = new Map();
+    for (const h of households) {
+      const gKey = groupKeyFn(h);
+      if (!groups.has(gKey)) {
+        groups.set(gKey, { householdsCount: 0, totalMembers: 0, byGoods: {} });
+      }
+      const g = groups.get(gKey);
+      g.householdsCount += 1;
+      g.totalMembers += h.familySize || 1;
+
+      for (const good of activeGoods) {
+        const gid = good._id.toString();
+        const rule = ruleByGoods.get(gid);
+        if (!rule) continue;
+        const allowed = computeAllowedQuota(rule, h.familySize || 1);
+        const used = usedMap.get(`${h._id.toString()}:${gid}`) || 0;
+        const rem = Math.max(0, allowed - used);
+
+        if (!g.byGoods[gid]) {
+          g.byGoods[gid] = { allowed: 0, used: 0, remaining: 0 };
+        }
+        g.byGoods[gid].allowed += allowed;
+        g.byGoods[gid].used += used;
+        g.byGoods[gid].remaining += rem;
+      }
+    }
+
+    return { householdsCount: households.length, groups };
+  };
+
+  if (office.type === 'kebele') {
+    const { householdsCount, groups } = await computeHouseholdsDemand(
+      [office._id],
+      h => (h.got && h.got.trim()) || 'Got 01 (መሀል ሰፈር)'
+    );
+
+    const allGotNames = Array.from(
+      new Set([...(office.gots || []), ...Array.from(groups.keys())])
+    );
+
+    const commodities = activeGoods.map(good => {
+      const gid = good._id.toString();
+      const rule = ruleByGoods.get(gid);
+      const currentStock = officeStock[gid] || 0;
+
+      let totalQuotaAllowed = 0;
+      let alreadyDistributed = 0;
+      let remainingQuotaDemand = 0;
+
+      const gotBuckets = allGotNames.map(gotName => {
+        const grp = groups.get(gotName);
+        const metrics = grp?.byGoods[gid] || { allowed: 0, used: 0, remaining: 0 };
+        totalQuotaAllowed += metrics.allowed;
+        alreadyDistributed += metrics.used;
+        remainingQuotaDemand += metrics.remaining;
+        return { key: gotName, demand: metrics.remaining };
+      });
+
+      const fairMap = allocateFairShare(currentStock, gotBuckets);
+      const byGot = allGotNames.map(gotName => {
+        const grp = groups.get(gotName);
+        const metrics = grp?.byGoods[gid] || { allowed: 0, used: 0, remaining: 0 };
+        const fairAllocated = fairMap[gotName] || 0;
+        const shortfall = Math.max(0, metrics.remaining - fairAllocated);
+        return {
+          got: gotName,
+          householdsCount: grp?.householdsCount || 0,
+          totalMembers: grp?.totalMembers || 0,
+          quotaAllowed: metrics.allowed,
+          alreadyUsed: metrics.used,
+          remainingDemand: metrics.remaining,
+          fairAllocated,
+          shortfall,
+          coveragePct:
+            metrics.remaining > 0 ? Math.round((fairAllocated / metrics.remaining) * 100) : 100
+        };
+      });
+
+      const netOrderRecommended = Math.max(0, remainingQuotaDemand - currentStock);
+
+      return {
+        goodsId: good._id,
+        goodsName: good.name,
+        goodsNameAm: good.nameAm,
+        unit: good.unit,
+        hasQuotaRule: Boolean(rule),
+        currentStock,
+        totalQuotaAllowed,
+        alreadyDistributed,
+        remainingQuotaDemand,
+        netOrderRecommended,
+        isBalancedWithoutShortage: currentStock >= remainingQuotaDemand,
+        byGot
+      };
+    });
+
+    return {
+      office: { _id: office._id, name: office.name, type: office.type, code: office.code },
+      periodKey,
+      verifiedHouseholdsCount: householdsCount,
+      commodities
+    };
+  }
+
+  // Woreda or Zone: aggregate across direct child offices
+  const children = await Location.find({ parentId: office._id, status: 'active' }).sort({ name: 1 }).lean();
+  const childKebeleMap = new Map();
+  const childScopeMap = new Map();
+  const kebeleToChildMap = new Map();
+
+  for (const child of children) {
+    if (child.type === 'kebele') {
+      childKebeleMap.set(child._id.toString(), [child._id]);
+      childScopeMap.set(child._id.toString(), [child._id]);
+      kebeleToChildMap.set(child._id.toString(), child._id.toString());
+    } else if (child.type === 'woreda') {
+      const kebeles = await Location.find({ parentId: child._id, status: 'active' }, '_id').lean();
+      const kebeleIds = kebeles.map(k => k._id);
+      childKebeleMap.set(child._id.toString(), kebeleIds);
+      childScopeMap.set(child._id.toString(), [child._id, ...kebeleIds]);
+      kebeleIds.forEach(kid => kebeleToChildMap.set(kid.toString(), child._id.toString()));
+    }
+  }
+
+  const allDescendantKebeleIds = Array.from(childKebeleMap.values()).flat();
+  const { householdsCount, groups } = await computeHouseholdsDemand(
+    allDescendantKebeleIds,
+    h => kebeleToChildMap.get(h.kebeleId.toString()) || h.kebeleId.toString()
+  );
+
+  // Stock held by each child office (and its Kebeles)
+  const childStockMaps = {};
+  await Promise.all(
+    children.map(async child => {
+      const scopeIds = childScopeMap.get(child._id.toString()) || [child._id];
+      const now = new Date();
+      const batches = await Inventory.find({
+        locationId: { $in: scopeIds },
+        status: 'available',
+        quantity: { $gt: 0 },
+        expiryDate: { $gt: now }
+      }).lean();
+      const map = {};
+      batches.forEach(b => {
+        const gid = b.goodsId.toString();
+        map[gid] = (map[gid] || 0) + b.quantity;
+      });
+      childStockMaps[child._id.toString()] = map;
+    })
+  );
+
+  const commodities = activeGoods.map(good => {
+    const gid = good._id.toString();
+    const rule = ruleByGoods.get(gid);
+    const parentStock = officeStock[gid] || 0;
+
+    let totalChildRemainingDemand = 0;
+    let totalChildNetNeed = 0;
+
+    const childBuckets = children.map(child => {
+      const cid = child._id.toString();
+      const grp = groups.get(cid);
+      const metrics = grp?.byGoods[gid] || { allowed: 0, used: 0, remaining: 0 };
+      const childStock = childStockMaps[cid]?.[gid] || 0;
+      const netNeed = Math.max(0, metrics.remaining - childStock);
+      totalChildRemainingDemand += metrics.remaining;
+      totalChildNetNeed += netNeed;
+      return { key: cid, demand: netNeed };
+    });
+
+    const fairMap = allocateFairShare(parentStock, childBuckets);
+    const byChild = children.map(child => {
+      const cid = child._id.toString();
+      const grp = groups.get(cid);
+      const metrics = grp?.byGoods[gid] || { allowed: 0, used: 0, remaining: 0 };
+      const childStock = childStockMaps[cid]?.[gid] || 0;
+      const netNeed = Math.max(0, metrics.remaining - childStock);
+      const fairAllocated = fairMap[cid] || 0;
+      return {
+        locationId: child._id,
+        name: child.name,
+        code: child.code,
+        type: child.type,
+        householdsCount: grp?.householdsCount || 0,
+        remainingQuotaDemand: metrics.remaining,
+        childStock,
+        netNeed,
+        fairAllocated,
+        coveragePct: netNeed > 0 ? Math.round((fairAllocated / netNeed) * 100) : 100
+      };
+    });
+
+    const netOrderRecommended = office.parentId
+      ? Math.max(0, totalChildNetNeed - parentStock)
+      : 0;
+
+    return {
+      goodsId: good._id,
+      goodsName: good.name,
+      goodsNameAm: good.nameAm,
+      unit: good.unit,
+      hasQuotaRule: Boolean(rule),
+      currentStock: parentStock,
+      remainingQuotaDemand: totalChildRemainingDemand,
+      totalChildNetNeed,
+      netOrderRecommended,
+      isBalancedWithoutShortage: parentStock >= totalChildNetNeed,
+      byChild
+    };
+  });
+
+  return {
+    office: { _id: office._id, name: office.name, type: office.type, code: office.code },
+    periodKey,
+    verifiedHouseholdsCount: householdsCount,
+    commodities
+  };
+};
+
 module.exports = {
   getAvailableStockMap,
+  allocateFairShare,
+  getQuotaAllocationPlan,
   createSupplyOrder,
   decideSupplyOrder,
   cancelSupplyOrder,

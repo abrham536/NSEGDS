@@ -125,11 +125,11 @@ describe('Step 3 Security & Access-Control Guards', () => {
         res
       );
 
-      expect(res.status).toHaveBeenCalledWith(403);
+      expect(res.status).toHaveBeenCalledWith(400);
       expect(res.json).toHaveBeenCalledWith(
         expect.objectContaining({
           success: false,
-          message: expect.stringMatching(/Kebele Record Officer|Cooperative Storekeeper/i)
+          message: expect.stringMatching(/One user has one role/i)
         })
       );
     });
@@ -156,7 +156,7 @@ describe('Step 3 Security & Access-Control Guards', () => {
       expect(res.json).toHaveBeenCalledWith(
         expect.objectContaining({
           success: false,
-          message: expect.stringMatching(/outside your Woreda jurisdiction/i)
+          message: expect.stringMatching(/outside your office jurisdiction/i)
         })
       );
     });

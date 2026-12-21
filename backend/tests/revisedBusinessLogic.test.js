@@ -15,14 +15,21 @@ const {
   getInventoryReport,
   getDistributionReport,
   getBeneficiariesReport,
-  getStockMovementsReport
+  getStockMovementsReport,
+  getAllocationsReport,
+  getReconciliationReport
 } = require('../src/controllers/reportController');
 const {
   getExpiringBatches,
   getStockMovements,
   getStockLevels
 } = require('../src/controllers/inventoryController');
-const { inventoryReportSchema, beneficiariesReportSchema } = require('../src/validators/reportValidators');
+const {
+  inventoryReportSchema,
+  beneficiariesReportSchema,
+  allocationsReportSchema,
+  reconciliationReportSchema
+} = require('../src/validators/reportValidators');
 const { decideAdjustmentRequestSchema } = require('../src/validators/inventoryValidators');
 const { validate } = require('../src/middleware/validate');
 const { notifyUsers } = require('../src/utils/notify');
@@ -300,6 +307,8 @@ describe('Revised Business Logic & Defense Additions (Unit Tests)', () => {
         [getBeneficiariesReport, { kebeleId: foreignId }],
         [getBeneficiariesReport, { woredaId: foreignId }],
         [getStockMovementsReport, { locationId: foreignId }],
+        [getAllocationsReport, { locationId: foreignId }],
+        [getReconciliationReport, { locationId: foreignId }],
         [getExpiringBatches, { locationId: foreignId }],
         [getStockMovements, { locationId: foreignId }],
         [getStockLevels, { locationId: foreignId }]
@@ -320,6 +329,42 @@ describe('Revised Business Logic & Defense Additions (Unit Tests)', () => {
       expect(
         beneficiariesReportSchema.query.safeParse({ status: 'verified' }).success
       ).toBe(true);
+      expect(
+        allocationsReportSchema.query.safeParse({ level: 'invalid_level' }).success
+      ).toBe(false);
+      expect(
+        reconciliationReportSchema.query.safeParse({ status: 'dispatched' }).success
+      ).toBe(true);
+    });
+
+    test('allocateFairShare gives 100% when stock covers demand and balances proportionally when constrained', () => {
+      const { allocateFairShare } = require('../src/services/supplyOrderService');
+
+      const full = allocateFairShare(100, [
+        { key: 'Got 01', demand: 60 },
+        { key: 'Got 02', demand: 30 }
+      ]);
+      expect(full).toEqual({ 'Got 01': 60, 'Got 02': 30 });
+
+      const tight = allocateFairShare(60, [
+        { key: 'Got 01', demand: 60 },
+        { key: 'Got 02', demand: 30 }
+      ]);
+      expect(tight['Got 01']).toBe(40);
+      expect(tight['Got 02']).toBe(20);
+      expect(tight['Got 01'] + tight['Got 02']).toBe(60);
+    });
+
+    test('computeAllowedQuota enforces Zone family-size floor and cap (1-2->2, 3->3, 4->4, 5+->5)', () => {
+      const { computeAllowedQuota } = require('../src/utils/quotaHelper');
+      const sugarRule = { quantityPerPerson: 1, minPerHousehold: 2, maxPerHousehold: 5 };
+
+      expect(computeAllowedQuota(sugarRule, 1)).toBe(2);
+      expect(computeAllowedQuota(sugarRule, 2)).toBe(2);
+      expect(computeAllowedQuota(sugarRule, 3)).toBe(3);
+      expect(computeAllowedQuota(sugarRule, 4)).toBe(4);
+      expect(computeAllowedQuota(sugarRule, 5)).toBe(5);
+      expect(computeAllowedQuota(sugarRule, 8)).toBe(5);
     });
   });
 });

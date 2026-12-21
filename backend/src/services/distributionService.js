@@ -10,6 +10,7 @@ const Setting = require('../models/Setting');
 const inventoryService = require('./inventoryService');
 const { getEthiopianPeriodKey } = require('../utils/ethiopianDate');
 const { notifyUsers } = require('../utils/notify');
+const { computeAllowedQuota } = require('../utils/quotaHelper');
 
 const normalizeId = val => String(val || '').replace(/[^A-Z0-9]/gi, '').toUpperCase();
 
@@ -28,10 +29,7 @@ const getBeneficiaryQuotaStatus = async (beneficiaryId, periodKey = getCurrentPe
   const balances = await QuotaBalance.find({ beneficiaryId, periodKey });
 
   const quotaItems = activeRules.map(rule => {
-    const allowed = Math.min(
-      rule.quantityPerPerson * beneficiary.familySize,
-      rule.maxPerHousehold
-    );
+    const allowed = computeAllowedQuota(rule, beneficiary.familySize);
 
     const balanceDoc = balances.find(
       b => b.goodsId.toString() === rule.goodsId._id.toString()
@@ -47,7 +45,9 @@ const getBeneficiaryQuotaStatus = async (beneficiaryId, periodKey = getCurrentPe
       used,
       remaining,
       quantityPerPerson: rule.quantityPerPerson,
-      maxPerHousehold: rule.maxPerHousehold
+      minPerHousehold: rule.minPerHousehold || 0,
+      maxPerHousehold: rule.maxPerHousehold,
+      familyTiers: rule.familyTiers || []
     };
   });
 
@@ -85,7 +85,8 @@ const executeDistribution = async ({
   kebeleId,
   items,
   collectedBy = null,
-  userId
+  userId,
+  allowedGots = []
 }) => {
   const periodKey = getCurrentPeriodKey();
   const session = await mongoose.startSession();
@@ -107,6 +108,23 @@ const executeDistribution = async ({
 
     if (beneficiary.kebeleId.toString() !== kebeleId.toString()) {
       throw new Error('Distribution blocked: Household does not belong to this Kebele office.');
+    }
+
+    const cleanAllowedGots = Array.isArray(allowedGots)
+      ? allowedGots.map(g => String(g || '').trim()).filter(Boolean)
+      : [];
+    if (cleanAllowedGots.length > 0) {
+      const householdGot = String(beneficiary.got || '').trim();
+      const isGotMatch = cleanAllowedGots.some(
+        g => g.toLowerCase() === householdGot.toLowerCase()
+      );
+      if (!isGotMatch) {
+        const err = new Error(
+          `Access denied (Option B): Household belongs to "${householdGot || 'Unassigned'}", while your account is assigned strictly to: ${cleanAllowedGots.join(', ')}.`
+        );
+        err.statusCode = 403;
+        throw err;
+      }
     }
 
     // BR-20: Resolve Head or Proxy Collector
@@ -156,10 +174,7 @@ const executeDistribution = async ({
         throw new Error(`No active quota rule configured for ${goods.name}`);
       }
 
-      const allowedTotal = Math.min(
-        rule.quantityPerPerson * beneficiary.familySize,
-        rule.maxPerHousehold
-      );
+      const allowedTotal = computeAllowedQuota(rule, beneficiary.familySize);
 
       let balance = await QuotaBalance.findOne({
         beneficiaryId,

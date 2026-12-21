@@ -1,13 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import api from '../api/client';
-import { Printer, Filter, Download, RotateCcw, Package, Send, Users, ArrowRightLeft } from 'lucide-react';
+import { Printer, Filter, Download, RotateCcw, Package, Send, Users, ArrowRightLeft, FileText, AlertTriangle } from 'lucide-react';
 import { HorizontalBarChart, DonutStatusChart } from '../components/AnalyticsCharts';
 
 export const ReportsPage = () => {
   const { t } = useTranslation();
 
-  const [reportType, setReportType] = useState('inventory'); // 'inventory' | 'distribution' | 'beneficiaries' | 'movements'
+  const [reportType, setReportType] = useState('inventory'); // 'inventory' | 'distribution' | 'beneficiaries' | 'movements' | 'allocations' | 'reconciliation'
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
@@ -21,7 +21,9 @@ export const ReportsPage = () => {
     startDate: '',
     endDate: '',
     status: '',
-    type: ''
+    type: '',
+    periodKey: '',
+    level: ''
   });
 
   useEffect(() => {
@@ -67,13 +69,27 @@ export const ReportsPage = () => {
         if (activeFilters.type) params.type = activeFilters.type;
         if (activeFilters.startDate) params.startDate = activeFilters.startDate;
         if (activeFilters.endDate) params.endDate = activeFilters.endDate;
+      } else if (reportType === 'allocations') {
+        if (activeFilters.locationId) params.locationId = activeFilters.locationId;
+        if (activeFilters.goodsId) params.goodsId = activeFilters.goodsId;
+        if (activeFilters.periodKey) params.periodKey = activeFilters.periodKey;
+        if (activeFilters.level) params.level = activeFilters.level;
+        if (activeFilters.status) params.status = activeFilters.status;
+      } else if (reportType === 'reconciliation') {
+        if (activeFilters.locationId) params.locationId = activeFilters.locationId;
+        if (activeFilters.goodsId) params.goodsId = activeFilters.goodsId;
+        if (activeFilters.status) params.status = activeFilters.status;
+        if (activeFilters.startDate) params.startDate = activeFilters.startDate;
+        if (activeFilters.endDate) params.endDate = activeFilters.endDate;
       }
 
       const endpointMap = {
         inventory: '/reports/inventory',
         distribution: '/reports/distribution',
         beneficiaries: '/reports/beneficiaries',
-        movements: '/reports/movements'
+        movements: '/reports/movements',
+        allocations: '/reports/allocations',
+        reconciliation: '/reports/reconciliation'
       };
 
       const res = await api.get(endpointMap[reportType], { params });
@@ -91,8 +107,15 @@ export const ReportsPage = () => {
     fetchReport();
   }, [reportType]);
 
+  const handleSwitchReportType = (nextType) => {
+    const empty = { locationId: '', goodsId: '', startDate: '', endDate: '', status: '', type: '', periodKey: '', level: '' };
+    setFilters(empty);
+    setData(null);
+    setReportType(nextType);
+  };
+
   const handleResetFilters = () => {
-    const empty = { locationId: '', goodsId: '', startDate: '', endDate: '', status: '', type: '' };
+    const empty = { locationId: '', goodsId: '', startDate: '', endDate: '', status: '', type: '', periodKey: '', level: '' };
     setFilters(empty);
     fetchReport(empty);
   };
@@ -111,28 +134,38 @@ export const ReportsPage = () => {
     let rows = [];
 
     if (reportType === 'inventory' && Array.isArray(data)) {
-      headers = ['Office', 'Office Type', 'Commodity', 'Batch Number', 'Quantity', 'Unit', 'Expiry Date', 'Status'];
-      rows = data.map(r => [
-        r.locationId?.name || '',
-        r.locationId?.type || '',
-        r.goodsId?.name || '',
-        r.batchNumber,
-        r.quantity,
-        r.goodsId?.unit || '',
-        r.expiryDate ? new Date(r.expiryDate).toISOString().split('T')[0] : '',
-        r.status
-      ]);
+      headers = ['Office', 'Office Type', 'Commodity', 'Batch Number', 'Quantity', 'Unit', 'Official Price (ETB)', 'Total Value (ETB)', 'Expiry Date', 'Status'];
+      rows = data.map(r => {
+        const price = Number(r.goodsId?.priceCeiling || 0);
+        const val = Number(((r.quantity || 0) * price).toFixed(2));
+        return [
+          r.locationId?.name || '',
+          r.locationId?.type || '',
+          r.goodsId?.name || '',
+          r.batchNumber,
+          r.quantity,
+          r.goodsId?.unit || '',
+          price,
+          val,
+          r.expiryDate ? new Date(r.expiryDate).toISOString().split('T')[0] : '',
+          r.status
+        ];
+      });
     } else if (reportType === 'distribution' && data.distributions) {
-      headers = ['Receipt No', 'Household Head', 'ID Number', 'Kebele', 'Period', 'Items', 'Date'];
-      rows = data.distributions.map(d => [
-        d.receiptNo,
-        d.beneficiaryId?.headName || '',
-        d.beneficiaryId?.idNumber || '',
-        d.kebeleId?.name || '',
-        d.periodKey,
-        (d.items || []).map(i => `${i.goodsId?.name || ''}: ${i.quantity} ${i.goodsId?.unit || ''}`).join(' | '),
-        d.distributedAt ? new Date(d.distributedAt).toISOString().split('T')[0] : ''
-      ]);
+      headers = ['Receipt No', 'Household Head', 'ID Number', 'Kebele', 'Period', 'Items', 'Estimated Value (ETB)', 'Date'];
+      rows = data.distributions.map(d => {
+        const val = (d.items || []).reduce((s, i) => s + (i.quantity || 0) * Number(i.goodsId?.priceCeiling || 0), 0);
+        return [
+          d.receiptNo,
+          d.beneficiaryId?.headName || '',
+          d.beneficiaryId?.idNumber || '',
+          d.kebeleId?.name || '',
+          d.periodKey,
+          (d.items || []).map(i => `${i.goodsId?.name || ''}: ${i.quantity} ${i.goodsId?.unit || ''}`).join(' | '),
+          Number(val.toFixed(2)),
+          d.distributedAt ? new Date(d.distributedAt).toISOString().split('T')[0] : ''
+        ];
+      });
     } else if (reportType === 'beneficiaries' && data.beneficiaries) {
       headers = ['Household Head', 'ID Number', 'Phone', 'Kebele', 'Woreda', 'Family Size', 'Status'];
       rows = data.beneficiaries.map(b => [
@@ -156,6 +189,41 @@ export const ReportsPage = () => {
         m.balanceAfter,
         m.reason || '',
         m.createdBy?.fullName || m.createdBy?.username || ''
+      ]);
+    } else if (reportType === 'allocations' && data.allocations) {
+      headers = ['Allocation No', 'Period', 'Level', 'From Office', 'To Office', 'Commodity', 'Allocated Qty', 'Unit', 'Official Price (ETB)', 'Total Value (ETB)', 'Family Quota', 'Letter No', 'Authorized Distributer', 'Status'];
+      rows = data.allocations.map(a => {
+        const price = Number(a.unitPrice ?? a.goodsId?.priceCeiling ?? 0);
+        const val = Number(((a.allocatedQuantity || 0) * price).toFixed(2));
+        return [
+          a.allocationNo,
+          a.periodKey,
+          a.level,
+          a.fromLocationId?.name || '',
+          a.toLocationId?.name || '',
+          a.goodsId?.name || '',
+          a.allocatedQuantity,
+          a.goodsId?.unit || '',
+          price,
+          val,
+          `${a.quotaPerPerson || 0}/person (max ${a.maxPerHousehold || 0})`,
+          a.letterNo || 'Pending',
+          a.assignedDistributerId?.fullName || '',
+          a.status
+        ];
+      });
+    } else if (reportType === 'reconciliation' && data.orders) {
+      headers = ['Order No', 'Collection Letter', 'Transfer Note', 'From (Receiver)', 'To (Supplier)', 'Items (Sent / Received / Shortage)', 'Status', 'Shortage Status', 'Updated'];
+      rows = data.orders.map(o => [
+        o.orderNo,
+        o.collectionLetterNo || '',
+        o.transfer_note_number || '',
+        o.fromLocationId?.name || '',
+        o.toLocationId?.name || '',
+        (o.items || []).map(i => `${i.goodsId?.name || ''}: Sent ${i.quantitySent || 0} / Recv ${i.quantityReceived || 0} / Short ${i.shortageQuantity || 0}`).join(' | '),
+        o.status,
+        o.shortage_status || 'none',
+        o.updatedAt ? new Date(o.updatedAt).toISOString().split('T')[0] : ''
       ]);
     }
 
@@ -201,28 +269,42 @@ export const ReportsPage = () => {
       <div className="tab-bar no-print">
         <button
           type="button"
-          onClick={() => setReportType('inventory')}
+          onClick={() => handleSwitchReportType('inventory')}
           className={`tab-pill ${reportType === 'inventory' ? 'active' : ''}`}
         >
           <Package size={15} /> {t('reports.inventoryTab', 'Inventory & Warehouse')}
         </button>
         <button
           type="button"
-          onClick={() => setReportType('distribution')}
+          onClick={() => handleSwitchReportType('distribution')}
           className={`tab-pill ${reportType === 'distribution' ? 'active' : ''}`}
         >
           <Send size={15} /> {t('reports.distributionTab', 'Distribution Volume')}
         </button>
         <button
           type="button"
-          onClick={() => setReportType('beneficiaries')}
+          onClick={() => handleSwitchReportType('allocations')}
+          className={`tab-pill ${reportType === 'allocations' ? 'active' : ''}`}
+        >
+          <FileText size={15} /> {t('reports.allocationsTab', 'Allocations & Letters')}
+        </button>
+        <button
+          type="button"
+          onClick={() => handleSwitchReportType('reconciliation')}
+          className={`tab-pill ${reportType === 'reconciliation' ? 'active' : ''}`}
+        >
+          <AlertTriangle size={15} /> {t('reports.reconciliationTab', 'Transfers & Shortages')}
+        </button>
+        <button
+          type="button"
+          onClick={() => handleSwitchReportType('beneficiaries')}
           className={`tab-pill ${reportType === 'beneficiaries' ? 'active' : ''}`}
         >
           <Users size={15} /> {t('reports.beneficiariesTab', 'Beneficiaries Demographics')}
         </button>
         <button
           type="button"
-          onClick={() => setReportType('movements')}
+          onClick={() => handleSwitchReportType('movements')}
           className={`tab-pill ${reportType === 'movements' ? 'active' : ''}`}
         >
           <ArrowRightLeft size={15} /> {t('reports.movementsTab', 'Stock Movements Ledger')}
@@ -275,6 +357,7 @@ export const ReportsPage = () => {
             <option value="">All Statuses</option>
             <option value="verified">Verified</option>
             <option value="registered">Pending Verification</option>
+            <option value="returned">Returned for Correction</option>
             <option value="suspended">Suspended</option>
           </select>
         )}
@@ -296,7 +379,7 @@ export const ReportsPage = () => {
           </select>
         )}
 
-        {(reportType === 'distribution' || reportType === 'movements') && (
+        {(reportType === 'distribution' || reportType === 'movements' || reportType === 'reconciliation') && (
           <>
             <input
               type="date"
@@ -315,6 +398,56 @@ export const ReportsPage = () => {
               title="To Date"
             />
           </>
+        )}
+
+        {reportType === 'allocations' && (
+          <>
+            <input
+              type="text"
+              className="form-control"
+              style={{ width: '130px' }}
+              placeholder="Period (YYYY-MM)"
+              value={filters.periodKey}
+              onChange={(e) => setFilters({ ...filters, periodKey: e.target.value })}
+            />
+            <select
+              className="form-control"
+              style={{ width: 'auto', minWidth: '150px' }}
+              value={filters.level}
+              onChange={(e) => setFilters({ ...filters, level: e.target.value })}
+            >
+              <option value="">All Levels</option>
+              <option value="zone_to_woreda">Zone &rarr; Woreda</option>
+              <option value="woreda_to_kebele">Woreda &rarr; Kebele</option>
+            </select>
+            <select
+              className="form-control"
+              style={{ width: 'auto', minWidth: '150px' }}
+              value={filters.status}
+              onChange={(e) => setFilters({ ...filters, status: e.target.value })}
+            >
+              <option value="">All Statuses</option>
+              <option value="allocated">Allocated</option>
+              <option value="letter_issued">Letter Issued</option>
+              <option value="dispatched">Dispatched</option>
+              <option value="received">Received</option>
+              <option value="received_with_shortage">Shortage</option>
+            </select>
+          </>
+        )}
+
+        {reportType === 'reconciliation' && (
+          <select
+            className="form-control"
+            style={{ width: 'auto', minWidth: '160px' }}
+            value={filters.status}
+            onChange={(e) => setFilters({ ...filters, status: e.target.value })}
+          >
+            <option value="">All Transfer Statuses</option>
+            <option value="dispatched">In Transit (Dispatched)</option>
+            <option value="received">Received in Full</option>
+            <option value="received_with_shortage">Received with Shortage</option>
+          </select>
         )}
 
         <button type="button" onClick={() => fetchReport()} className="btn btn-primary btn-sm">
@@ -346,37 +479,77 @@ export const ReportsPage = () => {
           <div>
             {/* 1. Inventory Report */}
             {reportType === 'inventory' && Array.isArray(data) && (
-              <div className="table-container">
-                <table>
-                  <thead>
-                    <tr>
-                      <th>Office</th>
-                      <th>Office Type</th>
-                      <th>Commodity</th>
-                      <th>Batch</th>
-                      <th>Quantity</th>
-                      <th>Expiry Date</th>
-                      <th>Status</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {data.length === 0 ? (
-                      <tr><td colSpan="7" style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-muted)' }}>No inventory records match these filters.</td></tr>
-                    ) : (
-                      data.map((row) => (
-                        <tr key={row._id}>
-                          <td><strong>{row.locationId?.name}</strong></td>
-                          <td><span className="badge badge-info">{row.locationId?.type?.toUpperCase()}</span></td>
-                          <td>{row.goodsId?.name} {row.goodsId?.nameAm ? `(${row.goodsId?.nameAm})` : ''}</td>
-                          <td><code>{row.batchNumber}</code></td>
-                          <td><strong>{row.quantity.toLocaleString()} {row.goodsId?.unit}</strong></td>
-                          <td>{new Date(row.expiryDate).toLocaleDateString()}</td>
-                          <td><span className="badge badge-success">{row.status}</span></td>
-                        </tr>
-                      ))
-                    )}
-                  </tbody>
-                </table>
+              <div>
+                <div className="grid-cards">
+                  <div className="card">
+                    <div className="card-title">Active Stock Batches</div>
+                    <div className="card-value">{data.length}</div>
+                  </div>
+                  <div className="card">
+                    <div className="card-title">Total Units in Stock</div>
+                    <div className="card-value" style={{ color: 'var(--primary)' }}>
+                      {data.reduce((s, r) => s + Number(r.quantity || 0), 0).toLocaleString()}
+                    </div>
+                  </div>
+                  <div className="card">
+                    <div className="card-title">Estimated Stock Value</div>
+                    <div className="card-value" style={{ color: 'var(--success)' }}>
+                      {data
+                        .reduce((s, r) => s + Number(r.quantity || 0) * Number(r.goodsId?.priceCeiling || 0), 0)
+                        .toLocaleString(undefined, { maximumFractionDigits: 2 })}{' '}
+                      <span style={{ fontSize: '0.85rem' }}>ETB</span>
+                    </div>
+                  </div>
+                  <div className="card">
+                    <div className="card-title">Expiring (&le; 30 Days)</div>
+                    <div className="card-value" style={{ color: '#d97706' }}>
+                      {
+                        data.filter(r => {
+                          const days = (new Date(r.expiryDate) - new Date()) / (1000 * 60 * 60 * 24);
+                          return r.quantity > 0 && days <= 30;
+                        }).length
+                      }
+                    </div>
+                  </div>
+                </div>
+
+                <div className="table-container">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Office</th>
+                        <th>Office Type</th>
+                        <th>Commodity</th>
+                        <th>Batch</th>
+                        <th>Quantity</th>
+                        <th>Value (ETB)</th>
+                        <th>Expiry Date</th>
+                        <th>Status</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {data.length === 0 ? (
+                        <tr><td colSpan="8" style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-muted)' }}>No inventory records match these filters.</td></tr>
+                      ) : (
+                        data.map((row) => {
+                          const valEtb = Number(row.quantity || 0) * Number(row.goodsId?.priceCeiling || 0);
+                          return (
+                            <tr key={row._id}>
+                              <td><strong>{row.locationId?.name}</strong></td>
+                              <td><span className="badge badge-info">{row.locationId?.type?.toUpperCase()}</span></td>
+                              <td>{row.goodsId?.name} {row.goodsId?.nameAm ? `(${row.goodsId?.nameAm})` : ''}</td>
+                              <td><code>{row.batchNumber}</code></td>
+                              <td><strong>{row.quantity.toLocaleString()} {row.goodsId?.unit}</strong></td>
+                              <td>{valEtb.toLocaleString(undefined, { maximumFractionDigits: 2 })} ETB</td>
+                              <td>{new Date(row.expiryDate).toLocaleDateString()}</td>
+                              <td><span className="badge badge-success">{row.status}</span></td>
+                            </tr>
+                          );
+                        })
+                      )}
+                    </tbody>
+                  </table>
+                </div>
               </div>
             )}
 
@@ -388,11 +561,21 @@ export const ReportsPage = () => {
                     <div className="card-title">Total Distributions</div>
                     <div className="card-value">{data.totalDistributions}</div>
                   </div>
+                  <div className="card">
+                    <div className="card-title">Total Official Value</div>
+                    <div className="card-value" style={{ color: 'var(--success)' }}>
+                      {(data.totalEstimatedValueEtb || 0).toLocaleString(undefined, { maximumFractionDigits: 2 })}{' '}
+                      <span style={{ fontSize: '0.85rem' }}>ETB</span>
+                    </div>
+                  </div>
                   {data.totalsByGoods?.map((g, idx) => (
                     <div key={idx} className="card">
                       <div className="card-title">{g.goodsName} Distributed</div>
                       <div className="card-value" style={{ color: 'var(--primary)' }}>
                         {g.totalQuantity.toLocaleString()} <span style={{ fontSize: '0.9rem' }}>{g.unit}</span>
+                      </div>
+                      <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+                        Value: {(g.estimatedValueEtb || 0).toLocaleString()} ETB
                       </div>
                     </div>
                   ))}
@@ -478,10 +661,11 @@ export const ReportsPage = () => {
                   <div style={{ marginBottom: '1.25rem' }}>
                     <DonutStatusChart
                       title="Beneficiary Verification Breakdown"
-                      subtitle="Eligible vs. pending vs. suspended households"
+                      subtitle="Eligible vs. pending vs. returned vs. suspended households"
                       segments={[
                         { label: 'Verified Eligible', value: data.summary.byStatus.verified || 0, color: '#16a34a' },
                         { label: 'Pending Verification', value: data.summary.byStatus.registered || 0, color: '#f59e0b' },
+                        { label: 'Returned for Correction', value: data.summary.byStatus.returned || 0, color: '#2563eb' },
                         { label: 'Suspended', value: data.summary.byStatus.suspended || 0, color: '#dc2626' }
                       ]}
                     />
@@ -511,7 +695,7 @@ export const ReportsPage = () => {
                             <td>{b.kebeleId?.name}</td>
                             <td>{b.woredaId?.name}</td>
                             <td><strong>{b.familySize}</strong> people</td>
-                            <td><span className={`badge ${b.status === 'verified' ? 'badge-success' : b.status === 'suspended' ? 'badge-danger' : 'badge-warning'}`}>{b.status}</span></td>
+                            <td><span className={`badge ${b.status === 'verified' ? 'badge-success' : b.status === 'suspended' ? 'badge-danger' : b.status === 'returned' ? 'badge-info' : 'badge-warning'}`}>{b.status}</span></td>
                           </tr>
                         ))
                       )}
@@ -569,6 +753,162 @@ export const ReportsPage = () => {
                             </td>
                             <td>{m.balanceAfter} {m.goodsId?.unit}</td>
                             <td>{m.reason || '—'}</td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+            {/* 5. Monthly Allocations & Collection Letters Report */}
+            {reportType === 'allocations' && data && (
+              <div>
+                <div className="grid-cards">
+                  <div className="card">
+                    <div className="card-title">Total Allocations</div>
+                    <div className="card-value">{data.summary?.totalAllocations || 0}</div>
+                  </div>
+                  <div className="card">
+                    <div className="card-title">Collection Letters Issued</div>
+                    <div className="card-value" style={{ color: 'var(--primary)' }}>{data.summary?.lettersIssued || 0}</div>
+                  </div>
+                  <div className="card">
+                    <div className="card-title">Completed Receipts</div>
+                    <div className="card-value" style={{ color: 'var(--success)' }}>{data.summary?.received || 0}</div>
+                  </div>
+                  <div className="card">
+                    <div className="card-title">Total Official Value</div>
+                    <div className="card-value" style={{ color: 'var(--success)' }}>
+                      {(data.summary?.totalEstimatedValueEtb || 0).toLocaleString(undefined, { maximumFractionDigits: 2 })}{' '}
+                      <span style={{ fontSize: '0.85rem' }}>ETB</span>
+                    </div>
+                  </div>
+                </div>
+
+                {data.totalsByGoods && data.totalsByGoods.length > 0 && (
+                  <div style={{ marginBottom: '1.25rem' }}>
+                    <HorizontalBarChart
+                      title="Monthly Allocated Quantity by Commodity"
+                      subtitle="Total allocated across offices for the selected filters"
+                      items={data.totalsByGoods.map((g, idx) => ({
+                        label: g.goodsName,
+                        value: g.totalQuantity,
+                        unit: g.unit,
+                        color: ['#1e3a8a', '#16a34a', '#d97706', '#0284c7'][idx % 4]
+                      }))}
+                    />
+                  </div>
+                )}
+
+                <div className="table-container">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Period</th>
+                        <th>From &rarr; To</th>
+                        <th>Commodity</th>
+                        <th>Quantity</th>
+                        <th>Value (ETB)</th>
+                        <th>Letter No</th>
+                        <th>Collector</th>
+                        <th>Status</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {!data.allocations || data.allocations.length === 0 ? (
+                        <tr><td colSpan="8" style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-muted)' }}>No monthly allocations match these filters.</td></tr>
+                      ) : (
+                        data.allocations.map(a => {
+                          const price = Number(a.unitPrice ?? a.goodsId?.priceCeiling ?? 0);
+                          const val = Number(((a.allocatedQuantity || 0) * price).toFixed(2));
+                          return (
+                            <tr key={a._id}>
+                              <td><code>{a.periodKey}</code></td>
+                              <td>{a.fromLocationId?.name} &rarr; <strong>{a.toLocationId?.name}</strong></td>
+                              <td>{a.goodsId?.name}</td>
+                              <td><strong>{a.allocatedQuantity}</strong> {a.goodsId?.unit}</td>
+                              <td>{val.toLocaleString()} ETB</td>
+                              <td><code>{a.letterNo || 'Pending'}</code></td>
+                              <td>{a.assignedDistributerId?.fullName || '—'}</td>
+                              <td><span className="badge badge-info">{a.status?.replace(/_/g, ' ')}</span></td>
+                            </tr>
+                          );
+                        })
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+
+            {/* 6. Transfers & Shortages Reconciliation Report */}
+            {reportType === 'reconciliation' && data && (
+              <div>
+                <div className="grid-cards">
+                  <div className="card">
+                    <div className="card-title">Total Transfers</div>
+                    <div className="card-value">{data.summary?.totalTransfers || 0}</div>
+                  </div>
+                  <div className="card">
+                    <div className="card-title">Dispatched / Received</div>
+                    <div className="card-value" style={{ color: 'var(--primary)' }}>
+                      {(data.summary?.totalDispatchedQty || 0).toLocaleString()} / {(data.summary?.totalReceivedQty || 0).toLocaleString()}
+                    </div>
+                  </div>
+                  <div className="card">
+                    <div className="card-title">Total Shortage Qty</div>
+                    <div className="card-value" style={{ color: 'var(--danger)' }}>
+                      {(data.summary?.totalShortageQty || 0).toLocaleString()}
+                    </div>
+                    <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+                      Est. Loss: {(data.summary?.totalShortageValueEtb || 0).toLocaleString()} ETB
+                    </div>
+                  </div>
+                  <div className="card">
+                    <div className="card-title">Write-Off Losses</div>
+                    <div className="card-value" style={{ color: '#d97706' }}>
+                      {(data.summary?.totalWriteOffQty || 0).toLocaleString()}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="table-container">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Order / Letter</th>
+                        <th>Transfer Note</th>
+                        <th>Route</th>
+                        <th>Sent / Received / Shortage</th>
+                        <th>Status</th>
+                        <th>Shortage Review</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {!data.orders || data.orders.length === 0 ? (
+                        <tr><td colSpan="6" style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-muted)' }}>No transfer reconciliation records match these filters.</td></tr>
+                      ) : (
+                        data.orders.map(o => (
+                          <tr key={o._id}>
+                            <td>
+                              <strong>{o.orderNo}</strong>
+                              {o.collectionLetterNo && <div style={{ fontSize: '0.75rem' }}><code>{o.collectionLetterNo}</code></div>}
+                            </td>
+                            <td><code>{o.transfer_note_number || '—'}</code></td>
+                            <td>{o.toLocationId?.name} &rarr; <strong>{o.fromLocationId?.name}</strong></td>
+                            <td style={{ fontSize: '0.82rem' }}>
+                              {(o.items || []).map((it, idx) => (
+                                <div key={idx}>
+                                  {it.goodsId?.name}: Sent {it.quantitySent || 0} / Recv {it.quantityReceived || 0}
+                                  {(it.shortageQuantity || 0) > 0 && (
+                                    <span style={{ color: 'var(--danger)', fontWeight: 700 }}> (Short {it.shortageQuantity})</span>
+                                  )}
+                                </div>
+                              ))}
+                            </td>
+                            <td><span className={`badge ${o.status === 'received' ? 'badge-success' : o.status === 'received_with_shortage' ? 'badge-danger' : 'badge-info'}`}>{o.status?.replace(/_/g, ' ')}</span></td>
+                            <td>{o.shortage_status || 'none'}</td>
                           </tr>
                         ))
                       )}
