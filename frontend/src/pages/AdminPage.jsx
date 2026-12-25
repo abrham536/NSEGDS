@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useSearchParams, Link } from 'react-router-dom';
+import { useAuth } from '../context/AuthContext';
 import api from '../api/client';
 import {
   ShieldCheck,
@@ -11,13 +12,16 @@ import {
   X,
   CheckCircle,
   AlertTriangle,
-  History
+  History,
+  Trash2
 } from 'lucide-react';
 import { PasswordRequirements } from '../components/PasswordRequirements';
 import { validatePassword } from '../utils/passwordValidator';
 import { extractApiErrorMessage } from '../utils/formValidators';
 
 export const AdminPage = () => {
+  const { user: currentUser } = useAuth();
+  const currentUserId = (currentUser?._id || currentUser?.id)?.toString() || '';
   const [searchParams, setSearchParams] = useSearchParams();
   const urlTab = searchParams.get('tab');
   const [activeTab, setActiveTab] = useState(urlTab === 'users' ? 'users' : 'zone');
@@ -193,6 +197,37 @@ export const AdminPage = () => {
     }
   };
 
+  const handleDeleteUser = async (u) => {
+    if (!window.confirm(`Permanently delete account '${u.fullName}' (${u.username})?`)) return;
+    try {
+      setMsg('');
+      setErrorMsg('');
+      const res = await api.delete(`/users/${u._id}`);
+      if (res.data.success) {
+        setMsg(res.data.message || `Account '${u.username}' deleted successfully.`);
+        fetchData();
+      }
+    } catch (err) {
+      setErrorMsg(extractApiErrorMessage(err, 'Failed to delete account'));
+    }
+  };
+
+  const handleDeleteAllAdded = async (count) => {
+    if (count === 0) return;
+    if (!window.confirm(`Permanently delete ALL ${count} Zone Officer account(s) added by you? (The last active officer in an office will be kept.)`)) return;
+    try {
+      setMsg('');
+      setErrorMsg('');
+      const res = await api.delete('/users/my-added?role=zone_officer');
+      if (res.data.success) {
+        setMsg(res.data.message);
+        fetchData();
+      }
+    } catch (err) {
+      setErrorMsg(extractApiErrorMessage(err, 'Failed to delete accounts'));
+    }
+  };
+
   const handleUnlockUser = async (u) => {
     try {
       setMsg('');
@@ -238,6 +273,7 @@ export const AdminPage = () => {
   };
 
   const zoneOfficers = users.filter(u => ['zone_officer', 'ZONE_EXPERT'].includes(u.role));
+  const myAddedZoneOfficersCount = zoneOfficers.filter(u => (u.createdBy?._id || u.createdBy)?.toString() === currentUserId).length;
 
   return (
     <div>
@@ -343,9 +379,19 @@ export const AdminPage = () => {
                 Recover locked Zone Officer accounts, reset passwords, or provision a Zone Officer. At least one active Zone Officer is always required.
               </p>
             </div>
-            <button className="btn btn-primary btn-sm" onClick={() => { setModalError(''); setShowUserModal(true); }}>
-              <UserPlus size={15} /> Add Zone Officer
-            </button>
+            <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+              <button
+                className="btn btn-danger btn-sm"
+                disabled={myAddedZoneOfficersCount === 0}
+                title={myAddedZoneOfficersCount > 0 ? 'Delete all Zone Officers you added' : 'No accounts added by you'}
+                onClick={() => handleDeleteAllAdded(myAddedZoneOfficersCount)}
+              >
+                <Trash2 size={15} /> Delete All ({myAddedZoneOfficersCount})
+              </button>
+              <button className="btn btn-primary btn-sm" onClick={() => { setModalError(''); setShowUserModal(true); }}>
+                <UserPlus size={15} /> Add Zone Officer
+              </button>
+            </div>
           </div>
 
           <table>
@@ -400,6 +446,19 @@ export const AdminPage = () => {
                         <button className="btn btn-secondary btn-sm" onClick={() => handleToggleStatus(u)}>
                           {u.status === 'active' ? 'Deactivate' : 'Activate'}
                         </button>
+                        {(() => {
+                          const canDelete = (u.createdBy?._id || u.createdBy)?.toString() === currentUserId;
+                          return (
+                            <button
+                              className="btn btn-danger btn-sm"
+                              disabled={!canDelete}
+                              title={canDelete ? 'Delete account you added' : 'Only the officer who added this account can delete it'}
+                              onClick={() => handleDeleteUser(u)}
+                            >
+                              <Trash2 size={13} /> Delete
+                            </button>
+                          );
+                        })()}
                       </div>
                     </td>
                   </tr>

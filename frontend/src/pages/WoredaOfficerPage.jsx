@@ -15,12 +15,14 @@ import {
   AlertTriangle,
   FileText,
   Package,
-  X
+  X,
+  Trash2
 } from 'lucide-react';
 import { CollectionLetterModal } from '../components/CollectionLetterModal';
 
 export const WoredaOfficerPage = () => {
   const { user } = useAuth();
+  const currentUserId = (user?._id || user?.id)?.toString() || '';
   const woredaId = user?.location?._id || user?.locationId?._id || user?.locationId || '';
 
   const [activeTab, setActiveTab] = useState('verify'); // 'verify' | 'allocations' | 'kebeles' | 'staff'
@@ -43,6 +45,9 @@ export const WoredaOfficerPage = () => {
   const [modalError, setModalError] = useState('');
 
   const [showKebeleModal, setShowKebeleModal] = useState(false);
+  const [showAddKebeleOnlyModal, setShowAddKebeleOnlyModal] = useState(false);
+  const [kebeleOnlyForm, setKebeleOnlyForm] = useState({ name: '', nameAm: '', code: '' });
+  const [kebeleOnlyError, setKebeleOnlyError] = useState('');
   const [kebeleForm, setKebeleForm] = useState({
     name: '',
     nameAm: '',
@@ -206,6 +211,46 @@ export const WoredaOfficerPage = () => {
       // ignore
     }
     setShowKebeleModal(true);
+  };
+
+  const openAddKebeleOnlyModal = async () => {
+    setErrorMsg('');
+    setKebeleOnlyError('');
+    let nextCode = '';
+    try {
+      const res = await api.get(`/locations/next-code?type=kebele&parentId=${woredaId}`);
+      nextCode = res.data.data?.nextCode || '';
+    } catch {
+      // ignore
+    }
+    setKebeleOnlyForm({ name: '', nameAm: '', code: nextCode });
+    setShowAddKebeleOnlyModal(true);
+  };
+
+  const handleCreateKebeleOnly = async (e) => {
+    e.preventDefault();
+    setMsg('');
+    setErrorMsg('');
+    setKebeleOnlyError('');
+    try {
+      const res = await api.post('/locations', {
+        name: kebeleOnlyForm.name.trim(),
+        nameAm: kebeleOnlyForm.nameAm.trim() || undefined,
+        code: kebeleOnlyForm.code.trim(),
+        type: 'kebele',
+        parentId: woredaId || undefined
+      });
+      if (res.data.success) {
+        const created = res.data.data;
+        setMsg(`Kebele '${created.name}' (${created.code}) added. You can now select it as Target Kebele when adding a Kebele Officer.`);
+        setShowAddKebeleOnlyModal(false);
+        setKebeleOnlyForm({ name: '', nameAm: '', code: '' });
+        await fetchData();
+        setDistForm(prev => ({ ...prev, locationId: created._id }));
+      }
+    } catch (err) {
+      setKebeleOnlyError(extractApiErrorMessage(err, 'Failed to add Kebele'));
+    }
   };
 
   const handleCreateKebele = async (e) => {
@@ -416,6 +461,37 @@ export const WoredaOfficerPage = () => {
       }
     } catch (err) {
       setErrorMsg(extractApiErrorMessage(err, 'Failed to update account status'));
+    }
+  };
+
+  const handleDeleteUser = async (u) => {
+    if (!window.confirm(`Permanently delete account '${u.fullName}' (${u.username})?`)) return;
+    try {
+      setMsg('');
+      setErrorMsg('');
+      const res = await api.delete(`/users/${u._id}`);
+      if (res.data.success) {
+        setMsg(res.data.message || `Account '${u.username}' deleted successfully.`);
+        fetchData();
+      }
+    } catch (err) {
+      setErrorMsg(extractApiErrorMessage(err, 'Failed to delete account'));
+    }
+  };
+
+  const handleDeleteAllAdded = async (count) => {
+    if (count === 0) return;
+    if (!window.confirm(`Permanently delete ALL ${count} account(s) added by you? (The last active officer in an office will be kept.)`)) return;
+    try {
+      setMsg('');
+      setErrorMsg('');
+      const res = await api.delete('/users/my-added');
+      if (res.data.success) {
+        setMsg(res.data.message);
+        fetchData();
+      }
+    } catch (err) {
+      setErrorMsg(extractApiErrorMessage(err, 'Failed to delete accounts'));
     }
   };
 
@@ -671,11 +747,16 @@ export const WoredaOfficerPage = () => {
         </div>
       ) : activeTab === 'kebeles' ? (
         <div className="card">
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem', flexWrap: 'wrap', gap: '0.5rem' }}>
             <h3>Kebeles in Your Woreda</h3>
-            <button className="btn btn-primary btn-sm" onClick={openKebeleModal}>
-              <MapPin size={15} /> Add Kebele + Kebele Officer
-            </button>
+            <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+              <button className="btn btn-secondary btn-sm" onClick={openAddKebeleOnlyModal}>
+                <MapPin size={15} /> Add Kebele
+              </button>
+              <button className="btn btn-primary btn-sm" onClick={openKebeleModal}>
+                <MapPin size={15} /> Add Kebele + Kebele Officer
+              </button>
+            </div>
           </div>
           <table>
             <thead>
@@ -698,6 +779,25 @@ export const WoredaOfficerPage = () => {
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem', flexWrap: 'wrap', gap: '0.5rem' }}>
             <h3>Woreda Distributers &amp; Kebele Staff</h3>
             <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+              {(() => {
+                const myAddedCount = users.filter(u => (u.createdBy?._id || u.createdBy)?.toString() === currentUserId).length;
+                return (
+                  <button
+                    className="btn btn-danger btn-sm"
+                    disabled={myAddedCount === 0}
+                    title={myAddedCount > 0 ? 'Delete all accounts you added' : 'No accounts added by you'}
+                    onClick={() => handleDeleteAllAdded(myAddedCount)}
+                  >
+                    <Trash2 size={15} /> Delete All ({myAddedCount})
+                  </button>
+                );
+              })()}
+              <button
+                className="btn btn-secondary btn-sm"
+                onClick={openAddKebeleOnlyModal}
+              >
+                <MapPin size={15} /> Add Kebele
+              </button>
               <button
                 className="btn btn-secondary btn-sm"
                 onClick={() => {
@@ -743,9 +843,24 @@ export const WoredaOfficerPage = () => {
                   <td>{u.locationId?.name || '—'}</td>
                   <td><span className={`badge ${u.status === 'active' ? 'badge-success' : 'badge-danger'}`}>{u.status}</span></td>
                   <td>
-                    <button className="btn btn-secondary btn-sm" onClick={() => handleToggleUserStatus(u)}>
-                      {u.status === 'active' ? 'Deactivate' : 'Activate'}
-                    </button>
+                    <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+                      <button className="btn btn-secondary btn-sm" onClick={() => handleToggleUserStatus(u)}>
+                        {u.status === 'active' ? 'Deactivate' : 'Activate'}
+                      </button>
+                      {(() => {
+                        const canDelete = (u.createdBy?._id || u.createdBy)?.toString() === currentUserId;
+                        return (
+                          <button
+                            className="btn btn-danger btn-sm"
+                            disabled={!canDelete}
+                            title={canDelete ? 'Delete account you added' : 'Only the officer who added this account can delete it'}
+                            onClick={() => handleDeleteUser(u)}
+                          >
+                            <Trash2 size={13} /> Delete
+                          </button>
+                        );
+                      })()}
+                    </div>
                   </td>
                 </tr>
               ))}
@@ -853,11 +968,19 @@ export const WoredaOfficerPage = () => {
             <form onSubmit={handleCreateWoredaDistributer}>
               {(distForm.role === 'kebele_officer' || distForm.role === 'kebele_distributer') && (
                 <div className="form-group">
-                  <label>Target Kebele</label>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.3rem' }}>
+                    <label style={{ margin: 0 }}>Target Kebele</label>
+                    <button type="button" className="btn btn-secondary btn-sm" onClick={openAddKebeleOnlyModal}>
+                      <MapPin size={12} /> + Add Kebele
+                    </button>
+                  </div>
                   <select className="form-control" required value={distForm.locationId} onChange={e => setDistForm({ ...distForm, locationId: e.target.value })}>
                     <option value="">Select Kebele...</option>
                     {kebeles.map(k => <option key={k._id} value={k._id}>{k.name} ({k.code})</option>)}
                   </select>
+                  {kebeles.length === 0 && (
+                    <small style={{ color: 'var(--danger)' }}>No Kebeles added yet. Click &ldquo;+ Add Kebele&rdquo; first, then select it here.</small>
+                  )}
                 </div>
               )}
               <div className="form-group"><label>Full Name</label><input className="form-control" required value={distForm.fullName} onChange={e => setDistForm({ ...distForm, fullName: e.target.value })} /></div>
@@ -877,6 +1000,40 @@ export const WoredaOfficerPage = () => {
                       ? 'Create Kebele Distributer'
                       : 'Create Woreda Distributer'}
                 </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {showAddKebeleOnlyModal && (
+        <div className="modal-overlay" style={{ zIndex: 1100 }}>
+          <div className="modal-card" style={{ maxWidth: '440px' }}>
+            <div className="modal-header">
+              <h3>Add Kebele</h3>
+              <button className="btn btn-secondary btn-sm" onClick={() => { setKebeleOnlyError(''); setShowAddKebeleOnlyModal(false); }}><X size={16} /></button>
+            </div>
+            {kebeleOnlyError && (
+              <div className="alert-banner alert-danger" style={{ marginBottom: '1rem' }}>
+                <AlertTriangle size={16} /> <span>{kebeleOnlyError}</span>
+              </div>
+            )}
+            <form onSubmit={handleCreateKebeleOnly}>
+              <div className="form-group">
+                <label>Kebele Name (English)</label>
+                <input className="form-control" required value={kebeleOnlyForm.name} onChange={e => setKebeleOnlyForm({ ...kebeleOnlyForm, name: e.target.value })} placeholder="e.g. Tebassie Kebele" />
+              </div>
+              <div className="form-group">
+                <label>Kebele Name (Amharic, Optional)</label>
+                <input className="form-control" value={kebeleOnlyForm.nameAm} onChange={e => setKebeleOnlyForm({ ...kebeleOnlyForm, nameAm: e.target.value })} />
+              </div>
+              <div className="form-group">
+                <label>Kebele Code</label>
+                <input className="form-control" required value={kebeleOnlyForm.code} onChange={e => setKebeleOnlyForm({ ...kebeleOnlyForm, code: e.target.value })} />
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '1rem' }}>
+                <button type="button" className="btn btn-secondary" onClick={() => { setKebeleOnlyError(''); setShowAddKebeleOnlyModal(false); }}>Cancel</button>
+                <button type="submit" className="btn btn-primary">Save Kebele</button>
               </div>
             </form>
           </div>

@@ -67,7 +67,7 @@ const getLocationById = async (req, res) => {
 
 const createLocation = async (req, res) => {
   try {
-    const { name, nameAm, code, type, parentId } = req.body;
+    const { name, nameAm, code, type, adminType, parentId } = req.body;
 
     if (!name || !code || !type) {
       return errorResponse(res, 'Location name, code, and type are required', 400);
@@ -101,12 +101,21 @@ const createLocation = async (req, res) => {
       return errorResponse(res, `Location code ${code} is already in use`, 409);
     }
 
+    const resolvedAdminType =
+      type === 'zone'
+        ? 'ZONE'
+        : type === 'kebele'
+          ? 'KEBELE'
+          : adminType === 'CITY_ADMIN'
+            ? 'CITY_ADMIN'
+            : 'RURAL_WOREDA';
+
     const location = await Location.create({
       name: name.trim(),
       nameAm: nameAm ? nameAm.trim() : '',
       code: code.toUpperCase().trim(),
       type,
-      adminType: type === 'zone' ? 'ZONE' : type === 'kebele' ? 'KEBELE' : 'RURAL_WOREDA',
+      adminType: resolvedAdminType,
       parentId: type === 'zone' ? null : resolvedParentId
     });
 

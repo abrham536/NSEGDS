@@ -28,6 +28,7 @@ const createLocationSchema = {
       nameAm: z.string().trim().max(120).optional(),
       code: z.string({ required_error: 'Location code is required' }).trim().min(2).max(40),
       type: z.enum(['zone', 'woreda', 'kebele']),
+      adminType: z.enum(['ZONE', 'CITY_ADMIN', 'RURAL_WOREDA', 'KEBELE']).optional(),
       parentId: optionalObjectIdSchema('Parent office ID')
     })
     .refine(d => d.type === 'zone' || Boolean(d.parentId), {

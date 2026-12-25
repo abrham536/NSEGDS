@@ -489,6 +489,148 @@ const updateUserStatus = async (req, res) => {
   }
 };
 
+const deleteUser = async (req, res) => {
+  try {
+    const user = await User.findById(req.params.id);
+
+    if (!user) {
+      return errorResponse(res, 'User not found', 404);
+    }
+
+    if (req.user && req.user._id && user._id.toString() === req.user._id.toString()) {
+      return errorResponse(res, 'You cannot delete your own account', 400);
+    }
+
+    const guardError = await assertCallerCanManageUser(req.user, user);
+    if (guardError) {
+      return errorResponse(res, guardError, 403);
+    }
+
+    // Strict creator-only deletion: an officer can only delete accounts they added
+    const creatorId = user.createdBy ? (user.createdBy._id || user.createdBy).toString() : null;
+    if (!creatorId || creatorId !== req.user._id.toString()) {
+      return errorResponse(
+        res,
+        'Only the officer who added this account can delete it.',
+        403
+      );
+    }
+
+    const targetCanonicalRole = normalizeRole(user.role);
+    if (OFFICER_ROLES.includes(targetCanonicalRole) && user.status === 'active' && user.locationId) {
+      const remainingActiveOfficers = await User.countDocuments({
+        _id: { $ne: user._id },
+        locationId: user.locationId,
+        status: 'active',
+        role: { $in: ROLE_RAW_VALUES[targetCanonicalRole] || [user.role] }
+      });
+
+      if (remainingActiveOfficers === 0) {
+        return errorResponse(
+          res,
+          'An office must always keep at least one active Officer. Cannot delete the last active Officer.',
+          400
+        );
+      }
+    }
+
+    await User.findByIdAndDelete(user._id);
+
+    await logAudit(req, 'USER_DELETE', 'User', user._id, {
+      username: user.username,
+      role: user.role,
+      deletedBy: req.user.username
+    });
+
+    return successResponse(res, { _id: user._id, username: user.username }, `Account '${user.username}' deleted successfully`);
+  } catch (err) {
+    return errorResponse(res, 'Failed to delete user', 500);
+  }
+};
+
+const deleteAllMyAddedUsers = async (req, res) => {
+  try {
+    const { role } = req.query;
+    const filter = {
+      createdBy: req.user._id,
+      _id: { $ne: req.user._id }
+    };
+
+    if (role) {
+      const canonical = normalizeRole(role);
+      filter.role = { $in: ROLE_RAW_VALUES[canonical] || [role] };
+    }
+
+    const candidates = await User.find(filter);
+    if (candidates.length === 0) {
+      return successResponse(res, { deletedCount: 0, skippedCount: 0 }, 'No accounts added by you were found to delete.');
+    }
+
+    const deletedIds = [];
+    const deletedUsernames = [];
+    const skippedReasons = [];
+
+    // Track remaining active officers per (locationId, canonicalRole) so deleting multiple doesn't leave an office empty
+    const activeCountCache = new Map();
+    const getRemainingCount = async (locId, canonicalRole) => {
+      const key = `${locId.toString()}:${canonicalRole}`;
+      if (!activeCountCache.has(key)) {
+        const count = await User.countDocuments({
+          locationId: locId,
+          status: 'active',
+          role: { $in: ROLE_RAW_VALUES[canonicalRole] || [canonicalRole] }
+        });
+        activeCountCache.set(key, count);
+      }
+      return { key, count: activeCountCache.get(key) };
+    };
+
+    for (const target of candidates) {
+      const guardError = await assertCallerCanManageUser(req.user, target);
+      if (guardError) {
+        skippedReasons.push(`${target.username}: ${guardError}`);
+        continue;
+      }
+
+      const targetCanonicalRole = normalizeRole(target.role);
+      if (OFFICER_ROLES.includes(targetCanonicalRole) && target.status === 'active' && target.locationId) {
+        const { key, count } = await getRemainingCount(target.locationId, targetCanonicalRole);
+        if (count <= 1) {
+          skippedReasons.push(`${target.username}: last active officer for office`);
+          continue;
+        }
+        activeCountCache.set(key, count - 1);
+      }
+
+      deletedIds.push(target._id);
+      deletedUsernames.push(target.username);
+    }
+
+    if (deletedIds.length > 0) {
+      await User.deleteMany({ _id: { $in: deletedIds } });
+      await logAudit(req, 'USER_DELETE_ALL', 'User', req.user._id, {
+        deletedCount: deletedIds.length,
+        deletedUsernames,
+        skippedCount: skippedReasons.length,
+        deletedBy: req.user.username
+      });
+    }
+
+    const msg =
+      skippedReasons.length > 0
+        ? `Deleted ${deletedIds.length} account(s). Skipped ${skippedReasons.length} protected account(s): ${skippedReasons.join('; ')}`
+        : `Deleted ${deletedIds.length} account(s) added by you.`;
+
+    return successResponse(
+      res,
+      { deletedCount: deletedIds.length, skippedCount: skippedReasons.length, deletedUsernames },
+      msg
+    );
+  } catch (err) {
+    return errorResponse(res, 'Failed to delete accounts', 500);
+  }
+};
+
 /**
  * Returns verified receiving offices, their valid active Officers, and registered active Distributers.
  * - For Zone Officer / Zone Distributer: returns Woredas under the Zone with Woreda Officers & Woreda Distributers.
@@ -609,5 +751,7 @@ module.exports = {
   createUser,
   updateUser,
   resetPassword,
-  updateUserStatus
+  updateUserStatus,
+  deleteUser,
+  deleteAllMyAddedUsers
 };

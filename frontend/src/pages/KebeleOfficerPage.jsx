@@ -14,12 +14,14 @@ import {
   CheckCircle,
   AlertTriangle,
   FileText,
-  X
+  X,
+  Trash2
 } from 'lucide-react';
 import { CollectionLetterModal } from '../components/CollectionLetterModal';
 
 export const KebeleOfficerPage = () => {
   const { user } = useAuth();
+  const currentUserId = (user?._id || user?.id)?.toString() || '';
   const kebeleId = user?.location?._id || user?.locationId?._id || user?.locationId || '';
   const [activeTab, setActiveTab] = useState('reversals'); // 'reversals' | 'allocations' | 'returned' | 'staff'
   const [reversalRequests, setReversalRequests] = useState([]);
@@ -196,6 +198,37 @@ export const KebeleOfficerPage = () => {
       }
     } catch (err) {
       setErrorMsg(extractApiErrorMessage(err, 'Failed to update status'));
+    }
+  };
+
+  const handleDeleteUser = async (u) => {
+    if (!window.confirm(`Permanently delete account '${u.fullName}' (${u.username})?`)) return;
+    try {
+      setMsg('');
+      setErrorMsg('');
+      const res = await api.delete(`/users/${u._id}`);
+      if (res.data.success) {
+        setMsg(res.data.message || `Account '${u.username}' deleted successfully.`);
+        fetchData();
+      }
+    } catch (err) {
+      setErrorMsg(extractApiErrorMessage(err, 'Failed to delete account'));
+    }
+  };
+
+  const handleDeleteAllAdded = async (count) => {
+    if (count === 0) return;
+    if (!window.confirm(`Permanently delete ALL ${count} Kebele Distributer account(s) added by you?`)) return;
+    try {
+      setMsg('');
+      setErrorMsg('');
+      const res = await api.delete('/users/my-added?role=distributer');
+      if (res.data.success) {
+        setMsg(res.data.message);
+        fetchData();
+      }
+    } catch (err) {
+      setErrorMsg(extractApiErrorMessage(err, 'Failed to delete accounts'));
     }
   };
 
@@ -416,11 +449,29 @@ export const KebeleOfficerPage = () => {
         </div>
       ) : (
         <div className="card">
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem', flexWrap: 'wrap', gap: '0.5rem' }}>
             <h3>Kebele Distributers</h3>
-            <button className="btn btn-primary btn-sm" onClick={() => { setModalError(''); setShowDistModal(true); }}>
-              <UserPlus size={15} /> Add Kebele Distributer
-            </button>
+            <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+              {(() => {
+                const myAddedDistCount = kebeleUsers.filter(
+                  u => ['distributer', 'STOREKEEPER', 'store_manager'].includes(u.role) &&
+                    (u.createdBy?._id || u.createdBy)?.toString() === currentUserId
+                ).length;
+                return (
+                  <button
+                    className="btn btn-danger btn-sm"
+                    disabled={myAddedDistCount === 0}
+                    title={myAddedDistCount > 0 ? 'Delete all Kebele Distributers you added' : 'No accounts added by you'}
+                    onClick={() => handleDeleteAllAdded(myAddedDistCount)}
+                  >
+                    <Trash2 size={15} /> Delete All ({myAddedDistCount})
+                  </button>
+                );
+              })()}
+              <button className="btn btn-primary btn-sm" onClick={() => { setModalError(''); setShowDistModal(true); }}>
+                <UserPlus size={15} /> Add Kebele Distributer
+              </button>
+            </div>
           </div>
           <table>
             <thead>
@@ -451,6 +502,19 @@ export const KebeleOfficerPage = () => {
                       <button className="btn btn-secondary btn-sm" onClick={() => handleToggleUserStatus(u)}>
                         {u.status === 'active' ? 'Deactivate' : 'Activate'}
                       </button>
+                      {(() => {
+                        const canDelete = (u.createdBy?._id || u.createdBy)?.toString() === currentUserId;
+                        return (
+                          <button
+                            className="btn btn-danger btn-sm"
+                            disabled={!canDelete}
+                            title={canDelete ? 'Delete account you added' : 'Only the officer who added this account can delete it'}
+                            onClick={() => handleDeleteUser(u)}
+                          >
+                            <Trash2 size={13} /> Delete
+                          </button>
+                        );
+                      })()}
                     </div>
                   </td>
                 </tr>

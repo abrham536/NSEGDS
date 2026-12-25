@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { useAuth } from '../context/AuthContext';
 import api from '../api/client';
 import { extractApiErrorMessage } from '../utils/formValidators';
 import { validatePassword } from '../utils/passwordValidator';
@@ -15,11 +16,15 @@ import {
   ArrowRightLeft,
   Bell,
   FileText,
-  X
+  X,
+  Trash2
 } from 'lucide-react';
 import { CollectionLetterModal } from '../components/CollectionLetterModal';
 
 export const ZoneExpertPage = () => {
+  const { user } = useAuth();
+  const currentUserId = (user?._id || user?.id)?.toString() || '';
+  const zoneId = user?.location?._id || user?.locationId?._id || user?.locationId || '';
   const [activeTab, setActiveTab] = useState('overview'); // 'overview' | 'allocations' | 'woredas' | 'catalog' | 'staff'
   const [summary, setSummary] = useState(null);
   const [woredas, setWoredas] = useState([]);
@@ -37,6 +42,9 @@ export const ZoneExpertPage = () => {
 
   // Modals
   const [showWoredaModal, setShowWoredaModal] = useState(false);
+  const [showAddWoredaOnlyModal, setShowAddWoredaOnlyModal] = useState(false);
+  const [woredaOnlyForm, setWoredaOnlyForm] = useState({ name: '', nameAm: '', code: '', adminType: 'RURAL_WOREDA' });
+  const [woredaOnlyError, setWoredaOnlyError] = useState('');
   const [includeWoredaDist, setIncludeWoredaDist] = useState(true);
   const [woredaForm, setWoredaForm] = useState({
     name: '',
@@ -116,6 +124,48 @@ export const ZoneExpertPage = () => {
       // ignore
     }
     setShowWoredaModal(true);
+  };
+
+  const openAddWoredaOnlyModal = async () => {
+    setErrorMsg('');
+    setWoredaOnlyError('');
+    let nextCode = 'NSZ-W29';
+    try {
+      const res = await api.get('/locations/next-code?type=woreda');
+      nextCode = res.data.data?.nextCode || nextCode;
+    } catch {
+      // ignore
+    }
+    setWoredaOnlyForm({ name: '', nameAm: '', code: nextCode, adminType: 'RURAL_WOREDA' });
+    setShowAddWoredaOnlyModal(true);
+  };
+
+  const handleCreateWoredaOnly = async (e) => {
+    e.preventDefault();
+    setMsg('');
+    setErrorMsg('');
+    setWoredaOnlyError('');
+    try {
+      const res = await api.post('/locations', {
+        name: woredaOnlyForm.name.trim(),
+        nameAm: woredaOnlyForm.nameAm.trim() || undefined,
+        code: woredaOnlyForm.code.trim(),
+        type: 'woreda',
+        adminType: woredaOnlyForm.adminType,
+        parentId: zoneId || undefined
+      });
+      if (res.data.success) {
+        const created = res.data.data;
+        const typeLabel = created.adminType === 'CITY_ADMIN' ? 'City Administration' : 'Woreda';
+        setMsg(`${typeLabel} '${created.name}' (${created.code}) added. You can now select it as Target Woreda / City Administration when adding an Officer.`);
+        setShowAddWoredaOnlyModal(false);
+        setWoredaOnlyForm({ name: '', nameAm: '', code: '', adminType: 'RURAL_WOREDA' });
+        await fetchData();
+        setDistForm(prev => ({ ...prev, locationId: created._id }));
+      }
+    } catch (err) {
+      setWoredaOnlyError(extractApiErrorMessage(err, 'Failed to add Woreda / City Administration'));
+    }
   };
 
   const handleCreateWoreda = async (e) => {
@@ -415,6 +465,37 @@ export const ZoneExpertPage = () => {
     }
   };
 
+  const handleDeleteUser = async (u) => {
+    if (!window.confirm(`Permanently delete account '${u.fullName}' (${u.username})?`)) return;
+    try {
+      setMsg('');
+      setErrorMsg('');
+      const res = await api.delete(`/users/${u._id}`);
+      if (res.data.success) {
+        setMsg(res.data.message || `Account '${u.username}' deleted successfully.`);
+        fetchData();
+      }
+    } catch (err) {
+      setErrorMsg(extractApiErrorMessage(err, 'Failed to delete user'));
+    }
+  };
+
+  const handleDeleteAllAdded = async (count) => {
+    if (count === 0) return;
+    if (!window.confirm(`Permanently delete ALL ${count} account(s) added by you? (The last active officer in an office will be kept.)`)) return;
+    try {
+      setMsg('');
+      setErrorMsg('');
+      const res = await api.delete('/users/my-added');
+      if (res.data.success) {
+        setMsg(res.data.message);
+        fetchData();
+      }
+    } catch (err) {
+      setErrorMsg(extractApiErrorMessage(err, 'Failed to delete accounts'));
+    }
+  };
+
   const metrics = summary?.metrics || {};
 
   return (
@@ -451,7 +532,7 @@ export const ZoneExpertPage = () => {
           Monthly Woreda Allocations ({allocationsData.outgoing?.length || 0})
         </button>
         <button className={`tab-btn ${activeTab === 'woredas' ? 'active' : ''}`} onClick={() => setActiveTab('woredas')}>
-          Woredas ({woredas.length})
+          Woredas / City Administrations ({woredas.length})
         </button>
         <button className={`tab-btn ${activeTab === 'catalog' ? 'active' : ''}`} onClick={() => setActiveTab('catalog')}>
           Goods &amp; Quota Rules ({goods.length})
@@ -559,17 +640,22 @@ export const ZoneExpertPage = () => {
         </div>
       ) : activeTab === 'woredas' ? (
         <div className="card">
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
-            <h3>North Shewa Woredas</h3>
-            <button className="btn btn-primary btn-sm" onClick={openWoredaModal}>
-              <MapPin size={15} /> Add Woreda + Woreda Officer
-            </button>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem', flexWrap: 'wrap', gap: '0.5rem' }}>
+            <h3>North Shewa Woredas / City Administrations</h3>
+            <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+              <button className="btn btn-secondary btn-sm" onClick={openAddWoredaOnlyModal}>
+                <MapPin size={15} /> Add Woreda / City Administration
+              </button>
+              <button className="btn btn-primary btn-sm" onClick={openWoredaModal}>
+                <MapPin size={15} /> Add Woreda / City Admin + Officer
+              </button>
+            </div>
           </div>
           <table>
             <thead>
               <tr>
                 <th>Code</th>
-                <th>Woreda Name</th>
+                <th>Woreda / City Administration Name</th>
                 <th>Amharic</th>
                 <th>Type</th>
                 <th>Status</th>
@@ -581,7 +667,11 @@ export const ZoneExpertPage = () => {
                   <td><strong>{w.code}</strong></td>
                   <td>{w.name}</td>
                   <td>{w.nameAm || '—'}</td>
-                  <td>{w.adminType}</td>
+                  <td>
+                    <span className={`badge ${w.adminType === 'CITY_ADMIN' ? 'badge-info' : 'badge-secondary'}`}>
+                      {w.adminType === 'CITY_ADMIN' ? 'City Administration' : 'Woreda'}
+                    </span>
+                  </td>
                   <td><span className="badge badge-success">{w.status}</span></td>
                 </tr>
               ))}
@@ -639,6 +729,25 @@ export const ZoneExpertPage = () => {
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem', flexWrap: 'wrap', gap: '0.5rem' }}>
             <h3>Hierarchical Staff Under Zone</h3>
             <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+              {(() => {
+                const myAddedCount = users.filter(u => (u.createdBy?._id || u.createdBy)?.toString() === currentUserId).length;
+                return (
+                  <button
+                    className="btn btn-danger btn-sm"
+                    disabled={myAddedCount === 0}
+                    title={myAddedCount > 0 ? 'Delete all accounts you added' : 'No accounts added by you'}
+                    onClick={() => handleDeleteAllAdded(myAddedCount)}
+                  >
+                    <Trash2 size={15} /> Delete All ({myAddedCount})
+                  </button>
+                );
+              })()}
+              <button
+                className="btn btn-secondary btn-sm"
+                onClick={openAddWoredaOnlyModal}
+              >
+                <MapPin size={15} /> Add Woreda / City Administration
+              </button>
               <button
                 className="btn btn-secondary btn-sm"
                 onClick={() => {
@@ -684,9 +793,24 @@ export const ZoneExpertPage = () => {
                   <td>{u.locationId?.name || '—'}</td>
                   <td><span className={`badge ${u.status === 'active' ? 'badge-success' : 'badge-danger'}`}>{u.status}</span></td>
                   <td>
-                    <button className="btn btn-secondary btn-sm" onClick={() => handleToggleUserStatus(u)}>
-                      {u.status === 'active' ? 'Deactivate' : 'Activate'}
-                    </button>
+                    <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+                      <button className="btn btn-secondary btn-sm" onClick={() => handleToggleUserStatus(u)}>
+                        {u.status === 'active' ? 'Deactivate' : 'Activate'}
+                      </button>
+                      {(() => {
+                        const canDelete = (u.createdBy?._id || u.createdBy)?.toString() === currentUserId;
+                        return (
+                          <button
+                            className="btn btn-danger btn-sm"
+                            disabled={!canDelete}
+                            title={canDelete ? 'Delete account you added' : 'Only the officer who added this account can delete it'}
+                            onClick={() => handleDeleteUser(u)}
+                          >
+                            <Trash2 size={13} /> Delete
+                          </button>
+                        );
+                      })()}
+                    </div>
                   </td>
                 </tr>
               ))}
@@ -695,12 +819,12 @@ export const ZoneExpertPage = () => {
         </div>
       )}
 
-      {/* Modal: Create Woreda + Officer */}
+      {/* Modal: Create Woreda / City Administration + Officer */}
       {showWoredaModal && (
         <div className="modal-overlay">
           <div className="modal-card" style={{ maxWidth: '500px' }}>
             <div className="modal-header">
-              <h3>Create Woreda &amp; Woreda Officer</h3>
+              <h3>Create Woreda / City Administration &amp; Officer</h3>
               <button className="btn btn-secondary btn-sm" onClick={() => { setModalError(''); setShowWoredaModal(false); }}><X size={16} /></button>
             </div>
             {modalError && (
@@ -709,8 +833,15 @@ export const ZoneExpertPage = () => {
               </div>
             )}
             <form onSubmit={handleCreateWoreda}>
-              <div className="form-group"><label>Woreda Name</label><input className="form-control" required value={woredaForm.name} onChange={e => setWoredaForm({ ...woredaForm, name: e.target.value })} /></div>
-              <div className="form-group"><label>Woreda Code</label><input className="form-control" required value={woredaForm.code} onChange={e => setWoredaForm({ ...woredaForm, code: e.target.value })} /></div>
+              <div className="form-group">
+                <label>Type</label>
+                <select className="form-control" value={woredaForm.adminType} onChange={e => setWoredaForm({ ...woredaForm, adminType: e.target.value })}>
+                  <option value="RURAL_WOREDA">Woreda (Rural Woreda)</option>
+                  <option value="CITY_ADMIN">City Administration</option>
+                </select>
+              </div>
+              <div className="form-group"><label>Woreda / City Administration Name</label><input className="form-control" required value={woredaForm.name} onChange={e => setWoredaForm({ ...woredaForm, name: e.target.value })} /></div>
+              <div className="form-group"><label>Code</label><input className="form-control" required value={woredaForm.code} onChange={e => setWoredaForm({ ...woredaForm, code: e.target.value })} /></div>
               <div className="form-group"><label>Officer Full Name</label><input className="form-control" required value={woredaForm.officerFullName} onChange={e => setWoredaForm({ ...woredaForm, officerFullName: e.target.value })} /></div>
               <div className="form-group"><label>Officer Username</label><input className="form-control" required value={woredaForm.officerUsername} onChange={e => setWoredaForm({ ...woredaForm, officerUsername: e.target.value })} /></div>
               <div className="form-group"><label>Officer Phone (Optional)</label><input className="form-control" value={woredaForm.officerPhone} onChange={e => setWoredaForm({ ...woredaForm, officerPhone: e.target.value })} placeholder="0911223344" /></div>
@@ -770,11 +901,23 @@ export const ZoneExpertPage = () => {
             <form onSubmit={handleCreateZoneDistributer}>
               {(distForm.role === 'woreda_officer' || distForm.role === 'woreda_distributer') && (
                 <div className="form-group">
-                  <label>Target Woreda</label>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.3rem' }}>
+                    <label style={{ margin: 0 }}>Target Woreda / City Administration</label>
+                    <button type="button" className="btn btn-secondary btn-sm" onClick={openAddWoredaOnlyModal}>
+                      <MapPin size={12} /> + Add Woreda / City Admin
+                    </button>
+                  </div>
                   <select className="form-control" required value={distForm.locationId} onChange={e => setDistForm({ ...distForm, locationId: e.target.value })}>
-                    <option value="">Select Woreda...</option>
-                    {woredas.map(w => <option key={w._id} value={w._id}>{w.name} ({w.code})</option>)}
+                    <option value="">Select Woreda or City Administration...</option>
+                    {woredas.map(w => (
+                      <option key={w._id} value={w._id}>
+                        {w.name} ({w.code}) — {w.adminType === 'CITY_ADMIN' ? 'City Administration' : 'Woreda'}
+                      </option>
+                    ))}
                   </select>
+                  {woredas.length === 0 && (
+                    <small style={{ color: 'var(--danger)' }}>No Woredas or City Administrations added yet. Click &ldquo;+ Add Woreda / City Admin&rdquo; first, then select it here.</small>
+                  )}
                 </div>
               )}
               <div className="form-group"><label>Full Name</label><input className="form-control" required value={distForm.fullName} onChange={e => setDistForm({ ...distForm, fullName: e.target.value })} /></div>
@@ -794,6 +937,48 @@ export const ZoneExpertPage = () => {
                       ? 'Create Woreda Distributer'
                       : 'Create Zone Distributer'}
                 </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Add Woreda / City Administration Only */}
+      {showAddWoredaOnlyModal && (
+        <div className="modal-overlay" style={{ zIndex: 1100 }}>
+          <div className="modal-card" style={{ maxWidth: '440px' }}>
+            <div className="modal-header">
+              <h3>Add Woreda / City Administration</h3>
+              <button className="btn btn-secondary btn-sm" onClick={() => { setWoredaOnlyError(''); setShowAddWoredaOnlyModal(false); }}><X size={16} /></button>
+            </div>
+            {woredaOnlyError && (
+              <div className="alert-banner alert-danger" style={{ marginBottom: '1rem' }}>
+                <AlertTriangle size={16} /> <span>{woredaOnlyError}</span>
+              </div>
+            )}
+            <form onSubmit={handleCreateWoredaOnly}>
+              <div className="form-group">
+                <label>Type</label>
+                <select className="form-control" value={woredaOnlyForm.adminType} onChange={e => setWoredaOnlyForm({ ...woredaOnlyForm, adminType: e.target.value })}>
+                  <option value="RURAL_WOREDA">Woreda (Rural Woreda)</option>
+                  <option value="CITY_ADMIN">City Administration</option>
+                </select>
+              </div>
+              <div className="form-group">
+                <label>Woreda / City Administration Name (English)</label>
+                <input className="form-control" required value={woredaOnlyForm.name} onChange={e => setWoredaOnlyForm({ ...woredaOnlyForm, name: e.target.value })} placeholder="e.g. Ankober or Debre Berhan" />
+              </div>
+              <div className="form-group">
+                <label>Name (Amharic, Optional)</label>
+                <input className="form-control" value={woredaOnlyForm.nameAm} onChange={e => setWoredaOnlyForm({ ...woredaOnlyForm, nameAm: e.target.value })} />
+              </div>
+              <div className="form-group">
+                <label>Code</label>
+                <input className="form-control" required value={woredaOnlyForm.code} onChange={e => setWoredaOnlyForm({ ...woredaOnlyForm, code: e.target.value })} />
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '1rem' }}>
+                <button type="button" className="btn btn-secondary" onClick={() => { setWoredaOnlyError(''); setShowAddWoredaOnlyModal(false); }}>Cancel</button>
+                <button type="submit" className="btn btn-primary">Save</button>
               </div>
             </form>
           </div>

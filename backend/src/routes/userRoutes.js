@@ -26,5 +26,7 @@ router.post('/', requireRoles('admin', 'zone_officer', 'woreda_officer', 'kebele
 router.put('/:id', requireRoles('admin', 'zone_officer', 'woreda_officer', 'kebele_officer'), validate(updateUserSchema), userController.updateUser);
 router.post('/:id/reset-password', requireRoles('admin', 'zone_officer', 'woreda_officer', 'kebele_officer'), validate(resetPasswordSchema), userController.resetPassword);
 router.patch('/:id/status', requireRoles('admin', 'zone_officer', 'woreda_officer', 'kebele_officer'), validate(updateUserStatusSchema), userController.updateUserStatus);
+router.delete('/my-added', requireRoles('admin', 'zone_officer', 'woreda_officer', 'kebele_officer'), userController.deleteAllMyAddedUsers);
+router.delete('/:id', requireRoles('admin', 'zone_officer', 'woreda_officer', 'kebele_officer'), validate(getUserByIdSchema), userController.deleteUser);
 
 module.exports = router;
