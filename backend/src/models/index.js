@@ -17,6 +17,7 @@ const AuditLog = require('./AuditLog');
 const Counter = require('./Counter');
 const Setting = require('./Setting');
 const MonthlyAllocation = require('./MonthlyAllocation');
+const PaymentTransaction = require('./PaymentTransaction');
 
 module.exports = {
   Location,
@@ -36,5 +37,6 @@ module.exports = {
   AuditLog,
   Counter,
   Setting,
-  MonthlyAllocation
+  MonthlyAllocation,
+  PaymentTransaction
 };

@@ -87,12 +87,13 @@ const recordDistribution = async (req, res) => {
       return errorResponse(res, 'Access denied: cannot record distribution outside your Kebele store', 403);
     }
 
-    const { beneficiaryId, items, collectedBy } = req.body;
+    const { beneficiaryId, items, collectedBy, payment } = req.body;
     const distribution = await distributionService.executeDistribution({
       beneficiaryId,
       kebeleId,
       items,
       collectedBy,
+      payment,
       userId: req.user._id,
       allowedGots: Array.isArray(req.user.assignedGots) ? req.user.assignedGots : []
     });
@@ -102,6 +103,8 @@ const recordDistribution = async (req, res) => {
       beneficiaryId,
       kebeleId,
       periodKey: distribution.periodKey,
+      paymentMethod: distribution.paymentMethod,
+      paymentReference: distribution.paymentReference || null,
       collectorType: distribution.collectorType,
       collectorName: distribution.collectorName,
       collectorId: distribution.collectorId,
@@ -232,6 +235,12 @@ const verifyReceiptCode = async (req, res) => {
         collectorId: distribution.collectorId,
         items: distribution.items,
         totalCash: distribution.totalCash,
+        paymentMethod: distribution.paymentMethod || 'CASH',
+        paymentStatus: distribution.paymentStatus || 'PAID',
+        paymentReference: distribution.paymentReference || '',
+        paymentGatewayRef: distribution.paymentGatewayRef || '',
+        paymentAccountMasked: distribution.paymentAccountMasked || '',
+        paymentRefundRef: distribution.paymentRefundRef || '',
         distributedBy: distribution.distributedBy
       },
       'Receipt verified in official ledger'

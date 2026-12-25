@@ -12,9 +12,11 @@ import {
   Search,
   ShieldCheck,
   RotateCcw,
-  X
+  X,
+  CreditCard
 } from 'lucide-react';
 import { formatEthiopianDate } from '../utils/ethiopianDate';
+import { SamplePaymentModal, PaymentMethodBadge } from '../components/SamplePaymentModal';
 
 export const DistributionPage = () => {
   const { user, hasRole } = useAuth();
@@ -38,6 +40,18 @@ export const DistributionPage = () => {
   const [collectorType, setCollectorType] = useState('HEAD'); // 'HEAD' | 'PROXY'
   const [collectorName, setCollectorName] = useState('');
   const [collectorId, setCollectorId] = useState('');
+
+  // Sample Electronic Payment Gateway state
+  const [sampleProviders, setSampleProviders] = useState([
+    { code: 'TELEBIRR_SAMPLE', name: 'Telebirr (Sample Gateway)', accountLabel: 'Telebirr Mobile Number (09... / 07...)' },
+    { code: 'CBE_BIRR_SAMPLE', name: 'CBE Birr (Sample Gateway)', accountLabel: 'CBE Birr Phone / Account' },
+    { code: 'CHAPA_SAMPLE', name: 'Chapa Checkout (Sample Gateway)', accountLabel: 'Payer Phone / Wallet ID' }
+  ]);
+  const [paymentMethod, setPaymentMethod] = useState('CASH');
+  const [payerAccount, setPayerAccount] = useState('');
+  const [pendingPaymentTx, setPendingPaymentTx] = useState(null);
+  const [authorizedPayment, setAuthorizedPayment] = useState(null);
+  const [initiatingPayment, setInitiatingPayment] = useState(false);
 
   // BR-21 Reversal modals
   const [showReversalReqModal, setShowReversalReqModal] = useState(false);
@@ -64,16 +78,20 @@ export const DistributionPage = () => {
 
   const fetchInitialData = async () => {
     try {
-      const [benRes, distRes, planRes, qrRes] = await Promise.all([
+      const [benRes, distRes, planRes, qrRes, gwRes] = await Promise.all([
         api.get('/beneficiaries?status=verified'),
         api.get('/distributions'),
         api.get('/supply-orders/allocation-plan').catch(() => ({ data: { success: false } })),
-        api.get('/quota-rules').catch(() => ({ data: { success: false } }))
+        api.get('/quota-rules').catch(() => ({ data: { success: false } })),
+        api.get('/payment-gateway/providers').catch(() => ({ data: { success: false } }))
       ]);
       if (benRes.data.success) setBeneficiaries(benRes.data.data || []);
       if (distRes.data.success) setDistributions(distRes.data.data || []);
       if (planRes.data.success) setAllocationPlan(planRes.data.data);
       if (qrRes.data.success) setZoneQuotaRules((qrRes.data.data || []).filter(r => r.active !== false));
+      if (gwRes.data.success && Array.isArray(gwRes.data.data?.providers)) {
+        setSampleProviders(gwRes.data.data.providers);
+      }
     } catch {
       setErrorMsg('Failed to initialize distribution module');
     }
@@ -90,6 +108,10 @@ export const DistributionPage = () => {
     setCollectorType('HEAD');
     setCollectorName('');
     setCollectorId('');
+    setPaymentMethod('CASH');
+    setPayerAccount('');
+    setPendingPaymentTx(null);
+    setAuthorizedPayment(null);
     setErrorMsg('');
 
     if (!benId) return;
@@ -104,6 +126,7 @@ export const DistributionPage = () => {
           initial[q.goods._id] = q.remaining > 0 ? q.remaining : 0;
         });
         setDistQuantities(initial);
+        setPayerAccount(res.data.data.beneficiary?.phone || '');
       }
     } catch (err) {
       setErrorMsg(extractApiErrorMessage(err, 'Failed to calculate quota status'));
@@ -140,6 +163,18 @@ export const DistributionPage = () => {
       return;
     }
 
+    const totalPayable = quotaInfo.quotas.reduce(
+      (sum, q) => sum + Number(distQuantities[q.goods._id] || 0) * Number(q.goods.priceCeiling || 0),
+      0
+    );
+
+    if (paymentMethod !== 'CASH' && totalPayable > 0) {
+      if (!authorizedPayment || authorizedPayment.provider !== paymentMethod) {
+        setErrorMsg('Please complete and authorize the sample electronic payment before issuing the receipt.');
+        return;
+      }
+    }
+
     try {
       setLoading(true);
       const res = await api.post('/distributions', {
@@ -148,12 +183,18 @@ export const DistributionPage = () => {
         items: itemsToDistribute,
         collectedBy: collectorType === 'PROXY'
           ? { collectorType: 'PROXY', collectorName: collectorName.trim(), collectorId: collectorId.trim() }
-          : { collectorType: 'HEAD' }
+          : { collectorType: 'HEAD' },
+        payment:
+          paymentMethod !== 'CASH' && totalPayable > 0
+            ? { method: paymentMethod, paymentReference: authorizedPayment.reference }
+            : { method: 'CASH' }
       });
 
       if (res.data.success) {
         setSuccessMsg(`Distribution saved! Receipt #${res.data.data.receiptNo} issued.`);
         setCurrentReceipt(res.data.data);
+        setAuthorizedPayment(null);
+        setPendingPaymentTx(null);
         fetchInitialData();
         handleSelectBeneficiary(selectedBeneficiaryId);
       }
@@ -161,6 +202,52 @@ export const DistributionPage = () => {
       setErrorMsg(extractApiErrorMessage(err, 'Distribution blocked'));
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleInitiateSamplePayment = async () => {
+    setErrorMsg('');
+    setSuccessMsg('');
+
+    if (!selectedBeneficiaryId || !quotaInfo) {
+      setErrorMsg('Please select a verified household first');
+      return;
+    }
+
+    const itemsToPay = [];
+    for (const q of quotaInfo.quotas) {
+      const qty = Number(distQuantities[q.goods._id] || 0);
+      if (qty > 0) {
+        itemsToPay.push({ goodsId: q.goods._id, quantity: qty });
+      }
+    }
+
+    if (itemsToPay.length === 0) {
+      setErrorMsg('Enter a positive quantity for at least one commodity before paying');
+      return;
+    }
+    if (!payerAccount.trim() || payerAccount.trim().length < 8) {
+      setErrorMsg('Enter a valid payer phone number or wallet account (min 8 characters)');
+      return;
+    }
+
+    try {
+      setInitiatingPayment(true);
+      const res = await api.post('/payment-gateway/initiate', {
+        beneficiaryId: selectedBeneficiaryId,
+        kebeleId: userLocationId || quotaInfo.beneficiary.kebeleId,
+        provider: paymentMethod,
+        payerAccount: payerAccount.trim(),
+        items: itemsToPay
+      });
+      if (res.data.success) {
+        setAuthorizedPayment(null);
+        setPendingPaymentTx(res.data.data);
+      }
+    } catch (err) {
+      setErrorMsg(extractApiErrorMessage(err, 'Failed to initiate sample electronic payment'));
+    } finally {
+      setInitiatingPayment(false);
     }
   };
 
@@ -427,14 +514,130 @@ export const DistributionPage = () => {
                           className="form-control"
                           style={{ width: '110px' }}
                           value={distQuantities[q.goods._id] ?? 0}
-                          onChange={e => setDistQuantities({ ...distQuantities, [q.goods._id]: e.target.value })}
+                          onChange={e => {
+                            setDistQuantities({ ...distQuantities, [q.goods._id]: e.target.value });
+                            if (authorizedPayment) setAuthorizedPayment(null);
+                          }}
                         />
                       </div>
                     );
                   })}
                 </div>
 
-                <button type="submit" className="btn btn-primary" disabled={loading}>
+                {/* 4. Payment Settlement (Cash vs Default Sample Electronic Gateway) */}
+                {(() => {
+                  const totalPayable = Number(
+                    quotaInfo.quotas
+                      .reduce(
+                        (sum, q) => sum + Number(distQuantities[q.goods._id] || 0) * Number(q.goods.priceCeiling || 0),
+                        0
+                      )
+                      .toFixed(2)
+                  );
+                  const activeProvider = sampleProviders.find(p => p.code === paymentMethod);
+
+                  return (
+                    <div className="card" style={{ background: '#f8fafc', padding: '0.85rem', marginBottom: '1rem' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
+                        <span style={{ fontWeight: 700, fontSize: '0.85rem', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                          <CreditCard size={15} color="var(--primary)" /> 4. Payment Settlement (Sample Gateway Supported)
+                        </span>
+                        <strong style={{ color: 'var(--primary)', fontSize: '0.92rem' }}>
+                          Total Payable: {totalPayable.toFixed(2)} ETB
+                        </strong>
+                      </div>
+
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.85rem', marginBottom: '0.6rem', fontSize: '0.84rem' }}>
+                        <label style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+                          <input
+                            type="radio"
+                            checked={paymentMethod === 'CASH'}
+                            onChange={() => {
+                              setPaymentMethod('CASH');
+                              setAuthorizedPayment(null);
+                            }}
+                          />
+                          Cash at Counter
+                        </label>
+                        {sampleProviders.map(p => (
+                          <label key={p.code} style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+                            <input
+                              type="radio"
+                              checked={paymentMethod === p.code}
+                              onChange={() => {
+                                setPaymentMethod(p.code);
+                                setAuthorizedPayment(null);
+                              }}
+                            />
+                            {p.name}
+                          </label>
+                        ))}
+                      </div>
+
+                      {paymentMethod !== 'CASH' && totalPayable > 0 && (
+                        <div style={{ borderTop: '1px solid var(--border)', paddingTop: '0.65rem' }}>
+                          <div style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: '0.5rem', alignItems: 'center' }}>
+                            <input
+                              type="text"
+                              className="form-control"
+                              placeholder={activeProvider?.accountLabel || 'Payer Phone / Wallet Account'}
+                              value={payerAccount}
+                              onChange={e => {
+                                setPayerAccount(e.target.value);
+                                if (authorizedPayment) setAuthorizedPayment(null);
+                              }}
+                            />
+                            <button
+                              type="button"
+                              className="btn btn-secondary"
+                              disabled={initiatingPayment}
+                              onClick={handleInitiateSamplePayment}
+                            >
+                              <CreditCard size={14} /> {initiatingPayment ? 'Opening...' : 'Pay via Sample Gateway'}
+                            </button>
+                          </div>
+
+                          {authorizedPayment && (
+                            <div
+                              style={{
+                                marginTop: '0.6rem',
+                                padding: '0.55rem 0.75rem',
+                                background: '#dcfce7',
+                                border: '1px solid #86efac',
+                                borderRadius: '6px',
+                                color: '#166534',
+                                fontSize: '0.82rem',
+                                display: 'flex',
+                                justifyContent: 'space-between',
+                                alignItems: 'center'
+                              }}
+                            >
+                              <span>
+                                <CheckCircle size={14} style={{ verticalAlign: 'middle', marginRight: '0.35rem' }} />
+                                Authorized via <strong>{activeProvider?.name || paymentMethod}</strong> ({authorizedPayment.payerAccountMasked})
+                              </span>
+                              <code>{authorizedPayment.gatewayTransactionId}</code>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
+
+                <button
+                  type="submit"
+                  className="btn btn-primary"
+                  disabled={
+                    loading ||
+                    (paymentMethod !== 'CASH' &&
+                      quotaInfo.quotas.reduce(
+                        (sum, q) => sum + Number(distQuantities[q.goods._id] || 0) * Number(q.goods.priceCeiling || 0),
+                        0
+                      ) > 0 &&
+                      (!authorizedPayment || authorizedPayment.provider !== paymentMethod))
+                  }
+                >
                   {loading ? 'Processing Atomic Transaction...' : 'Confirm Distribution & Issue Receipt'}
                 </button>
               </>
@@ -460,8 +663,15 @@ export const DistributionPage = () => {
                   </div>
                 ))}
                 {currentReceipt.totalCash > 0 && (
-                  <div style={{ marginTop: '0.5rem', fontWeight: 700 }}>Total Subsidized Cash: {currentReceipt.totalCash} ETB</div>
+                  <div style={{ marginTop: '0.5rem', fontWeight: 700 }}>Total Subsidized Amount: {currentReceipt.totalCash} ETB</div>
                 )}
+                <div style={{ marginTop: '0.45rem' }}>
+                  <PaymentMethodBadge
+                    method={currentReceipt.paymentMethod}
+                    status={currentReceipt.paymentStatus}
+                    gatewayRef={currentReceipt.paymentGatewayRef || currentReceipt.paymentReference}
+                  />
+                </div>
               </div>
             </div>
           )}
@@ -477,6 +687,7 @@ export const DistributionPage = () => {
                 <th>Household</th>
                 <th>Collector (BR-20)</th>
                 <th>Items &amp; Batches</th>
+                <th>Payment</th>
                 <th>EC Period</th>
                 <th>Status</th>
                 <th>Actions (W8)</th>
@@ -484,7 +695,7 @@ export const DistributionPage = () => {
             </thead>
             <tbody>
               {distributions.length === 0 ? (
-                <tr><td colSpan="7" style={{ textAlign: 'center', color: 'var(--text-muted)' }}>No distribution records found.</td></tr>
+                <tr><td colSpan="8" style={{ textAlign: 'center', color: 'var(--text-muted)' }}>No distribution records found.</td></tr>
               ) : (
                 distributions.map(d => {
                   const isOriginalCompleted = d.status === 'Completed' && !d.isReversalRecord && !d.reversalDecidedAt;
@@ -506,6 +717,14 @@ export const DistributionPage = () => {
                         {d.items.map((it, idx) => (
                           <div key={idx}>{it.goodsId?.name}: {it.quantity} {it.goodsId?.unit} ({it.batchNumber})</div>
                         ))}
+                      </td>
+                      <td>
+                        {d.totalCash > 0 && <div style={{ fontSize: '0.8rem', fontWeight: 700, marginBottom: '0.15rem' }}>{d.totalCash} ETB</div>}
+                        <PaymentMethodBadge
+                          method={d.paymentMethod}
+                          status={d.paymentStatus}
+                          gatewayRef={d.paymentGatewayRef || d.paymentRefundRef}
+                        />
                       </td>
                       <td>{d.periodKey}</td>
                       <td>
@@ -570,6 +789,16 @@ export const DistributionPage = () => {
               <div><strong>Status:</strong> {verifyResult.status}</div>
               <div><strong>Household:</strong> {verifyResult.beneficiary?.headName}</div>
               <div><strong>Collector:</strong> {verifyResult.collectorName} ({verifyResult.collectorType}) — {verifyResult.collectorId}</div>
+              <div style={{ marginTop: '0.35rem' }}>
+                <strong>Settlement:</strong> {verifyResult.totalCash || 0} ETB
+                <div style={{ marginTop: '0.2rem' }}>
+                  <PaymentMethodBadge
+                    method={verifyResult.paymentMethod}
+                    status={verifyResult.paymentStatus}
+                    gatewayRef={verifyResult.paymentGatewayRef || verifyResult.paymentReference}
+                  />
+                </div>
+              </div>
             </div>
           )}
         </div>
@@ -635,6 +864,24 @@ export const DistributionPage = () => {
             </form>
           </div>
         </div>
+      )}
+      {/* Modal: Sample Electronic Payment Gateway Checkout */}
+      {pendingPaymentTx && (
+        <SamplePaymentModal
+          paymentTx={pendingPaymentTx}
+          providerMeta={sampleProviders.find(p => p.code === pendingPaymentTx.provider)}
+          onAuthorized={(tx) => {
+            setAuthorizedPayment(tx);
+            setPendingPaymentTx(null);
+            setSuccessMsg(`Sample payment ${tx.reference} authorized (${tx.gatewayTransactionId}). Click "Confirm Distribution & Issue Receipt" to finalize.`);
+          }}
+          onFailed={(tx) => {
+            setAuthorizedPayment(null);
+            setPendingPaymentTx(null);
+            setErrorMsg(`Sample payment ${tx.reference} failed: ${tx.failureReason || 'Declined'}`);
+          }}
+          onClose={() => setPendingPaymentTx(null)}
+        />
       )}
     </div>
   );

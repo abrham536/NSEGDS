@@ -11,6 +11,7 @@ const {
 } = require('./common');
 
 const GOODS_UNITS = ['kg', 'liter', 'piece', 'quintal'];
+const PAYMENT_METHODS = ['CASH', 'TELEBIRR_SAMPLE', 'CBE_BIRR_SAMPLE', 'CHAPA_SAMPLE'];
 
 const listDistributionsSchema = {
   query: z.object({
@@ -43,6 +44,12 @@ const recordDistributionSchema = {
           collectorName: personNameSchema('Collector name').optional(),
           collectorId: beneficiaryIdNumberSchema('Collector ID').optional()
         })
+        .optional(),
+      payment: z
+        .object({
+          method: z.enum(PAYMENT_METHODS).optional().default('CASH'),
+          paymentReference: z.string().trim().max(60).optional()
+        })
         .optional()
     })
     .superRefine((data, ctx) => {
@@ -73,6 +80,16 @@ const recordDistributionSchema = {
             code: z.ZodIssueCode.custom,
             path: ['collectedBy', 'collectorId'],
             message: 'Proxy collector ID number is required when someone other than the head collects'
+          });
+        }
+      }
+
+      if (data.payment && data.payment.method && data.payment.method !== 'CASH') {
+        if (!data.payment.paymentReference || !data.payment.paymentReference.trim()) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ['payment', 'paymentReference'],
+            message: 'Authorized sample payment reference is required for electronic settlement'
           });
         }
       }

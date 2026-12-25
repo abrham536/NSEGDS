@@ -65,6 +65,39 @@ const distributionSchema = new mongoose.Schema(
       default: 0,
       min: 0
     },
+    paymentMethod: {
+      type: String,
+      enum: ['CASH', 'TELEBIRR_SAMPLE', 'CBE_BIRR_SAMPLE', 'CHAPA_SAMPLE'],
+      default: 'CASH'
+    },
+    paymentStatus: {
+      type: String,
+      enum: ['PAID', 'REFUNDED', 'NOT_REQUIRED'],
+      default: 'PAID'
+    },
+    paymentReference: {
+      type: String,
+      trim: true,
+      uppercase: true,
+      default: ''
+    },
+    paymentGatewayRef: {
+      type: String,
+      trim: true,
+      uppercase: true,
+      default: ''
+    },
+    paymentAccountMasked: {
+      type: String,
+      trim: true,
+      default: ''
+    },
+    paymentRefundRef: {
+      type: String,
+      trim: true,
+      uppercase: true,
+      default: ''
+    },
     // BR-20: Authorized Proxy Collector
     collectorType: {
       type: String,

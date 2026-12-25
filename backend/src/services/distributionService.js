@@ -7,6 +7,7 @@ const QuotaBalance = require('../models/QuotaBalance');
 const Location = require('../models/Location');
 const Counter = require('../models/Counter');
 const Setting = require('../models/Setting');
+const PaymentTransaction = require('../models/PaymentTransaction');
 const inventoryService = require('./inventoryService');
 const { getEthiopianPeriodKey } = require('../utils/ethiopianDate');
 const { notifyUsers } = require('../utils/notify');
@@ -85,6 +86,7 @@ const executeDistribution = async ({
   kebeleId,
   items,
   collectedBy = null,
+  payment = null,
   userId,
   allowedGots = []
 }) => {
@@ -244,6 +246,61 @@ const executeDistribution = async ({
     }
 
     const receiptNo = await generateReceiptNo(kebeleId, periodKey, session);
+    const finalTotalCash = Number(totalCash.toFixed(2));
+
+    // Resolve Cash vs Sample Electronic Payment Gateway settlement
+    const paymentMethod = payment?.method || 'CASH';
+    let paymentStatus = finalTotalCash > 0 ? 'PAID' : 'NOT_REQUIRED';
+    let paymentReference = '';
+    let paymentGatewayRef = '';
+    let paymentAccountMasked = '';
+    let linkedPaymentTx = null;
+
+    if (paymentMethod !== 'CASH') {
+      const refCode = String(payment?.paymentReference || '').trim().toUpperCase();
+      if (!refCode) {
+        throw new Error('Sample payment reference is required for electronic payment');
+      }
+
+      linkedPaymentTx = await PaymentTransaction.findOne({ reference: refCode }).session(session);
+      if (!linkedPaymentTx) {
+        throw new Error(`Sample payment reference '${refCode}' not found`);
+      }
+      if (linkedPaymentTx.provider !== paymentMethod) {
+        throw new Error(`Payment provider mismatch: expected '${linkedPaymentTx.provider}', got '${paymentMethod}'`);
+      }
+      if (linkedPaymentTx.beneficiaryId.toString() !== beneficiaryId.toString()) {
+        throw new Error('Sample payment belongs to a different household');
+      }
+      if (linkedPaymentTx.kebeleId.toString() !== kebeleId.toString()) {
+        throw new Error('Sample payment belongs to a different Kebele office');
+      }
+      if (linkedPaymentTx.status !== 'AUTHORIZED') {
+        throw new Error(`Sample payment '${refCode}' must be AUTHORIZED before distribution (current status: '${linkedPaymentTx.status}')`);
+      }
+      if (new Date() > new Date(linkedPaymentTx.expiresAt)) {
+        throw new Error(`Sample payment '${refCode}' has expired. Please initiate a new payment.`);
+      }
+      if (Math.abs(Number(linkedPaymentTx.amount) - finalTotalCash) > 0.01) {
+        throw new Error(
+          `Payment amount mismatch: authorized ${linkedPaymentTx.amount} ETB, distribution requires ${finalTotalCash} ETB.`
+        );
+      }
+
+      // Verify item quantities match the authorized payment snapshot
+      const txQtyMap = new Map(linkedPaymentTx.items.map(i => [i.goodsId.toString(), Number(i.quantity)]));
+      for (const reqItem of items) {
+        const expectedQty = txQtyMap.get(String(reqItem.goodsId));
+        if (expectedQty === undefined || Math.abs(expectedQty - Number(reqItem.quantity)) > 0.01) {
+          throw new Error('Distribution item quantities changed after payment authorization. Please re-initiate payment.');
+        }
+      }
+
+      paymentStatus = 'PAID';
+      paymentReference = linkedPaymentTx.reference;
+      paymentGatewayRef = linkedPaymentTx.gatewayTransactionId;
+      paymentAccountMasked = linkedPaymentTx.payerAccountMasked;
+    }
 
     const [distribution] = await Distribution.create(
       [
@@ -253,7 +310,12 @@ const executeDistribution = async ({
           kebeleId,
           periodKey,
           items: distributionItems,
-          totalCash: Number(totalCash.toFixed(2)),
+          totalCash: finalTotalCash,
+          paymentMethod,
+          paymentStatus,
+          paymentReference,
+          paymentGatewayRef,
+          paymentAccountMasked,
           collectorType,
           collectorName,
           collectorId,
@@ -265,6 +327,14 @@ const executeDistribution = async ({
       ],
       { session }
     );
+
+    if (linkedPaymentTx) {
+      linkedPaymentTx.status = 'COMPLETED';
+      linkedPaymentTx.distributionId = distribution._id;
+      linkedPaymentTx.receiptNo = receiptNo;
+      linkedPaymentTx.completedAt = new Date();
+      await linkedPaymentTx.save({ session });
+    }
 
     await session.commitTransaction();
 
@@ -447,7 +517,23 @@ const decideDistributionReversal = async ({ distributionId, decision, decisionNo
         }
       }
 
-      // 2. Mark original distribution as Reversed (never edited/deleted)
+      // 2. Mark original distribution as Reversed (never edited/deleted) & refund sample payment if electronic
+      let refundRef = '';
+      if (distribution.paymentMethod && distribution.paymentMethod !== 'CASH' && distribution.paymentReference) {
+        const paymentTx = await PaymentTransaction.findOne({
+          reference: distribution.paymentReference
+        }).session(session);
+        refundRef = `REF-${distribution.receiptNo}`;
+        if (paymentTx && paymentTx.status === 'COMPLETED') {
+          paymentTx.status = 'REFUNDED';
+          paymentTx.refundReference = refundRef;
+          paymentTx.refundedAt = new Date();
+          await paymentTx.save({ session });
+        }
+        distribution.paymentStatus = 'REFUNDED';
+        distribution.paymentRefundRef = refundRef;
+      }
+
       distribution.status = 'Reversed';
       distribution.reversalDecidedBy = userId;
       distribution.reversalDecidedAt = new Date();
@@ -464,6 +550,12 @@ const decideDistributionReversal = async ({ distributionId, decision, decisionNo
             periodKey: distribution.periodKey,
             items: distribution.items,
             totalCash: distribution.totalCash,
+            paymentMethod: distribution.paymentMethod || 'CASH',
+            paymentStatus: distribution.paymentStatus || 'PAID',
+            paymentReference: distribution.paymentReference || '',
+            paymentGatewayRef: distribution.paymentGatewayRef || '',
+            paymentAccountMasked: distribution.paymentAccountMasked || '',
+            paymentRefundRef: refundRef || distribution.paymentRefundRef || '',
             collectorType: distribution.collectorType,
             collectorName: distribution.collectorName,
             collectorId: distribution.collectorId,
