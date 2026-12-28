@@ -124,97 +124,19 @@ const seedData = async ({ shouldConnect = true, shouldDisconnect = true } = {}) 
       gots: ['Got 01 (መሀል ሰፈር)', 'Got 02 (አባይ ማዶ)', 'Got 03 (ወይራ ሰፈር)', 'Got 04 (ብርሃን ሰፈር)']
     });
 
-    // 2. Canonical 5-Role Accounts (Who Creates Whom hierarchy)
-    const defaultPassword = await User.hashPassword('Admin@123456');
+    // 2. Seed only the Root Admin account; all operational staff accounts are registered with custom passwords
+    const adminPassword = await User.hashPassword(process.env.SEED_ADMIN_PASSWORD || 'Admin@123456');
 
     const adminUser = await User.create({
       fullName: 'System Administrator',
       username: 'admin',
       email: 'admin@northshewa.gov.et',
       phone: '0911000001',
-      passwordHash: defaultPassword,
+      passwordHash: adminPassword,
       role: 'admin',
       locationId: zone._id,
       language: 'en',
       mustChangePassword: false
-    });
-
-    const zoneOfficerUser = await User.create({
-      fullName: 'Abebe Tadesse (Zone Officer)',
-      username: 'zone_officer',
-      email: 'zone.officer@northshewa.gov.et',
-      phone: '0911000002',
-      passwordHash: defaultPassword,
-      role: 'zone_officer',
-      locationId: zone._id,
-      language: 'en',
-      mustChangePassword: false,
-      createdBy: adminUser._id
-    });
-
-    const zoneDistributerUser = await User.create({
-      fullName: 'Tesfaye Mekonnen (Zone Distributer)',
-      username: 'zone_distributer',
-      email: 'zone.store@northshewa.gov.et',
-      phone: '0911000003',
-      passwordHash: defaultPassword,
-      role: 'distributer',
-      locationId: zone._id,
-      language: 'en',
-      mustChangePassword: false,
-      createdBy: zoneOfficerUser._id
-    });
-
-    const woredaOfficerUser = await User.create({
-      fullName: 'Almaz Belay (Woreda Officer)',
-      username: 'woreda_officer',
-      email: 'woreda.officer@northshewa.gov.et',
-      phone: '0911000004',
-      passwordHash: defaultPassword,
-      role: 'woreda_officer',
-      locationId: debreBerhan._id,
-      language: 'en',
-      mustChangePassword: false,
-      createdBy: zoneOfficerUser._id
-    });
-
-    const woredaDistributerUser = await User.create({
-      fullName: 'Berhanu Bekele (Woreda Distributer)',
-      username: 'woreda_distributer',
-      email: 'woreda.store@northshewa.gov.et',
-      phone: '0911000005',
-      passwordHash: defaultPassword,
-      role: 'distributer',
-      locationId: debreBerhan._id,
-      language: 'en',
-      mustChangePassword: false,
-      createdBy: woredaOfficerUser._id
-    });
-
-    const kebeleOfficerUser = await User.create({
-      fullName: 'Kebede Bekele (Baso Kebele Officer)',
-      username: 'kebele_officer',
-      email: 'baso.officer@northshewa.gov.et',
-      phone: '0911000006',
-      passwordHash: defaultPassword,
-      role: 'kebele_officer',
-      locationId: basoKebele._id,
-      language: 'en',
-      mustChangePassword: false,
-      createdBy: woredaOfficerUser._id
-    });
-
-    const kebeleDistributerUser = await User.create({
-      fullName: 'Getachew Alemu (Baso Kebele Distributer)',
-      username: 'kebele_distributer',
-      email: 'baso.distributer@northshewa.gov.et',
-      phone: '0911000007',
-      passwordHash: defaultPassword,
-      role: 'distributer',
-      locationId: basoKebele._id,
-      language: 'en',
-      mustChangePassword: false,
-      createdBy: kebeleOfficerUser._id
     });
 
     // 3. Goods & Monthly Quota Rules (matches Defense Plan example: Sugar 3 kg/person, max 10 kg)
@@ -301,7 +223,7 @@ const seedData = async ({ shouldConnect = true, shouldDisconnect = true } = {}) 
         balanceAfter: 5000,
         refType: 'supplier_receipt',
         reason: 'Initial supplier delivery to Zone',
-        createdBy: zoneDistributerUser._id
+        createdBy: adminUser._id
       },
       {
         type: 'receipt',
@@ -313,7 +235,7 @@ const seedData = async ({ shouldConnect = true, shouldDisconnect = true } = {}) 
         balanceAfter: 20000,
         refType: 'supplier_receipt',
         reason: 'Second supplier delivery to Zone',
-        createdBy: zoneDistributerUser._id
+        createdBy: adminUser._id
       },
       {
         type: 'transfer_in',
@@ -325,7 +247,7 @@ const seedData = async ({ shouldConnect = true, shouldDisconnect = true } = {}) 
         balanceAfter: 400,
         refType: 'supply_order',
         reason: 'Confirmed receipt from Debre Berhan Woreda store',
-        createdBy: kebeleDistributerUser._id
+        createdBy: adminUser._id
       }
     ]);
 
@@ -359,14 +281,14 @@ const seedData = async ({ shouldConnect = true, shouldDisconnect = true } = {}) 
           }
         ],
         status: 'received_with_shortage',
-        requestedBy: kebeleOfficerUser._id,
-        decidedBy: woredaOfficerUser._id,
+        requestedBy: adminUser._id,
+        decidedBy: adminUser._id,
         decisionNote: 'Approved in full for Baso Kebele monthly supply',
         decidedAt: addDays(-5),
-        dispatchedBy: woredaDistributerUser._id,
+        dispatchedBy: adminUser._id,
         dispatchedAt: sampleDispatchDate,
         transfer_note_number: sampleTransferNote,
-        receivedBy: kebeleDistributerUser._id,
+        receivedBy: adminUser._id,
         receivedAt: addDays(-3),
         receipt_remark: '2 bags (100 kg) damaged/missing in transit',
         shortage_status: 'none',
@@ -388,7 +310,7 @@ const seedData = async ({ shouldConnect = true, shouldDisconnect = true } = {}) 
           }
         ],
         status: 'pending',
-        requestedBy: woredaOfficerUser._id
+        requestedBy: adminUser._id
       }
     ]);
 
@@ -420,8 +342,8 @@ const seedData = async ({ shouldConnect = true, shouldDisconnect = true } = {}) 
           { name: 'Dawit Abebe', relationship: 'Child', idExempt: true, idExemptReason: 'UNDERAGE_NO_ID', age: 4, gender: 'male', status: 'active' }
         ],
         status: 'verified',
-        registeredBy: kebeleOfficerUser._id,
-        verifiedBy: woredaOfficerUser._id,
+        registeredBy: adminUser._id,
+        verifiedBy: adminUser._id,
         verifiedAt: now
       },
       {
@@ -444,8 +366,8 @@ const seedData = async ({ shouldConnect = true, shouldDisconnect = true } = {}) 
           { name: 'Bethlehem Girma', relationship: 'Child', idExempt: true, idExemptReason: 'UNDERAGE_NO_ID', age: 12, gender: 'female', status: 'active' }
         ],
         status: 'verified',
-        registeredBy: kebeleOfficerUser._id,
-        verifiedBy: woredaOfficerUser._id,
+        registeredBy: adminUser._id,
+        verifiedBy: adminUser._id,
         verifiedAt: now
       },
       {
@@ -465,7 +387,7 @@ const seedData = async ({ shouldConnect = true, shouldDisconnect = true } = {}) 
         familySize: 1,
         familyMembers: [],
         status: 'registered',
-        registeredBy: kebeleOfficerUser._id
+        registeredBy: adminUser._id
       },
       {
         rationCardId: 'NSZ-W01-K04-000128',
@@ -487,9 +409,9 @@ const seedData = async ({ shouldConnect = true, shouldDisconnect = true } = {}) 
         ],
         status: 'returned',
         returnReason: 'House number does not match Kebele registry; please verify and resubmit.',
-        returnedBy: woredaOfficerUser._id,
+        returnedBy: adminUser._id,
         returnedAt: now,
-        registeredBy: kebeleOfficerUser._id
+        registeredBy: adminUser._id
       }
     ]);
 
@@ -505,14 +427,9 @@ const seedData = async ({ shouldConnect = true, shouldDisconnect = true } = {}) 
     ]);
 
     console.log('--- Seeding Completed Successfully ---');
-    console.log('Accounts (Password for all: Admin@123456):');
+    console.log('Admin account (SEED_ADMIN_PASSWORD, default Admin@123456):');
     console.log('  admin              (Admin)');
-    console.log('  zone_officer       (Zone Officer)');
-    console.log('  zone_distributer   (Zone Distributer)');
-    console.log('  woreda_officer     (Woreda Officer - Debre Berhan)');
-    console.log('  woreda_distributer (Woreda Distributer - Debre Berhan)');
-    console.log('  kebele_officer     (Kebele Officer - Baso Kebele)');
-    console.log('  kebele_distributer (Kebele Distributer - Baso Kebele)');
+    console.log('No operational staff accounts pre-seeded. Register staff with their own passwords from the hierarchy dashboards.');
   } catch (error) {
     console.error('Seeding failed:', error);
     process.exitCode = 1;

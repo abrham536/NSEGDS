@@ -16,9 +16,11 @@ import {
   FileText,
   Package,
   X,
-  Trash2
+  Trash2,
+  Key
 } from 'lucide-react';
 import { CollectionLetterModal } from '../components/CollectionLetterModal';
+import { ResetPasswordModal } from '../components/ResetPasswordModal';
 
 export const WoredaOfficerPage = () => {
   const { user, currentLanguage } = useAuth();
@@ -46,6 +48,7 @@ export const WoredaOfficerPage = () => {
   const [modalError, setModalError] = useState('');
 
   const [showKebeleModal, setShowKebeleModal] = useState(false);
+  const [selectedExistingKebeleId, setSelectedExistingKebeleId] = useState('');
   const [showAddKebeleOnlyModal, setShowAddKebeleOnlyModal] = useState(false);
   const [kebeleOnlyForm, setKebeleOnlyForm] = useState({ name: '', nameAm: '', code: '' });
   const [kebeleOnlyError, setKebeleOnlyError] = useState('');
@@ -61,6 +64,7 @@ export const WoredaOfficerPage = () => {
 
   const [showDistModal, setShowDistModal] = useState(false);
   const [distForm, setDistForm] = useState({ role: 'distributer', locationId: '', fullName: '', username: '', password: '', phone: '' });
+  const [resetTargetUser, setResetTargetUser] = useState(null);
   const [returnModal, setReturnModal] = useState({ open: false, beneficiaryId: null, reason: '', error: '' });
   const [verifyKebeleFilter, setVerifyKebeleFilter] = useState('');
   const [selectedVerifyIds, setSelectedVerifyIds] = useState([]);
@@ -205,6 +209,7 @@ export const WoredaOfficerPage = () => {
   const openKebeleModal = async () => {
     setErrorMsg('');
     setModalError('');
+    setSelectedExistingKebeleId('');
     try {
       const res = await api.get(`/locations/next-code?type=kebele&parentId=${woredaId}`);
       setKebeleForm(prev => ({ ...prev, code: res.data.data?.nextCode || '' }));
@@ -212,6 +217,30 @@ export const WoredaOfficerPage = () => {
       // ignore
     }
     setShowKebeleModal(true);
+  };
+
+  const handleSelectExistingKebele = async (id) => {
+    setSelectedExistingKebeleId(id);
+    if (!id) {
+      let nextCode = '';
+      try {
+        const res = await api.get(`/locations/next-code?type=kebele&parentId=${woredaId}`);
+        nextCode = res.data.data?.nextCode || '';
+      } catch {
+        // ignore
+      }
+      setKebeleForm(prev => ({ ...prev, name: '', nameAm: '', code: nextCode }));
+      return;
+    }
+    const found = kebeles.find(k => k._id === id);
+    if (found) {
+      setKebeleForm(prev => ({
+        ...prev,
+        name: found.name || '',
+        nameAm: found.nameAm || '',
+        code: found.code || ''
+      }));
+    }
   };
 
   const openAddKebeleOnlyModal = async () => {
@@ -267,6 +296,27 @@ export const WoredaOfficerPage = () => {
     }
 
     try {
+      if (selectedExistingKebeleId) {
+        const officerRes = await api.post('/users', {
+          fullName: kebeleForm.officerFullName.trim(),
+          username: cleanUsername,
+          password: kebeleForm.officerPassword,
+          phone: kebeleForm.officerPhone.trim() || undefined,
+          role: 'kebele_officer',
+          locationId: selectedExistingKebeleId,
+          mustChangePassword: false
+        });
+        if (officerRes.data.success) {
+          setMsg(`Kebele Officer '${cleanUsername}' assigned to '${kebeleForm.name || 'selected Kebele'}'.`);
+          setShowKebeleModal(false);
+          setSelectedExistingKebeleId('');
+          setKebeleForm({ name: '', nameAm: '', code: '', officerFullName: '', officerUsername: '', officerPassword: '', officerPhone: '' });
+          fetchData();
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }
+        return;
+      }
+
       const res = await api.post('/locations/kebele-with-officer', {
         name: kebeleForm.name.trim(),
         nameAm: kebeleForm.nameAm.trim(),
@@ -348,6 +398,12 @@ export const WoredaOfficerPage = () => {
       u.status === 'active' &&
       (u.locationId?._id || u.locationId)?.toString() === woredaId?.toString()
   );
+
+  const myAddedStaff = users.filter(u => {
+    const uid = (u._id || u.id)?.toString() || '';
+    const creatorId = (u.createdBy?._id || u.createdBy)?.toString() || '';
+    return uid !== currentUserId && creatorId === currentUserId;
+  });
 
   const getWoredaStockForGood = (gid) => {
     const now = new Date();
@@ -482,7 +538,7 @@ export const WoredaOfficerPage = () => {
 
   const handleDeleteAllAdded = async (count) => {
     if (count === 0) return;
-    if (!window.confirm(`Permanently delete ALL ${count} account(s) added by you? (The last active officer in an office will be kept.)`)) return;
+    if (!window.confirm(`Permanently delete ALL ${count} account(s) added by you?`)) return;
     try {
       setMsg('');
       setErrorMsg('');
@@ -557,7 +613,7 @@ export const WoredaOfficerPage = () => {
           <MapPin size={15} /> {isAm ? `ቀበሌዎች (${kebeles.length})` : `Kebeles (${kebeles.length})`}
         </button>
         <button className={`tab-btn ${activeTab === 'staff' ? 'active' : ''}`} onClick={() => setActiveTab('staff')}>
-          <UserPlus size={15} /> {isAm ? `የወረዳና ቀበሌ ሰራተኞች (${users.length})` : `Woreda & Kebele Staff (${users.length})`}
+          <UserPlus size={15} /> {isAm ? `የወረዳና ቀበሌ ሰራተኞች (${myAddedStaff.length})` : `Woreda & Kebele Staff (${myAddedStaff.length})`}
         </button>
       </div>
 
@@ -783,7 +839,7 @@ export const WoredaOfficerPage = () => {
             <h3>Woreda Distributers &amp; Kebele Staff</h3>
             <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
               {(() => {
-                const myAddedCount = users.filter(u => (u.createdBy?._id || u.createdBy)?.toString() === currentUserId).length;
+                const myAddedCount = myAddedStaff.length;
                 return (
                   <button
                     className="btn btn-danger btn-sm"
@@ -838,7 +894,14 @@ export const WoredaOfficerPage = () => {
               <tr><th>Full Name</th><th>Username</th><th>Role</th><th>Office</th><th>Status</th><th>Action</th></tr>
             </thead>
             <tbody>
-              {users.map(u => (
+              {myAddedStaff.length === 0 ? (
+                <tr>
+                  <td colSpan="6" style={{ textAlign: 'center', color: 'var(--text-muted)' }}>
+                    No staff accounts added by you yet.
+                  </td>
+                </tr>
+              ) : (
+              myAddedStaff.map(u => (
                 <tr key={u._id}>
                   <td><strong>{u.fullName}</strong></td>
                   <td><code>{u.username}</code></td>
@@ -847,6 +910,21 @@ export const WoredaOfficerPage = () => {
                   <td><span className={`badge ${u.status === 'active' ? 'badge-success' : 'badge-danger'}`}>{u.status}</span></td>
                   <td>
                     <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+                      {(() => {
+                        const targetLocId = (u.locationId?._id || u.locationId)?.toString() || '';
+                        const canReset =
+                          ['kebele_officer', 'KEBELE_OFFICER'].includes(u.role) ||
+                          (['distributer', 'DISTRIBUTER', 'STOREKEEPER', 'store_manager'].includes(u.role) &&
+                            targetLocId === woredaId?.toString());
+                        return canReset ? (
+                          <button
+                            className="btn btn-secondary btn-sm"
+                            onClick={() => setResetTargetUser(u)}
+                          >
+                            <Key size={13} /> Reset Password
+                          </button>
+                        ) : null;
+                      })()}
                       <button className="btn btn-secondary btn-sm" onClick={() => handleToggleUserStatus(u)}>
                         {u.status === 'active' ? 'Deactivate' : 'Activate'}
                       </button>
@@ -866,7 +944,8 @@ export const WoredaOfficerPage = () => {
                     </div>
                   </td>
                 </tr>
-              ))}
+              ))
+              )}
             </tbody>
           </table>
         </div>
@@ -931,8 +1010,41 @@ export const WoredaOfficerPage = () => {
               </div>
             )}
             <form onSubmit={handleCreateKebele}>
-              <div className="form-group"><label>Kebele Name</label><input className="form-control" required value={kebeleForm.name} onChange={e => setKebeleForm({ ...kebeleForm, name: e.target.value })} /></div>
-              <div className="form-group"><label>Kebele Code</label><input className="form-control" required value={kebeleForm.code} onChange={e => setKebeleForm({ ...kebeleForm, code: e.target.value })} /></div>
+              <div className="form-group">
+                <label>Choose Added Kebele (or create new)</label>
+                <select
+                  className="form-control"
+                  value={selectedExistingKebeleId}
+                  onChange={e => handleSelectExistingKebele(e.target.value)}
+                >
+                  <option value="">— Create New Kebele —</option>
+                  {kebeles.map(k => (
+                    <option key={k._id} value={k._id}>
+                      {k.name} ({k.code})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="form-group">
+                <label>Kebele Name</label>
+                <input
+                  className="form-control"
+                  required
+                  readOnly={Boolean(selectedExistingKebeleId)}
+                  value={kebeleForm.name}
+                  onChange={e => setKebeleForm({ ...kebeleForm, name: e.target.value })}
+                />
+              </div>
+              <div className="form-group">
+                <label>Kebele Code</label>
+                <input
+                  className="form-control"
+                  required
+                  readOnly={Boolean(selectedExistingKebeleId)}
+                  value={kebeleForm.code}
+                  onChange={e => setKebeleForm({ ...kebeleForm, code: e.target.value })}
+                />
+              </div>
               <div className="form-group"><label>Kebele Officer Name</label><input className="form-control" required value={kebeleForm.officerFullName} onChange={e => setKebeleForm({ ...kebeleForm, officerFullName: e.target.value })} /></div>
               <div className="form-group"><label>Officer Username</label><input className="form-control" required value={kebeleForm.officerUsername} onChange={e => setKebeleForm({ ...kebeleForm, officerUsername: e.target.value })} /></div>
               <div className="form-group"><label>Officer Phone (Optional)</label><input className="form-control" value={kebeleForm.officerPhone} onChange={e => setKebeleForm({ ...kebeleForm, officerPhone: e.target.value })} placeholder="0911223344" /></div>
@@ -1139,6 +1251,14 @@ export const WoredaOfficerPage = () => {
       )}
 
       <CollectionLetterModal allocation={selectedLetter} onClose={() => setSelectedLetter(null)} />
+      <ResetPasswordModal
+        user={resetTargetUser}
+        onClose={() => setResetTargetUser(null)}
+        onSuccess={(message) => {
+          setMsg(message);
+          fetchData();
+        }}
+      />
     </div>
   );
 };

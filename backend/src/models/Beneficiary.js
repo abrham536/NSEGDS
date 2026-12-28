@@ -288,7 +288,7 @@ beneficiarySchema.index(
 beneficiarySchema.index({ 'familyMembers.faydaOrBirthId': 1 }, { sparse: true });
 beneficiarySchema.index({ kebeleId: 1, headName: 1, phone: 1 });
 beneficiarySchema.index({ headName: 1, phone: 1 });
-beneficiarySchema.index({ phone: 1 });
+beneficiarySchema.index({ phone: 1 }, { unique: true, sparse: true });
 beneficiarySchema.index({ woredaId: 1, status: 1 });
 beneficiarySchema.index({ got: 1, kebeleId: 1 });
 

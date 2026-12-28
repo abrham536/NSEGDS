@@ -15,9 +15,11 @@ import {
   AlertTriangle,
   FileText,
   X,
-  Trash2
+  Trash2,
+  Key
 } from 'lucide-react';
 import { CollectionLetterModal } from '../components/CollectionLetterModal';
+import { ResetPasswordModal } from '../components/ResetPasswordModal';
 
 export const KebeleOfficerPage = () => {
   const { user, currentLanguage } = useAuth();
@@ -39,6 +41,7 @@ export const KebeleOfficerPage = () => {
 
   const [showDistModal, setShowDistModal] = useState(false);
   const [distForm, setDistForm] = useState({ fullName: '', username: '', password: '', phone: '', assignedGots: [] });
+  const [resetTargetUser, setResetTargetUser] = useState(null);
   const [kebeleGots, setKebeleGots] = useState([
     'Got 01 (መሀል ሰፈር)',
     'Got 02 (አባይ ማዶ)',
@@ -236,6 +239,16 @@ export const KebeleOfficerPage = () => {
   const kebeleDistributers = kebeleUsers.filter(
     u => ['distributer', 'STOREKEEPER', 'store_manager'].includes(u.role) && u.status === 'active'
   );
+
+  const myAddedDistributers = kebeleUsers.filter(u => {
+    const uid = (u._id || u.id)?.toString() || '';
+    const creatorId = (u.createdBy?._id || u.createdBy)?.toString() || '';
+    return (
+      uid !== currentUserId &&
+      creatorId === currentUserId &&
+      ['distributer', 'STOREKEEPER', 'store_manager'].includes(u.role)
+    );
+  });
 
   const openIssueLetterModal = (alloc) => {
     setIssueLetterModal({
@@ -456,10 +469,7 @@ export const KebeleOfficerPage = () => {
             <h3>Kebele Distributers</h3>
             <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
               {(() => {
-                const myAddedDistCount = kebeleUsers.filter(
-                  u => ['distributer', 'STOREKEEPER', 'store_manager'].includes(u.role) &&
-                    (u.createdBy?._id || u.createdBy)?.toString() === currentUserId
-                ).length;
+                const myAddedDistCount = myAddedDistributers.length;
                 return (
                   <button
                     className="btn btn-danger btn-sm"
@@ -481,7 +491,14 @@ export const KebeleOfficerPage = () => {
               <tr><th>Full Name</th><th>Username</th><th>Role</th><th>Assigned Gots (Option B)</th><th>Status</th><th>Action</th></tr>
             </thead>
             <tbody>
-              {kebeleUsers.filter(u => ['distributer', 'STOREKEEPER', 'store_manager'].includes(u.role)).map(u => (
+              {myAddedDistributers.length === 0 ? (
+                <tr>
+                  <td colSpan="6" style={{ textAlign: 'center', color: 'var(--text-muted)' }}>
+                    No Kebele Distributers added by you yet.
+                  </td>
+                </tr>
+              ) : (
+              myAddedDistributers.map(u => (
                 <tr key={u._id}>
                   <td><strong>{u.fullName}</strong></td>
                   <td><code>{u.username}</code></td>
@@ -502,6 +519,12 @@ export const KebeleOfficerPage = () => {
                       >
                         Assign Gots
                       </button>
+                      <button
+                        className="btn btn-secondary btn-sm"
+                        onClick={() => setResetTargetUser(u)}
+                      >
+                        <Key size={13} /> Reset Password
+                      </button>
                       <button className="btn btn-secondary btn-sm" onClick={() => handleToggleUserStatus(u)}>
                         {u.status === 'active' ? 'Deactivate' : 'Activate'}
                       </button>
@@ -521,7 +544,8 @@ export const KebeleOfficerPage = () => {
                     </div>
                   </td>
                 </tr>
-              ))}
+              ))
+              )}
             </tbody>
           </table>
         </div>
@@ -722,6 +746,14 @@ export const KebeleOfficerPage = () => {
       )}
 
       <CollectionLetterModal allocation={selectedLetter} onClose={() => setSelectedLetter(null)} />
+      <ResetPasswordModal
+        user={resetTargetUser}
+        onClose={() => setResetTargetUser(null)}
+        onSuccess={(message) => {
+          setMsg(message);
+          fetchData();
+        }}
+      />
     </div>
   );
 };

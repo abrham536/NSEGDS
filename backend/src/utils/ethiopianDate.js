@@ -36,9 +36,9 @@ const toEthiopianDate = (dateInput = new Date()) => {
   const d = dateInput instanceof Date ? dateInput : new Date(dateInput);
   if (Number.isNaN(d.getTime())) return null;
 
-  const gYear = d.getFullYear();
-  const gMonth = d.getMonth() + 1;
-  const gDay = d.getDate();
+  const gYear = d.getUTCFullYear();
+  const gMonth = d.getUTCMonth() + 1;
+  const gDay = d.getUTCDate();
 
   const a = Math.floor((14 - gMonth) / 12);
   const y = gYear + 4800 - a;
@@ -107,11 +107,10 @@ const getEthiopianMonthStart = (dateInput = new Date()) => {
   const d = dateInput instanceof Date ? new Date(dateInput) : new Date(dateInput);
   const et = toEthiopianDate(d);
   if (!et) {
-    return new Date(d.getFullYear(), d.getMonth(), 1);
+    return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1));
   }
   const daysBack = et.month === 13 ? 30 + et.day - 1 : et.day - 1;
-  const start = new Date(d.getFullYear(), d.getMonth(), d.getDate() - daysBack, 0, 0, 0, 0);
-  return start;
+  return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() - daysBack, 0, 0, 0, 0));
 };
 
 module.exports = {

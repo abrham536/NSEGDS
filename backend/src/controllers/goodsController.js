@@ -1,4 +1,8 @@
 const Goods = require('../models/Goods');
+const Inventory = require('../models/Inventory');
+const QuotaRule = require('../models/QuotaRule');
+const SupplyOrder = require('../models/SupplyOrder');
+const Distribution = require('../models/Distribution');
 const { successResponse, errorResponse } = require('../utils/response');
 const { logAudit } = require('../middleware/audit');
 
@@ -93,9 +97,45 @@ const updateGood = async (req, res) => {
   }
 };
 
+const deleteGood = async (req, res) => {
+  try {
+    const good = await Goods.findById(req.params.id);
+    if (!good) {
+      return errorResponse(res, 'Good not found', 404);
+    }
+
+    const [activeStock, orderCount, distCount] = await Promise.all([
+      Inventory.exists({ goodsId: good._id, quantity: { $gt: 0 } }),
+      SupplyOrder.exists({ 'items.goodsId': good._id }),
+      Distribution.exists({ 'items.goodsId': good._id })
+    ]);
+
+    if (activeStock || orderCount || distCount) {
+      return errorResponse(
+        res,
+        `Cannot delete '${good.name}' because it is already used in inventory, supply orders, or distributions. Edit it instead.`,
+        400
+      );
+    }
+
+    await QuotaRule.deleteMany({ goodsId: good._id });
+    await Goods.findByIdAndDelete(good._id);
+
+    await logAudit(req, 'GOODS_DELETE', 'Goods', good._id, {
+      name: good.name,
+      unit: good.unit
+    });
+
+    return successResponse(res, { _id: good._id, name: good.name }, `Commodity '${good.name}' deleted successfully`);
+  } catch (err) {
+    return errorResponse(res, err.message || 'Failed to delete good', 500);
+  }
+};
+
 module.exports = {
   getGoods,
   getGoodById,
   createGood,
-  updateGood
+  updateGood,
+  deleteGood
 };

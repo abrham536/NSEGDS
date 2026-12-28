@@ -43,7 +43,6 @@ export const AdminPage = () => {
     officerFullName: '',
     officerUsername: '',
     officerPhone: '',
-    officerEmail: '',
     officerPassword: ''
   });
 
@@ -52,7 +51,6 @@ export const AdminPage = () => {
   const [userForm, setUserForm] = useState({
     fullName: '',
     username: '',
-    email: '',
     phone: '',
     password: '',
     locationId: ''
@@ -116,8 +114,7 @@ export const AdminPage = () => {
           fullName: zoneForm.officerFullName.trim(),
           username: cleanUsername,
           password: zoneForm.officerPassword,
-          phone: zoneForm.officerPhone.trim() || undefined,
-          email: zoneForm.officerEmail.trim() || undefined
+          phone: zoneForm.officerPhone.trim() || undefined
         }
       });
       if (res.data.success) {
@@ -130,7 +127,6 @@ export const AdminPage = () => {
           officerFullName: '',
           officerUsername: '',
           officerPhone: '',
-          officerEmail: '',
           officerPassword: ''
         });
         fetchData();
@@ -164,7 +160,6 @@ export const AdminPage = () => {
       const res = await api.post('/users', {
         fullName: userForm.fullName.trim(),
         username: cleanUsername,
-        email: userForm.email.trim() || undefined,
         phone: userForm.phone.trim() || undefined,
         password: userForm.password,
         role: 'zone_officer',
@@ -174,7 +169,7 @@ export const AdminPage = () => {
       if (res.data.success) {
         setMsg(`User '${res.data.data.fullName}' (${res.data.data.username}) created successfully as Zone Officer.`);
         setShowUserModal(false);
-        setUserForm({ fullName: '', username: '', email: '', phone: '', password: '', locationId: '' });
+        setUserForm({ fullName: '', username: '', phone: '', password: '', locationId: '' });
         fetchData();
         window.scrollTo({ top: 0, behavior: 'smooth' });
       }
@@ -215,7 +210,7 @@ export const AdminPage = () => {
 
   const handleDeleteAllAdded = async (count) => {
     if (count === 0) return;
-    if (!window.confirm(`Permanently delete ALL ${count} Zone Officer account(s) added by you? (The last active officer in an office will be kept.)`)) return;
+    if (!window.confirm(`Permanently delete ALL ${count} Zone Officer account(s) added by you?`)) return;
     try {
       setMsg('');
       setErrorMsg('');
@@ -387,22 +382,24 @@ export const AdminPage = () => {
         <div className="card">
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
             <div>
-              <h3 style={{ fontSize: '1.05rem', fontWeight: 700 }}>Zone Officer Accounts</h3>
+              <h3 style={{ fontSize: '1.05rem', fontWeight: 700 }}>{isAm ? 'የዞን ኃላፊ መለያዎች' : 'Zone Officer Accounts'}</h3>
               <p style={{ fontSize: '0.82rem', color: 'var(--text-muted)' }}>
-                Recover locked Zone Officer accounts, reset passwords, or provision a Zone Officer. At least one active Zone Officer is always required.
+                {isAm
+                  ? 'የተቆለፉ የዞን ኃላፊ መለያዎችን ይመልሱ፣ የይለፍ ቃል ዳግም ያስጀምሩ፣ ያቦዝኑ ወይም ያስወግዱ።'
+                  : 'Recover locked Zone Officer accounts, reset passwords, deactivate, or remove Zone Officers you added.'}
               </p>
             </div>
             <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
               <button
                 className="btn btn-danger btn-sm"
                 disabled={myAddedZoneOfficersCount === 0}
-                title={myAddedZoneOfficersCount > 0 ? 'Delete all Zone Officers you added' : 'No accounts added by you'}
+                title={myAddedZoneOfficersCount > 0 ? (isAm ? 'እርስዎ የጨመሯቸውን ሁሉንም የዞን ኃላፊዎች ሰርዝ' : 'Delete all Zone Officers you added') : (isAm ? 'እርስዎ የጨመሩት መለያ የለም' : 'No accounts added by you')}
                 onClick={() => handleDeleteAllAdded(myAddedZoneOfficersCount)}
               >
-                <Trash2 size={15} /> Delete All ({myAddedZoneOfficersCount})
+                <Trash2 size={15} /> {isAm ? `ሁሉንም ሰርዝ (${myAddedZoneOfficersCount})` : `Delete All (${myAddedZoneOfficersCount})`}
               </button>
               <button className="btn btn-primary btn-sm" onClick={() => { setModalError(''); setShowUserModal(true); }}>
-                <UserPlus size={15} /> Add Zone Officer
+                <UserPlus size={15} /> {isAm ? 'የዞን ኃላፊ ጨምር' : 'Add Zone Officer'}
               </button>
             </div>
           </div>
@@ -410,12 +407,12 @@ export const AdminPage = () => {
           <table>
             <thead>
               <tr>
-                <th>Full Name</th>
-                <th>Username</th>
-                <th>Zone Office</th>
-                <th>Status</th>
-                <th>Lockout</th>
-                <th>Actions</th>
+                <th>{isAm ? 'ሙሉ ስም' : 'Full Name'}</th>
+                <th>{isAm ? 'የተጠቃሚ ስም' : 'Username'}</th>
+                <th>{isAm ? 'የዞን ቢሮ' : 'Zone Office'}</th>
+                <th>{isAm ? 'ሁኔታ' : 'Status'}</th>
+                <th>{isAm ? 'መቆለፍ' : 'Lockout'}</th>
+                <th>{isAm ? 'ተግባራት' : 'Actions'}</th>
               </tr>
             </thead>
             <tbody>
@@ -428,21 +425,21 @@ export const AdminPage = () => {
                     <td>{u.locationId?.name || 'North Shewa Zone'}</td>
                     <td>
                       <span className={`badge ${u.status === 'active' ? 'badge-success' : 'badge-danger'}`}>
-                        {u.status}
+                        {isAm ? (u.status === 'active' ? 'ንቁ' : 'ቦዘኔ') : u.status}
                       </span>
                     </td>
                     <td>
                       {isLocked ? (
-                        <span className="badge badge-danger">Locked</span>
+                        <span className="badge badge-danger">{isAm ? 'ተቆልፏል' : 'Locked'}</span>
                       ) : (
-                        <span style={{ color: 'var(--text-muted)', fontSize: '0.8rem' }}>OK</span>
+                        <span style={{ color: 'var(--text-muted)', fontSize: '0.8rem' }}>{isAm ? 'ጥሩ' : 'OK'}</span>
                       )}
                     </td>
                     <td>
                       <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
                         {isLocked && (
                           <button className="btn btn-secondary btn-sm" onClick={() => handleUnlockUser(u)}>
-                            <Unlock size={13} /> Unlock
+                            <Unlock size={13} /> {isAm ? 'ክፈት' : 'Unlock'}
                           </button>
                         )}
                         <button
@@ -454,10 +451,10 @@ export const AdminPage = () => {
                             setShowResetModal(true);
                           }}
                         >
-                          <Key size={13} /> Reset Password
+                          <Key size={13} /> {isAm ? 'የይለፍ ቃል ቀይር' : 'Reset Password'}
                         </button>
                         <button className="btn btn-secondary btn-sm" onClick={() => handleToggleStatus(u)}>
-                          {u.status === 'active' ? 'Deactivate' : 'Activate'}
+                          {u.status === 'active' ? (isAm ? 'አቦዝን' : 'Deactivate') : (isAm ? 'አንቃ' : 'Activate')}
                         </button>
                         {(() => {
                           const canDelete = (u.createdBy?._id || u.createdBy)?.toString() === currentUserId;
@@ -465,10 +462,10 @@ export const AdminPage = () => {
                             <button
                               className="btn btn-danger btn-sm"
                               disabled={!canDelete}
-                              title={canDelete ? 'Delete account you added' : 'Only the officer who added this account can delete it'}
+                              title={canDelete ? (isAm ? 'እርስዎ የጨመሩትን መለያ ሰርዝ' : 'Delete account you added') : (isAm ? 'መለያውን የፈጠረው ኃላፊ ብቻ መሰረዝ ይችላል' : 'Only the officer who added this account can delete it')}
                               onClick={() => handleDeleteUser(u)}
                             >
-                              <Trash2 size={13} /> Delete
+                              <Trash2 size={13} /> {isAm ? 'ሰርዝ' : 'Delete'}
                             </button>
                           );
                         })()}
@@ -480,7 +477,7 @@ export const AdminPage = () => {
               {zoneOfficers.length === 0 && (
                 <tr>
                   <td colSpan="6" style={{ textAlign: 'center', color: 'var(--text-muted)' }}>
-                    No Zone Officers found.
+                    {isAm ? 'ምንም የዞን ኃላፊ አልተገኘም።' : 'No Zone Officers found.'}
                   </td>
                 </tr>
               )}
@@ -494,7 +491,7 @@ export const AdminPage = () => {
         <div className="modal-overlay">
           <div className="modal-card" style={{ maxWidth: '520px' }}>
             <div className="modal-header">
-              <h3>Bootstrap Zone &amp; First Zone Officer</h3>
+              <h3>{isAm ? 'ዞን እና የመጀመሪያ የዞን ኃላፊ ፍጠር' : 'Bootstrap Zone & First Zone Officer'}</h3>
               <button className="btn btn-secondary btn-sm" onClick={() => { setModalError(''); setShowZoneModal(false); }}><X size={16} /></button>
             </div>
             {modalError && (
@@ -504,34 +501,34 @@ export const AdminPage = () => {
             )}
             <form onSubmit={handleBootstrapZone}>
               <div className="form-group">
-                <label>Zone Name (English)</label>
+                <label>{isAm ? 'የዞን ስም (እንግሊዝኛ)' : 'Zone Name (English)'}</label>
                 <input className="form-control" required value={zoneForm.name} onChange={e => setZoneForm({ ...zoneForm, name: e.target.value })} placeholder="North Shewa Zone Administration" />
               </div>
               <div className="form-group">
-                <label>Zone Name (Amharic)</label>
+                <label>{isAm ? 'የዞን ስም (አማርኛ)' : 'Zone Name (Amharic)'}</label>
                 <input className="form-control" value={zoneForm.nameAm} onChange={e => setZoneForm({ ...zoneForm, nameAm: e.target.value })} />
               </div>
               <div className="form-group">
-                <label>Zone Code</label>
+                <label>{isAm ? 'የዞን ኮድ' : 'Zone Code'}</label>
                 <input className="form-control" required value={zoneForm.code} onChange={e => setZoneForm({ ...zoneForm, code: e.target.value })} />
               </div>
               <hr style={{ margin: '0.75rem 0' }} />
               <div className="form-group">
-                <label>First Zone Officer Full Name</label>
+                <label>{isAm ? 'የመጀመሪያው የዞን ኃላፊ ሙሉ ስም' : 'First Zone Officer Full Name'}</label>
                 <input className="form-control" required value={zoneForm.officerFullName} onChange={e => setZoneForm({ ...zoneForm, officerFullName: e.target.value })} />
               </div>
               <div className="form-group">
-                <label>Username</label>
+                <label>{isAm ? 'የተጠቃሚ ስም' : 'Username'}</label>
                 <input className="form-control" required value={zoneForm.officerUsername} onChange={e => setZoneForm({ ...zoneForm, officerUsername: e.target.value })} />
               </div>
               <div className="form-group">
-                <label>Password</label>
+                <label>{isAm ? 'የይለፍ ቃል' : 'Password'}</label>
                 <input type="password" className="form-control" required value={zoneForm.officerPassword} onChange={e => setZoneForm({ ...zoneForm, officerPassword: e.target.value })} />
                 <PasswordRequirements password={zoneForm.officerPassword} username={zoneForm.officerUsername} />
               </div>
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '1rem' }}>
-                <button type="button" className="btn btn-secondary" onClick={() => setShowZoneModal(false)}>Cancel</button>
-                <button type="submit" className="btn btn-primary">Create Zone &amp; Officer</button>
+                <button type="button" className="btn btn-secondary" onClick={() => setShowZoneModal(false)}>{isAm ? 'ሰርዝ' : 'Cancel'}</button>
+                <button type="submit" className="btn btn-primary">{isAm ? 'ዞን እና ኃላፊ ፍጠር' : 'Create Zone & Officer'}</button>
               </div>
             </form>
           </div>
@@ -543,7 +540,7 @@ export const AdminPage = () => {
         <div className="modal-overlay">
           <div className="modal-card" style={{ maxWidth: '480px' }}>
             <div className="modal-header">
-              <h3>Add Zone Officer</h3>
+              <h3>{isAm ? 'የዞን ኃላፊ ጨምር' : 'Add Zone Officer'}</h3>
               <button className="btn btn-secondary btn-sm" onClick={() => { setModalError(''); setShowUserModal(false); }}><X size={16} /></button>
             </div>
             {modalError && (
@@ -553,39 +550,35 @@ export const AdminPage = () => {
             )}
             <form onSubmit={handleCreateZoneOfficer}>
               <div className="form-group">
-                <label>Zone Office</label>
+                <label>{isAm ? 'የዞን ቢሮ' : 'Zone Office'}</label>
                 <select className="form-control" value={userForm.locationId || zones[0]?._id || ''} onChange={e => setUserForm({ ...userForm, locationId: e.target.value })}>
                   {zones.length === 0 ? (
-                    <option value="">No Zone office bootstrapped yet</option>
+                    <option value="">{isAm ? 'እስካሁን የዞን ቢሮ አልተፈጠረም' : 'No Zone office bootstrapped yet'}</option>
                   ) : (
                     zones.map(z => <option key={z._id} value={z._id}>{z.name} ({z.code})</option>)
                   )}
                 </select>
               </div>
               <div className="form-group">
-                <label>Full Name</label>
+                <label>{isAm ? 'ሙሉ ስም' : 'Full Name'}</label>
                 <input className="form-control" required value={userForm.fullName} onChange={e => setUserForm({ ...userForm, fullName: e.target.value })} />
               </div>
               <div className="form-group">
-                <label>Username</label>
+                <label>{isAm ? 'የተጠቃሚ ስም' : 'Username'}</label>
                 <input className="form-control" required value={userForm.username} onChange={e => setUserForm({ ...userForm, username: e.target.value })} placeholder="e.g. zone_officer_2" />
               </div>
               <div className="form-group">
-                <label>Phone (Ethiopian, Optional)</label>
+                <label>{isAm ? 'ስልክ (ኢትዮጵያ፣ አማራጭ)' : 'Phone (Ethiopian, Optional)'}</label>
                 <input className="form-control" value={userForm.phone} onChange={e => setUserForm({ ...userForm, phone: e.target.value })} placeholder="0911223344" />
               </div>
               <div className="form-group">
-                <label>Email (Optional)</label>
-                <input type="email" className="form-control" value={userForm.email} onChange={e => setUserForm({ ...userForm, email: e.target.value })} placeholder="officer@northshewa.gov.et" />
-              </div>
-              <div className="form-group">
-                <label>Password</label>
+                <label>{isAm ? 'የይለፍ ቃል' : 'Password'}</label>
                 <input type="password" className="form-control" required value={userForm.password} onChange={e => setUserForm({ ...userForm, password: e.target.value })} />
                 <PasswordRequirements password={userForm.password} username={userForm.username} />
               </div>
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '1rem' }}>
-                <button type="button" className="btn btn-secondary" onClick={() => { setModalError(''); setShowUserModal(false); }}>Cancel</button>
-                <button type="submit" className="btn btn-primary">Create Zone Officer</button>
+                <button type="button" className="btn btn-secondary" onClick={() => { setModalError(''); setShowUserModal(false); }}>{isAm ? 'ሰርዝ' : 'Cancel'}</button>
+                <button type="submit" className="btn btn-primary">{isAm ? 'የዞን ኃላፊ ፍጠር' : 'Create Zone Officer'}</button>
               </div>
             </form>
           </div>
@@ -597,7 +590,7 @@ export const AdminPage = () => {
         <div className="modal-overlay">
           <div className="modal-card" style={{ maxWidth: '440px' }}>
             <div className="modal-header">
-              <h3>Recover / Reset Password: {selectedUserForReset.username}</h3>
+              <h3>{isAm ? `የይለፍ ቃል መልስ / ዳግም አስጀምር: ${selectedUserForReset.username}` : `Recover / Reset Password: ${selectedUserForReset.username}`}</h3>
               <button className="btn btn-secondary btn-sm" onClick={() => { setModalError(''); setShowResetModal(false); }}><X size={16} /></button>
             </div>
             {modalError && (
@@ -607,7 +600,7 @@ export const AdminPage = () => {
             )}
             <form onSubmit={handleResetPasswordSubmit}>
               <div className="form-group">
-                <label>New Password</label>
+                <label>{isAm ? 'አዲስ የይለፍ ቃል' : 'New Password'}</label>
                 <input
                   type="password"
                   className="form-control"
@@ -618,8 +611,8 @@ export const AdminPage = () => {
                 <PasswordRequirements password={resetPasswordValue} username={selectedUserForReset.username} />
               </div>
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '1rem' }}>
-                <button type="button" className="btn btn-secondary" onClick={() => setShowResetModal(false)}>Cancel</button>
-                <button type="submit" className="btn btn-primary">Reset &amp; Unlock</button>
+                <button type="button" className="btn btn-secondary" onClick={() => setShowResetModal(false)}>{isAm ? 'ሰርዝ' : 'Cancel'}</button>
+                <button type="submit" className="btn btn-primary">{isAm ? 'ዳግም አስጀምር እና ክፈት' : 'Reset & Unlock'}</button>
               </div>
             </form>
           </div>

@@ -18,7 +18,8 @@ import {
 } from 'lucide-react';
 
 export const Sidebar = ({ isOpen = false, onClose = () => {} }) => {
-  const { user, hasRole } = useAuth();
+  const { user, hasRole, currentLanguage } = useAuth();
+  const isAm = currentLanguage === 'am';
   const { t } = useTranslation();
 
   const handleLinkClick = () => {
@@ -49,7 +50,7 @@ export const Sidebar = ({ isOpen = false, onClose = () => {} }) => {
             NS
           </div>
           <span style={{ fontSize: '0.85rem', fontWeight: 700, color: 'var(--text-main)' }}>
-            NAVIGATION
+            {isAm ? 'ማውጫ' : 'NAVIGATION'}
           </span>
         </div>
 
@@ -70,7 +71,7 @@ export const Sidebar = ({ isOpen = false, onClose = () => {} }) => {
         </NavLink>
 
         <div style={{ margin: '0.9rem 0.5rem 0.25rem', fontSize: '0.72rem', fontWeight: 700, color: 'var(--text-muted)', letterSpacing: '0.05em' }}>
-          WORKSTATIONS
+          {isAm ? 'የሥራ ገጾች' : 'WORKSTATIONS'}
         </div>
 
         {hasRole('zone_officer') && (
@@ -102,7 +103,7 @@ export const Sidebar = ({ isOpen = false, onClose = () => {} }) => {
         )}
 
         <div style={{ margin: '0.9rem 0.5rem 0.25rem', fontSize: '0.72rem', fontWeight: 700, color: 'var(--text-muted)', letterSpacing: '0.05em' }}>
-          OPERATIONS
+          {isAm ? 'ሥራዎች' : 'OPERATIONS'}
         </div>
 
         <NavLink to="/inventory" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`} onClick={handleLinkClick}>

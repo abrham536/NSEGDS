@@ -8,6 +8,7 @@ import { validatePassword } from '../utils/passwordValidator';
 
 export const AdminNavbar = ({ onToggleSidebar = () => {} }) => {
   const { user, logout, currentLanguage, changeLanguage } = useAuth();
+  const isAm = currentLanguage === 'am';
   const { t } = useTranslation();
 
   const [showPasswordModal, setShowPasswordModal] = useState(false);
@@ -165,7 +166,7 @@ export const AdminNavbar = ({ onToggleSidebar = () => {} }) => {
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
                 <Key size={18} color="#38bdf8" />
                 <h3 style={{ fontSize: '1.05rem', fontWeight: 700, margin: 0, color: '#f8fafc' }}>
-                  Change Admin Password
+                  {isAm ? 'የአስተዳዳሪ የይለፍ ቃል ቀይር' : 'Change Admin Password'}
                 </h3>
               </div>
               <button
@@ -201,7 +202,7 @@ export const AdminNavbar = ({ onToggleSidebar = () => {} }) => {
                 )}
 
                 <div className="form-group">
-                  <label style={{ color: '#cbd5e1' }}>Current Password</label>
+                  <label style={{ color: '#cbd5e1' }}>{isAm ? 'የአሁኑ የይለፍ ቃል' : 'Current Password'}</label>
                   <input
                     type="password"
                     className="form-control"
@@ -214,7 +215,7 @@ export const AdminNavbar = ({ onToggleSidebar = () => {} }) => {
                 </div>
 
                 <div className="form-group">
-                  <label style={{ color: '#cbd5e1' }}>New Secure Password</label>
+                  <label style={{ color: '#cbd5e1' }}>{isAm ? 'አዲስ ጠንካራ የይለፍ ቃል' : 'New Secure Password'}</label>
                   <input
                     type="password"
                     className="form-control"
@@ -229,7 +230,7 @@ export const AdminNavbar = ({ onToggleSidebar = () => {} }) => {
                 <PasswordRequirements password={newPassword} username={user?.username} />
 
                 <div className="form-group">
-                  <label style={{ color: '#cbd5e1' }}>Confirm New Password</label>
+                  <label style={{ color: '#cbd5e1' }}>{isAm ? 'አዲሱን የይለፍ ቃል ያረጋግጡ' : 'Confirm New Password'}</label>
                   <input
                     type="password"
                     className="form-control"
@@ -250,7 +251,7 @@ export const AdminNavbar = ({ onToggleSidebar = () => {} }) => {
                   disabled={submitting}
                   style={{ background: '#334155', color: '#e2e8f0', border: 'none' }}
                 >
-                  Cancel
+                  {isAm ? 'ሰርዝ' : 'Cancel'}
                 </button>
                 <button
                   type="submit"
@@ -258,7 +259,9 @@ export const AdminNavbar = ({ onToggleSidebar = () => {} }) => {
                   disabled={submitting}
                   style={{ background: '#0284c7', border: 'none' }}
                 >
-                  {submitting ? 'Updating Password...' : 'Save New Password'}
+                  {submitting
+                    ? (isAm ? 'በመቀየር ላይ...' : 'Updating Password...')
+                    : (isAm ? 'አዲስ የይለፍ ቃል አስቀምጥ' : 'Save New Password')}
                 </button>
               </div>
             </form>

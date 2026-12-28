@@ -20,5 +20,10 @@ router.post(
   validate(upsertQuotaRuleSchema),
   quotaController.upsertQuotaRule
 );
+router.delete(
+  '/:id',
+  requireRoles('zone_officer'),
+  quotaController.deleteQuotaRule
+);
 
 module.exports = router;

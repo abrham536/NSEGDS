@@ -72,14 +72,8 @@ npm run dev
 ---
 
 ## Seeded Demo Credentials
-All seeded accounts share the default password **`Admin@123456`**:
+Only the root **`admin`** account is pre-seeded with the default password **`Admin@123456`** (overridable via `SEED_ADMIN_PASSWORD`). All other staff accounts (`zone_officer`, `woreda_officer`, `kebele_officer`, and `distributer`) are registered with their own passwords through the hierarchy dashboards.
 
 | Username | Role | Office |
 |---|---|---|
 | `admin` | Admin | System Governance (`/admin`) |
-| `zone_officer` | Zone Officer | North Shewa Zone |
-| `zone_distributer` | Distributer | North Shewa Zone Store |
-| `woreda_officer` | Woreda Officer | Debre Berhan City Administration |
-| `woreda_distributer` | Distributer | Debre Berhan Woreda Store |
-| `kebele_officer` | Kebele Officer | Baso Kebele |
-| `kebele_distributer` | Distributer | Baso Kebele Store |

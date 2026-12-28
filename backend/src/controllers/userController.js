@@ -186,6 +186,72 @@ const assertCallerCanManageUser = async (caller, targetUser) => {
   return null;
 };
 
+/**
+ * Strict direct-reports-only rule for password resets:
+ * - admin -> zone_officer
+ * - zone_officer -> woreda_officer (under Zone), distributer (Zone office only)
+ * - woreda_officer -> kebele_officer (under Woreda), distributer (Woreda office only)
+ * - kebele_officer -> distributer (Kebele office only)
+ */
+const assertCallerCanResetPassword = async (caller, targetUser) => {
+  if (!caller) return 'Authentication required';
+  const callerRole = normalizeRole(caller.role);
+  const targetRole = normalizeRole(targetUser.role);
+  const callerLocId = getCallerLocationId(caller);
+  const targetLocId = targetUser.locationId
+    ? (targetUser.locationId._id || targetUser.locationId).toString()
+    : null;
+
+  if (callerRole === 'admin') {
+    if (targetRole !== 'zone_officer') {
+      return 'Admin can only reset passwords for Zone Officers';
+    }
+    return null;
+  }
+
+  if (callerRole === 'zone_officer') {
+    if (targetRole === 'woreda_officer') {
+      if (!targetLocId) return 'Target Woreda Officer has no assigned location';
+      const allowed = await canAccessLocation(caller, targetLocId);
+      return allowed ? null : 'Access denied: target Woreda Officer is outside your Zone';
+    }
+    if (targetRole === 'distributer') {
+      if (!callerLocId || targetLocId !== callerLocId) {
+        return 'Zone Officer can only reset passwords for Zone Distributers (Woreda/Kebele Officers manage their own distributers)';
+      }
+      return null;
+    }
+    return 'Zone Officer can only reset passwords for Woreda Officers and Zone Distributers';
+  }
+
+  if (callerRole === 'woreda_officer') {
+    if (targetRole === 'kebele_officer') {
+      if (!targetLocId) return 'Target Kebele Officer has no assigned location';
+      const allowed = await canAccessLocation(caller, targetLocId);
+      return allowed ? null : 'Access denied: target Kebele Officer is outside your Woreda';
+    }
+    if (targetRole === 'distributer') {
+      if (!callerLocId || targetLocId !== callerLocId) {
+        return 'Woreda Officer can only reset passwords for Woreda Distributers (Kebele Officers manage Kebele Distributers)';
+      }
+      return null;
+    }
+    return 'Woreda Officer can only reset passwords for Kebele Officers and Woreda Distributers';
+  }
+
+  if (callerRole === 'kebele_officer') {
+    if (targetRole === 'distributer') {
+      if (!callerLocId || targetLocId !== callerLocId) {
+        return 'Kebele Officer can only reset passwords for Kebele Distributers in their own Kebele';
+      }
+      return null;
+    }
+    return 'Kebele Officer can only reset passwords for Kebele Distributers';
+  }
+
+  return 'Unauthorized to reset passwords';
+};
+
 const getUsers = async (req, res) => {
   try {
     const { role, status, locationId } = req.query;
@@ -396,7 +462,7 @@ const resetPassword = async (req, res) => {
       return errorResponse(res, 'User not found', 404);
     }
 
-    const guardError = await assertCallerCanManageUser(req.user, user);
+    const guardError = await assertCallerCanResetPassword(req.user, user);
     if (guardError) {
       return errorResponse(res, guardError, 403);
     }
@@ -442,24 +508,6 @@ const updateUserStatus = async (req, res) => {
     if (status === 'inactive') {
       if (req.user && req.user._id && user._id.toString() === req.user._id.toString()) {
         return errorResponse(res, 'You cannot deactivate your own account', 400);
-      }
-
-      const targetCanonicalRole = normalizeRole(user.role);
-      if (OFFICER_ROLES.includes(targetCanonicalRole) && user.locationId) {
-        const remainingActiveOfficers = await User.countDocuments({
-          _id: { $ne: user._id },
-          locationId: user.locationId,
-          status: 'active',
-          role: { $in: ROLE_RAW_VALUES[targetCanonicalRole] || [user.role] }
-        });
-
-        if (remainingActiveOfficers === 0) {
-          return errorResponse(
-            res,
-            'An office must always keep at least one active Officer. Cannot deactivate the last active Officer.',
-            400
-          );
-        }
       }
     }
 
@@ -516,24 +564,6 @@ const deleteUser = async (req, res) => {
       );
     }
 
-    const targetCanonicalRole = normalizeRole(user.role);
-    if (OFFICER_ROLES.includes(targetCanonicalRole) && user.status === 'active' && user.locationId) {
-      const remainingActiveOfficers = await User.countDocuments({
-        _id: { $ne: user._id },
-        locationId: user.locationId,
-        status: 'active',
-        role: { $in: ROLE_RAW_VALUES[targetCanonicalRole] || [user.role] }
-      });
-
-      if (remainingActiveOfficers === 0) {
-        return errorResponse(
-          res,
-          'An office must always keep at least one active Officer. Cannot delete the last active Officer.',
-          400
-        );
-      }
-    }
-
     await User.findByIdAndDelete(user._id);
 
     await logAudit(req, 'USER_DELETE', 'User', user._id, {
@@ -570,36 +600,11 @@ const deleteAllMyAddedUsers = async (req, res) => {
     const deletedUsernames = [];
     const skippedReasons = [];
 
-    // Track remaining active officers per (locationId, canonicalRole) so deleting multiple doesn't leave an office empty
-    const activeCountCache = new Map();
-    const getRemainingCount = async (locId, canonicalRole) => {
-      const key = `${locId.toString()}:${canonicalRole}`;
-      if (!activeCountCache.has(key)) {
-        const count = await User.countDocuments({
-          locationId: locId,
-          status: 'active',
-          role: { $in: ROLE_RAW_VALUES[canonicalRole] || [canonicalRole] }
-        });
-        activeCountCache.set(key, count);
-      }
-      return { key, count: activeCountCache.get(key) };
-    };
-
     for (const target of candidates) {
       const guardError = await assertCallerCanManageUser(req.user, target);
       if (guardError) {
         skippedReasons.push(`${target.username}: ${guardError}`);
         continue;
-      }
-
-      const targetCanonicalRole = normalizeRole(target.role);
-      if (OFFICER_ROLES.includes(targetCanonicalRole) && target.status === 'active' && target.locationId) {
-        const { key, count } = await getRemainingCount(target.locationId, targetCanonicalRole);
-        if (count <= 1) {
-          skippedReasons.push(`${target.username}: last active officer for office`);
-          continue;
-        }
-        activeCountCache.set(key, count - 1);
       }
 
       deletedIds.push(target._id);

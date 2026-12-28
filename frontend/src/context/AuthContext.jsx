@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import api from '../api/client';
 import { useTranslation } from 'react-i18next';
+import { setDomTranslationLanguage } from '../i18n/domTranslator';
 
 const AuthContext = createContext(null);
 
@@ -43,7 +44,12 @@ export const AuthProvider = ({ children }) => {
     i18n.changeLanguage(normalized);
     localStorage.setItem('language', normalized);
     setCurrentLanguage(normalized);
+    setDomTranslationLanguage(normalized);
   };
+
+  useEffect(() => {
+    setDomTranslationLanguage(currentLanguage);
+  }, [currentLanguage]);
 
   useEffect(() => {
     const verifyUser = async () => {

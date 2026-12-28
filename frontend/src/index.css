@@ -23,7 +23,7 @@
 html, body {
   width: 100%;
   min-height: 100%;
-  overflow-x: hidden;
+  overflow-x: clip;
 }
 
 body {
@@ -54,7 +54,7 @@ a {
   display: flex;
   flex-direction: column;
   min-width: 0; /* Prevents flex children from causing horizontal scroll */
-  overflow-x: hidden;
+  overflow-x: clip; /* Preserves position: sticky on top-header */
 }
 
 .page-body {
@@ -82,15 +82,17 @@ a {
 .top-header {
   background: var(--surface);
   border-bottom: 1px solid var(--border);
-  padding: 0.75rem 1.5rem;
+  padding: 0.65rem 1.25rem;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 0.75rem;
-  box-shadow: 0 1px 2px rgba(0,0,0,0.03);
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.06);
   position: sticky;
   top: 0;
-  z-index: 100;
+  z-index: 1030;
+  flex-shrink: 0;
+  min-height: 62px;
 }
 
 .header-brand {
@@ -968,7 +970,7 @@ tr:hover td {
   display: flex;
   flex-direction: column;
   min-width: 0;
-  overflow-x: hidden;
+  overflow-x: clip; /* Preserves position: sticky on admin-top-header */
   background-color: #f8fafc;
 }
 
@@ -1067,15 +1069,17 @@ tr:hover td {
 .admin-top-header {
   background: #0f172a;
   border-bottom: 1px solid #1e293b;
-  padding: 0.75rem 1.5rem;
+  padding: 0.65rem 1.25rem;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 0.75rem;
-  box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.2);
+  box-shadow: 0 4px 10px -2px rgba(0, 0, 0, 0.28);
   position: sticky;
   top: 0;
-  z-index: 100;
+  z-index: 1030;
+  flex-shrink: 0;
+  min-height: 62px;
 }
 
 .admin-header-badge {
@@ -1099,5 +1103,122 @@ tr:hover td {
   }
   .admin-sidebar.sidebar-open {
     left: 0;
+  }
+}
+
+/* Additional responsive polish for sticky headers, grids, and tables */
+@media (max-width: 1100px) {
+  .top-header .badge-info[title="Ethiopian Calendar Date"] {
+    display: none !important;
+  }
+}
+
+@media (max-width: 900px) {
+  .page-body,
+  .admin-page-body {
+    padding: 1rem;
+  }
+
+  .card > table {
+    display: block;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .user-name {
+    max-width: 130px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .header-controls {
+    gap: 0.45rem;
+  }
+
+  .header-user-section {
+    gap: 0.5rem;
+    padding-left: 0.5rem;
+  }
+
+  .user-location-text {
+    display: none;
+  }
+}
+
+@media (max-width: 768px) {
+  .header-title-box h1 {
+    font-size: 0.92rem;
+  }
+
+  .header-subtitle {
+    display: none;
+  }
+
+  .distribution-layout-grid {
+    grid-template-columns: 1fr;
+  }
+
+  div[style*="grid-template-columns: 1fr 1fr"],
+  div[style*="gridTemplateColumns: '1fr 1fr'"] {
+    grid-template-columns: 1fr !important;
+  }
+}
+
+/* Universal responsive tables, cards, and modals across all officer pages */
+.card {
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.card > table,
+.table-container > table {
+  min-width: 560px;
+}
+
+.table-container {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.card > div:first-child {
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.modal-card,
+.modal-content,
+.modal {
+  max-width: min(96vw, 680px);
+  max-height: 90vh;
+  overflow-y: auto;
+}
+
+@media (max-width: 640px) {
+  .tabs {
+    overflow-x: auto;
+    flex-wrap: nowrap;
+    -webkit-overflow-scrolling: touch;
+    padding-bottom: 0.5rem;
+  }
+
+  .tab-btn {
+    flex-shrink: 0;
+  }
+
+  th,
+  td {
+    padding: 0.6rem 0.65rem;
+    font-size: 0.82rem;
+  }
+
+  .modal-card,
+  .modal-content,
+  .modal {
+    width: 100%;
+    padding: 1rem;
   }
 }

@@ -11,7 +11,7 @@ const QuotaBalance = require('../models/QuotaBalance');
 const Goods = require('../models/Goods');
 const inventoryService = require('./inventoryService');
 const { normalizeRole } = require('../middleware/auth');
-const { notifyUsers } = require('../utils/notify');
+const { notifyUsers, resolveNotificationsForRef } = require('../utils/notify');
 const { getEthiopianPeriodKey } = require('../utils/ethiopianDate');
 const { computeAllowedQuota } = require('../utils/quotaHelper');
 
@@ -113,6 +113,8 @@ const decideSupplyOrder = async ({ orderId, decision, itemsApproved, decisionNot
     order.decidedAt = new Date();
     await order.save();
 
+    await resolveNotificationsForRef({ refType: 'SupplyOrder', refId: order._id });
+
     await notifyUsers({
       userIds: [order.requestedBy],
       locationId: order.fromLocationId,
@@ -175,6 +177,8 @@ const decideSupplyOrder = async ({ orderId, decision, itemsApproved, decisionNot
     order.decidedAt = new Date();
     await order.save();
 
+    await resolveNotificationsForRef({ refType: 'SupplyOrder', refId: order._id });
+
     // Notify Requester Officer and Sender Distributer
     await notifyUsers({
       userIds: [order.requestedBy],
@@ -219,6 +223,8 @@ const cancelSupplyOrder = async ({ orderId, userId }) => {
   order.decisionNote = 'Cancelled by requesting office';
   order.decidedAt = new Date();
   await order.save();
+
+  await resolveNotificationsForRef({ refType: 'SupplyOrder', refId: order._id });
 
   await notifyUsers({
     locationId: order.toLocationId,
@@ -345,6 +351,8 @@ const dispatchSupplyOrder = async ({ orderId, items = null, userId }) => {
     }
 
     await session.commitTransaction();
+
+    await resolveNotificationsForRef({ refType: 'SupplyOrder', refId: order._id });
 
     const letterPart = order.collectionLetterNo ? ` (Letter: ${order.collectionLetterNo})` : '';
     const senderName = senderLocation?.name || 'Parent office';
@@ -497,6 +505,7 @@ const confirmReceipt = async ({
     const letterPart = order.collectionLetterNo ? ` (Letter: ${order.collectionLetterNo})` : '';
 
     // Notify Officers at BOTH levels (and supplying Distributer)
+    await resolveNotificationsForRef({ refType: 'SupplyOrder', refId: order._id });
     const notifyType = hasShortage ? 'order_shortage' : 'order_received';
     const notifyMsg = hasShortage
       ? `Shortage reported on supply order ${order.orderNo}${letterPart} (${expectedTN}) from ${senderLoc?.name || 'supplier'} to ${receiverLoc?.name || 'receiver'}: ${remark}`

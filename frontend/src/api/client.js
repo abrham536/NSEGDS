@@ -21,7 +21,14 @@ api.interceptors.request.use(
 
 // Response interceptor
 api.interceptors.response.use(
-  response => response,
+  response => {
+    const method = (response.config?.method || 'get').toLowerCase();
+    const url = response.config?.url || '';
+    if (['post', 'put', 'patch', 'delete'].includes(method) && !url.includes('/notifications') && typeof window !== 'undefined') {
+      window.dispatchEvent(new Event('notifications:refresh'));
+    }
+    return response;
+  },
   error => {
     if (error.response && error.response.status === 401) {
       // If unauthorized, clear token if expired

@@ -152,53 +152,50 @@ export const BeneficiariesPage = () => {
     }
   };
 
-  const handleAddFamilyMember = () => {
-    const depNameCheck = validatePersonName(newMember.name, 'Family member name');
+  const buildPendingMemberEntry = (existingMembers) => {
+    const depNameCheck = validatePersonName(newMember.name, 'Dependent full name');
     if (!depNameCheck.isValid) {
-      setErrorMsg(depNameCheck.message);
-      return;
+      return { error: depNameCheck.message };
     }
     const ageNum = newMember.age === '' ? 0 : Number(newMember.age);
     if (!Number.isInteger(ageNum) || ageNum < 0 || ageNum > 130) {
-      setErrorMsg('Family member age must be a whole number between 0 and 130');
-      return;
+      return { error: 'Dependent age must be a whole number between 0 and 130' };
     }
 
-    let memberEntry;
     if (newMember.idExempt) {
       const reason = newMember.idExemptReason || (ageNum < 18 ? 'UNDERAGE_NO_ID' : '');
       if (!reason) {
-        setErrorMsg('Please select a special-case exemption reason when no ID is provided.');
-        return;
+        return { error: 'Please select a special-case exemption reason when no ID is provided.' };
       }
-      memberEntry = {
-        name: depNameCheck.value,
-        relationship: newMember.relationship,
-        age: ageNum,
-        gender: newMember.gender,
-        idExempt: true,
-        idExemptReason: reason
+      return {
+        member: {
+          name: depNameCheck.value,
+          relationship: newMember.relationship,
+          age: ageNum,
+          gender: newMember.gender,
+          idExempt: true,
+          idExemptReason: reason
+        }
       };
-    } else {
-      const depIdCheck = validateFaydaOrKebeleId(newMember.faydaOrBirthId, 'kebele');
-      if (!depIdCheck.isValid) {
-        setErrorMsg(depIdCheck.message);
-        return;
-      }
-      const cleanDepId = depIdCheck.value.toUpperCase();
-      if (form.idNumber.trim().toUpperCase() === cleanDepId) {
-        setErrorMsg(`Dependent ID ${cleanDepId} cannot be the same as the household head's ID.`);
-        return;
-      }
-      if (
-        form.familyMembers.some(
-          m => !m.idExempt && m.faydaOrBirthId && m.faydaOrBirthId.trim().toUpperCase() === cleanDepId
-        )
-      ) {
-        setErrorMsg(`Duplicate dependent ID ${cleanDepId} already added to this household.`);
-        return;
-      }
-      memberEntry = {
+    }
+
+    const depIdCheck = validateFaydaOrKebeleId(newMember.faydaOrBirthId, 'fayda');
+    if (!depIdCheck.isValid) {
+      return { error: depIdCheck.message };
+    }
+    const cleanDepId = depIdCheck.value.toUpperCase();
+    if (form.idNumber.trim().toUpperCase() === cleanDepId) {
+      return { error: `Dependent ID ${cleanDepId} cannot be the same as the household head's ID.` };
+    }
+    if (
+      existingMembers.some(
+        m => !m.idExempt && m.faydaOrBirthId && m.faydaOrBirthId.trim().toUpperCase() === cleanDepId
+      )
+    ) {
+      return { error: `Duplicate dependent ID ${cleanDepId} already added to this household.` };
+    }
+    return {
+      member: {
         name: depNameCheck.value,
         relationship: newMember.relationship,
         faydaOrBirthId: cleanDepId,
@@ -206,15 +203,11 @@ export const BeneficiariesPage = () => {
         gender: newMember.gender,
         idExempt: false,
         idExemptReason: ''
-      };
-    }
+      }
+    };
+  };
 
-    const updatedMembers = [...form.familyMembers, memberEntry];
-    setForm({
-      ...form,
-      familyMembers: updatedMembers,
-      familySize: 1 + updatedMembers.length
-    });
+  const resetNewMemberBox = () => {
     setNewMember({
       name: '',
       relationship: 'Child',
@@ -224,6 +217,23 @@ export const BeneficiariesPage = () => {
       age: '',
       gender: 'male'
     });
+  };
+
+  const handleAddFamilyMember = () => {
+    setErrorMsg('');
+    const result = buildPendingMemberEntry(form.familyMembers);
+    if (result.error) {
+      setErrorMsg(result.error);
+      return;
+    }
+
+    const updatedMembers = [...form.familyMembers, result.member];
+    setForm({
+      ...form,
+      familyMembers: updatedMembers,
+      familySize: 1 + updatedMembers.length
+    });
+    resetNewMemberBox();
     setErrorMsg('');
   };
 
@@ -242,8 +252,18 @@ export const BeneficiariesPage = () => {
     setWarningMsg('');
     setSuccessMsg('');
 
+    let finalMembers = [...form.familyMembers];
     if (newMember.name.trim()) {
-      setErrorMsg('You entered a family member in the add box—please click "+ Add Family Member" before saving (or clear the name).');
+      const pendingResult = buildPendingMemberEntry(finalMembers);
+      if (pendingResult.error) {
+        setErrorMsg(pendingResult.error);
+        return;
+      }
+      finalMembers = [...finalMembers, pendingResult.member];
+    }
+
+    if (idFeedback && !idFeedback.available) {
+      setErrorMsg(idFeedback.message || 'Duplicate ID: this Fayda/Kebele ID is already registered.');
       return;
     }
 
@@ -265,7 +285,7 @@ export const BeneficiariesPage = () => {
       return;
     }
 
-    const familySizeNum = form.familyMembers.length > 0 ? 1 + form.familyMembers.length : Number(form.familySize);
+    const familySizeNum = finalMembers.length > 0 ? 1 + finalMembers.length : Number(form.familySize);
     if (!Number.isInteger(familySizeNum) || familySizeNum < 1 || familySizeNum > 30) {
       setErrorMsg('Family size must be a whole number between 1 and 30');
       return;
@@ -283,7 +303,7 @@ export const BeneficiariesPage = () => {
         got: form.got || fallbackGot,
         kebeleId,
         familySize: familySizeNum,
-        familyMembers: form.familyMembers
+        familyMembers: finalMembers
       });
 
       if (res.data.success) {
@@ -292,6 +312,7 @@ export const BeneficiariesPage = () => {
           setWarningMsg(res.data.data.warning);
         }
         setShowRegisterModal(false);
+        resetNewMemberBox();
         setForm({
           headName: '',
           gender: 'male',
@@ -432,11 +453,11 @@ export const BeneficiariesPage = () => {
         }
       } else if (mode === 'resubmit') {
         const phoneCheck = validateHouseholdPhone(val);
-        if (!phoneCheck.valid) {
+        if (!phoneCheck.isValid) {
           setActionModal(prev => ({ ...prev, error: phoneCheck.message }));
           return;
         }
-        const res = await api.put(`/beneficiaries/${beneficiary._id}/resubmit`, { phone: val });
+        const res = await api.put(`/beneficiaries/${beneficiary._id}/resubmit`, { phone: phoneCheck.value });
         if (res.data.success) {
           setSuccessMsg('Household corrected and resubmitted for Woreda verification.');
           closeActionModal();
@@ -935,6 +956,12 @@ export const BeneficiariesPage = () => {
               <button onClick={() => setShowRegisterModal(false)} className="btn btn-secondary btn-sm"><X size={16} /></button>
             </div>
 
+            {errorMsg && (
+              <div className="alert-banner alert-danger" style={{ marginBottom: '0.85rem' }}>
+                <AlertTriangle size={16} /> <span>{errorMsg}</span>
+              </div>
+            )}
+
             <form onSubmit={handleRegister}>
               <div className="form-group">
                 <label>Household Head Full Name</label>
@@ -1037,16 +1064,16 @@ export const BeneficiariesPage = () => {
                 <label>10-Digit Phone Number (Numbers Only)</label>
                 <input
                   type="text"
-                  inputMode="numeric"
+                  inputMode="tel"
                   className="form-control"
-                  placeholder="0911223344 (10 digits)"
-                  maxLength={10}
+                  placeholder="0911223344 or +251911223344"
+                  maxLength={13}
                   value={form.phone}
-                  onChange={(e) => setForm({ ...form, phone: sanitizeDigitsOnly(e.target.value, 10) })}
+                  onChange={(e) => setForm({ ...form, phone: e.target.value.replace(/[^\d+]/g, '').slice(0, 13) })}
                   required
                 />
                 <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
-                  Numbers only ({form.phone.length}/10 digits, starts with 09 or 07)
+                  10 digits starting with 09 or 07, or +2519/+2517 (e.g. 0911223344 or +251911223344)
                 </div>
               </div>
 
@@ -1155,13 +1182,25 @@ export const BeneficiariesPage = () => {
                     <option value="Other">Other</option>
                   </select>
                   {!newMember.idExempt ? (
-                    <input
-                      type="text"
-                      className="form-control form-control-sm"
-                      placeholder="16-digit Fayda or Birth ID"
-                      value={newMember.faydaOrBirthId}
-                      onChange={(e) => setNewMember({ ...newMember, faydaOrBirthId: e.target.value })}
-                    />
+                    <div>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        maxLength={16}
+                        className="form-control form-control-sm"
+                        placeholder="16-digit Fayda ID (numbers only)"
+                        value={newMember.faydaOrBirthId}
+                        onChange={(e) =>
+                          setNewMember({
+                            ...newMember,
+                            faydaOrBirthId: sanitizeDigitsOnly(e.target.value, 16)
+                          })
+                        }
+                      />
+                      <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', marginTop: '2px' }}>
+                        Numbers only ({newMember.faydaOrBirthId.length}/16 digits)
+                      </div>
+                    </div>
                   ) : (
                     <select
                       className="form-control form-control-sm"
@@ -1507,10 +1546,10 @@ export const BeneficiariesPage = () => {
                       type="text"
                       className="form-control"
                       required
-                      maxLength={10}
+                      maxLength={13}
                       value={actionModal.primaryValue}
-                      onChange={e => setActionModal(prev => ({ ...prev, primaryValue: sanitizeDigitsOnly(e.target.value, 10) }))}
-                      placeholder="0911223344"
+                      onChange={e => setActionModal(prev => ({ ...prev, primaryValue: e.target.value.replace(/[^\d+]/g, '').slice(0, 13) }))}
+                      placeholder="0911223344 or +251911223344"
                     />
                   </div>
                 </>
@@ -1543,15 +1582,25 @@ export const BeneficiariesPage = () => {
               {actionModal.mode === 'reassignHead' && (
                 <>
                   <div className="form-group">
-                    <label>16-Digit Fayda or Kebele ID for New Head *</label>
+                    <label>16-Digit Fayda ID for New Head (Numbers Only) *</label>
                     <input
                       type="text"
+                      inputMode="numeric"
+                      maxLength={16}
                       className="form-control"
                       required
                       value={actionModal.primaryValue}
-                      onChange={e => setActionModal(prev => ({ ...prev, primaryValue: e.target.value }))}
-                      placeholder="Enter 16-digit Fayda ID or Kebele ID"
+                      onChange={e =>
+                        setActionModal(prev => ({
+                          ...prev,
+                          primaryValue: sanitizeDigitsOnly(e.target.value, 16)
+                        }))
+                      }
+                      placeholder="1234567890123456 (16 digits)"
                     />
+                    <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: '2px' }}>
+                      Numbers only ({actionModal.primaryValue.length}/16 digits)
+                    </div>
                   </div>
                   <div className="form-group">
                     <label>Reassignment Reason</label>

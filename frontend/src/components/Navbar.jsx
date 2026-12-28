@@ -39,8 +39,13 @@ export const Navbar = ({ onToggleSidebar = () => {} }) => {
 
   useEffect(() => {
     fetchNotifications();
-    const timer = setInterval(fetchNotifications, 60000);
-    return () => clearInterval(timer);
+    const timer = setInterval(fetchNotifications, 15000);
+    const onRefresh = () => fetchNotifications();
+    window.addEventListener('notifications:refresh', onRefresh);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener('notifications:refresh', onRefresh);
+    };
   }, [user?.id, user?._id]);
 
   useEffect(() => {
@@ -78,18 +83,18 @@ export const Navbar = ({ onToggleSidebar = () => {} }) => {
   };
 
   const ROLE_LABELS = {
-    SYSTEM_ADMIN: 'Admin',
-    admin: 'Admin',
-    ZONE_EXPERT: 'Zone Officer',
-    zone_officer: 'Zone Officer',
-    WOREDA_OFFICER: 'Woreda Officer',
-    woreda_officer: 'Woreda Officer',
-    KEBELE_OFFICER: 'Kebele Officer',
-    kebele_officer: 'Kebele Officer',
-    distributer: 'Distributer',
-    DISTRIBUTER: 'Distributer',
-    STOREKEEPER: 'Distributer',
-    store_manager: 'Distributer'
+    SYSTEM_ADMIN: currentLanguage === 'am' ? 'አስተዳዳሪ' : 'Admin',
+    admin: currentLanguage === 'am' ? 'አስተዳዳሪ' : 'Admin',
+    ZONE_EXPERT: currentLanguage === 'am' ? 'የዞን ኃላፊ' : 'Zone Officer',
+    zone_officer: currentLanguage === 'am' ? 'የዞን ኃላፊ' : 'Zone Officer',
+    WOREDA_OFFICER: currentLanguage === 'am' ? 'የወረዳ ኃላፊ' : 'Woreda Officer',
+    woreda_officer: currentLanguage === 'am' ? 'የወረዳ ኃላፊ' : 'Woreda Officer',
+    KEBELE_OFFICER: currentLanguage === 'am' ? 'የቀበሌ ኃላፊ' : 'Kebele Officer',
+    kebele_officer: currentLanguage === 'am' ? 'የቀበሌ ኃላፊ' : 'Kebele Officer',
+    distributer: currentLanguage === 'am' ? 'አከፋፋይ' : 'Distributer',
+    DISTRIBUTER: currentLanguage === 'am' ? 'አከፋፋይ' : 'Distributer',
+    STOREKEEPER: currentLanguage === 'am' ? 'አከፋፋይ' : 'Distributer',
+    store_manager: currentLanguage === 'am' ? 'አከፋፋይ' : 'Distributer'
   };
 
   const getRoleLabel = (role) => ROLE_LABELS[role] || role;
@@ -200,7 +205,7 @@ export const Navbar = ({ onToggleSidebar = () => {} }) => {
                 <div className="notification-dropdown">
                   <div style={{ padding: '0.75rem 1rem', borderBottom: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: '#f8fafc' }}>
                     <span style={{ fontWeight: 700, fontSize: '0.85rem', color: '#0f172a' }}>
-                      Notifications ({unreadCount} unread)
+                      {currentLanguage === 'am' ? `ማሳወቂያዎች (${unreadCount} ያልተነበቡ)` : `Notifications (${unreadCount} unread)`}
                     </span>
                     {unreadCount > 0 && (
                       <button
@@ -209,7 +214,7 @@ export const Navbar = ({ onToggleSidebar = () => {} }) => {
                         className="btn btn-secondary btn-sm"
                         style={{ padding: '0.2rem 0.5rem', fontSize: '0.72rem', minHeight: '26px' }}
                       >
-                        <CheckCheck size={13} /> Mark all read
+                        <CheckCheck size={13} /> {currentLanguage === 'am' ? 'ሁሉንም ተነብቧል በል' : 'Mark all read'}
                       </button>
                     )}
                   </div>
@@ -217,7 +222,7 @@ export const Navbar = ({ onToggleSidebar = () => {} }) => {
                   <div style={{ maxHeight: '320px', overflowY: 'auto' }}>
                     {notifications.length === 0 ? (
                       <div style={{ padding: '1.5rem 1rem', textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.82rem' }}>
-                        No workflow notifications yet.
+                        {currentLanguage === 'am' ? 'ምንም ማሳወቂያ የለም።' : 'No workflow notifications yet.'}
                       </div>
                     ) : (
                       notifications.map(n => (
@@ -334,25 +339,25 @@ export const Navbar = ({ onToggleSidebar = () => {} }) => {
 
             <form onSubmit={handleChangePassword}>
               <div className="form-group">
-                <label>Current Password</label>
+                <label>{currentLanguage === 'am' ? 'የአሁኑ የይለፍ ቃል' : 'Current Password'}</label>
                 <input
                   type="password"
                   className="form-control"
                   value={currentPassword}
                   onChange={(e) => setCurrentPassword(e.target.value)}
-                  placeholder="Enter current password"
+                  placeholder={currentLanguage === 'am' ? 'የአሁኑን የይለፍ ቃል ያስገቡ' : 'Enter current password'}
                   required
                 />
               </div>
 
               <div className="form-group">
-                <label>New Password</label>
+                <label>{currentLanguage === 'am' ? 'አዲስ የይለፍ ቃል' : 'New Password'}</label>
                 <input
                   type="password"
                   className="form-control"
                   value={newPassword}
                   onChange={(e) => setNewPassword(e.target.value)}
-                  placeholder="Enter strong new password"
+                  placeholder={currentLanguage === 'am' ? 'ጠንካራ አዲስ የይለፍ ቃል ያስገቡ' : 'Enter strong new password'}
                   required
                 />
               </div>
@@ -360,13 +365,13 @@ export const Navbar = ({ onToggleSidebar = () => {} }) => {
               <PasswordRequirements password={newPassword} username={user?.username} />
 
               <div className="form-group" style={{ marginTop: '0.75rem' }}>
-                <label>Confirm New Password</label>
+                <label>{currentLanguage === 'am' ? 'አዲሱን የይለፍ ቃል ያረጋግጡ' : 'Confirm New Password'}</label>
                 <input
                   type="password"
                   className="form-control"
                   value={confirmPassword}
                   onChange={(e) => setConfirmPassword(e.target.value)}
-                  placeholder="Confirm new password"
+                  placeholder={currentLanguage === 'am' ? 'አዲሱን የይለፍ ቃል በድጋሚ ያስገቡ' : 'Confirm new password'}
                   required
                 />
               </div>
@@ -378,14 +383,16 @@ export const Navbar = ({ onToggleSidebar = () => {} }) => {
                   className="btn btn-secondary"
                   disabled={submitting}
                 >
-                  Cancel
+                  {currentLanguage === 'am' ? 'ሰርዝ' : 'Cancel'}
                 </button>
                 <button
                   type="submit"
                   className="btn btn-primary"
                   disabled={submitting}
                 >
-                  {submitting ? 'Updating...' : 'Change Password'}
+                  {submitting
+                    ? (currentLanguage === 'am' ? 'በመቀየር ላይ...' : 'Updating...')
+                    : (currentLanguage === 'am' ? 'የይለፍ ቃል ቀይር' : 'Change Password')}
                 </button>
               </div>
             </form>

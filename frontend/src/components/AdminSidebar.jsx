@@ -1,8 +1,11 @@
 import React from 'react';
 import { NavLink, useSearchParams, Link } from 'react-router-dom';
 import { ShieldCheck, Users, MapPin, History, X } from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
 
 export const AdminSidebar = ({ isOpen = false, onClose = () => {} }) => {
+  const { currentLanguage } = useAuth();
+  const isAm = currentLanguage === 'am';
   const [searchParams] = useSearchParams();
   const currentTab = searchParams.get('tab') || 'zone';
 
@@ -23,10 +26,10 @@ export const AdminSidebar = ({ isOpen = false, onClose = () => {} }) => {
           </div>
           <div>
             <div style={{ fontSize: '0.9rem', fontWeight: 800, color: '#f8fafc', letterSpacing: '0.02em' }}>
-              ADMIN CONSOLE
+              {isAm ? 'የአስተዳዳሪ ኮንሶል' : 'ADMIN CONSOLE'}
             </div>
             <div style={{ fontSize: '0.7rem', color: '#38bdf8', fontWeight: 600 }}>
-              Zone Bootstrap & Audit Log
+              {isAm ? 'የዞን ማስጀመሪያና የኦዲት መዝገብ' : 'Zone Bootstrap & Audit Log'}
             </div>
           </div>
         </div>
@@ -44,7 +47,7 @@ export const AdminSidebar = ({ isOpen = false, onClose = () => {} }) => {
 
       <nav className="admin-sidebar-nav">
         <div className="admin-section-label">
-          SYSTEM GOVERNANCE
+          {isAm ? 'የሥርዓት አስተዳደር' : 'SYSTEM GOVERNANCE'}
         </div>
 
         <Link
@@ -53,7 +56,7 @@ export const AdminSidebar = ({ isOpen = false, onClose = () => {} }) => {
           onClick={handleLinkClick}
         >
           <MapPin size={17} />
-          <span>Zone Bootstrap</span>
+          <span>{isAm ? 'የዞን ማስጀመሪያ' : 'Zone Bootstrap'}</span>
         </Link>
 
         <Link
@@ -62,11 +65,11 @@ export const AdminSidebar = ({ isOpen = false, onClose = () => {} }) => {
           onClick={handleLinkClick}
         >
           <Users size={17} />
-          <span>Zone Officer Recovery</span>
+          <span>{isAm ? 'የዞን ኃላፊዎች መልሶ ማግኛ' : 'Zone Officer Recovery'}</span>
         </Link>
 
         <div className="admin-section-label">
-          ACCOUNTABILITY
+          {isAm ? 'ተጠያቂነት' : 'ACCOUNTABILITY'}
         </div>
 
         <NavLink
@@ -75,7 +78,7 @@ export const AdminSidebar = ({ isOpen = false, onClose = () => {} }) => {
           onClick={handleLinkClick}
         >
           <History size={17} />
-          <span>Immutable Audit Log</span>
+          <span>{isAm ? 'የማይቀየር የኦዲት መዝገብ' : 'Immutable Audit Log'}</span>
         </NavLink>
       </nav>
     </aside>

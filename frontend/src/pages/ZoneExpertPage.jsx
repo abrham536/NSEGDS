@@ -17,9 +17,12 @@ import {
   Bell,
   FileText,
   X,
-  Trash2
+  Trash2,
+  Key,
+  Pencil
 } from 'lucide-react';
 import { CollectionLetterModal } from '../components/CollectionLetterModal';
+import { ResetPasswordModal } from '../components/ResetPasswordModal';
 
 export const ZoneExpertPage = () => {
   const { user, currentLanguage } = useAuth();
@@ -43,6 +46,7 @@ export const ZoneExpertPage = () => {
 
   // Modals
   const [showWoredaModal, setShowWoredaModal] = useState(false);
+  const [selectedExistingWoredaId, setSelectedExistingWoredaId] = useState('');
   const [showAddWoredaOnlyModal, setShowAddWoredaOnlyModal] = useState(false);
   const [woredaOnlyForm, setWoredaOnlyForm] = useState({ name: '', nameAm: '', code: '', adminType: 'RURAL_WOREDA' });
   const [woredaOnlyError, setWoredaOnlyError] = useState('');
@@ -64,6 +68,7 @@ export const ZoneExpertPage = () => {
 
   const [showDistModal, setShowDistModal] = useState(false);
   const [distForm, setDistForm] = useState({ role: 'distributer', locationId: '', fullName: '', username: '', password: '', phone: '' });
+  const [resetTargetUser, setResetTargetUser] = useState(null);
 
   const [showAllocModal, setShowAllocModal] = useState(false);
   const [allocForm, setAllocForm] = useState({
@@ -77,6 +82,7 @@ export const ZoneExpertPage = () => {
   });
 
   const [showGoodModal, setShowGoodModal] = useState(false);
+  const [editingGoodId, setEditingGoodId] = useState(null);
   const [goodForm, setGoodForm] = useState({ name: '', nameAm: '', category: 'Subsidized Essential', unit: 'kg', priceCeiling: 0 });
 
   const [showQuotaModal, setShowQuotaModal] = useState(false);
@@ -118,6 +124,7 @@ export const ZoneExpertPage = () => {
   const openWoredaModal = async () => {
     setErrorMsg('');
     setModalError('');
+    setSelectedExistingWoredaId('');
     try {
       const res = await api.get('/locations/next-code?type=woreda');
       setWoredaForm(prev => ({ ...prev, code: res.data.data?.nextCode || 'NSZ-W29' }));
@@ -125,6 +132,31 @@ export const ZoneExpertPage = () => {
       // ignore
     }
     setShowWoredaModal(true);
+  };
+
+  const handleSelectExistingWoreda = async (id) => {
+    setSelectedExistingWoredaId(id);
+    if (!id) {
+      let nextCode = 'NSZ-W29';
+      try {
+        const res = await api.get('/locations/next-code?type=woreda');
+        nextCode = res.data.data?.nextCode || nextCode;
+      } catch {
+        // ignore
+      }
+      setWoredaForm(prev => ({ ...prev, name: '', nameAm: '', code: nextCode }));
+      return;
+    }
+    const found = woredas.find(w => w._id === id);
+    if (found) {
+      setWoredaForm(prev => ({
+        ...prev,
+        adminType: found.adminType || 'RURAL_WOREDA',
+        name: found.name || '',
+        nameAm: found.nameAm || '',
+        code: found.code || ''
+      }));
+    }
   };
 
   const openAddWoredaOnlyModal = async () => {
@@ -202,6 +234,56 @@ export const ZoneExpertPage = () => {
     }
 
     try {
+      if (selectedExistingWoredaId) {
+        const officerRes = await api.post('/users', {
+          fullName: woredaForm.officerFullName.trim(),
+          username: cleanUsername,
+          password: woredaForm.officerPassword,
+          phone: woredaForm.officerPhone.trim() || undefined,
+          role: 'woreda_officer',
+          locationId: selectedExistingWoredaId,
+          mustChangePassword: false
+        });
+        if (distributerPayload) {
+          await api.post('/users', {
+            fullName: distributerPayload.fullName,
+            username: distributerPayload.username,
+            password: distributerPayload.password,
+            phone: distributerPayload.phone,
+            role: 'distributer',
+            locationId: selectedExistingWoredaId,
+            mustChangePassword: false
+          });
+        }
+        if (officerRes.data.success) {
+          const targetName = woredaForm.name || 'selected Woreda';
+          setMsg(
+            distributerPayload
+              ? `Officer '${cleanUsername}' and Distributer '${distributerPayload.username}' assigned to '${targetName}'.`
+              : `Officer '${cleanUsername}' assigned to '${targetName}'.`
+          );
+          setShowWoredaModal(false);
+          setSelectedExistingWoredaId('');
+          setWoredaForm({
+            name: '',
+            nameAm: '',
+            code: '',
+            adminType: 'RURAL_WOREDA',
+            officerFullName: '',
+            officerUsername: '',
+            officerPassword: '',
+            officerPhone: '',
+            distFullName: '',
+            distUsername: '',
+            distPassword: '',
+            distPhone: ''
+          });
+          fetchData();
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }
+        return;
+      }
+
       const res = await api.post('/locations/woreda-with-officer', {
         name: woredaForm.name.trim(),
         nameAm: woredaForm.nameAm.trim(),
@@ -395,24 +477,100 @@ export const ZoneExpertPage = () => {
     }
   };
 
+  const openAddGoodModal = () => {
+    setModalError('');
+    setEditingGoodId(null);
+    setGoodForm({ name: '', nameAm: '', category: 'Subsidized Essential', unit: 'kg', priceCeiling: 0 });
+    setShowGoodModal(true);
+  };
+
+  const openEditGoodModal = (g) => {
+    setModalError('');
+    setEditingGoodId(g._id);
+    setGoodForm({
+      name: g.name || '',
+      nameAm: g.nameAm || '',
+      category: g.category || 'Subsidized Essential',
+      unit: g.unit || 'kg',
+      priceCeiling: g.priceCeiling ?? 0
+    });
+    setShowGoodModal(true);
+  };
+
+  const handleDeleteGood = async (g) => {
+    if (!window.confirm(`Permanently delete commodity '${g.name}'?`)) return;
+    setMsg('');
+    setErrorMsg('');
+    try {
+      const res = await api.delete(`/goods/${g._id}`);
+      if (res.data.success) {
+        setMsg(res.data.message || `Commodity '${g.name}' deleted successfully.`);
+        fetchData();
+      }
+    } catch (err) {
+      setErrorMsg(extractApiErrorMessage(err, 'Failed to delete commodity'));
+    }
+  };
+
   const handleCreateGood = async (e) => {
     e.preventDefault();
     setMsg('');
     setErrorMsg('');
     setModalError('');
     try {
-      const res = await api.post('/goods', {
+      const payload = {
         ...goodForm,
         priceCeiling: Number(goodForm.priceCeiling || 0)
-      });
+      };
+      const res = editingGoodId
+        ? await api.put(`/goods/${editingGoodId}`, payload)
+        : await api.post('/goods', payload);
       if (res.data.success) {
-        setMsg(`Commodity '${res.data.data.name}' added to catalog successfully.`);
+        setMsg(
+          editingGoodId
+            ? `Commodity '${res.data.data.name}' updated successfully.`
+            : `Commodity '${res.data.data.name}' added to catalog successfully.`
+        );
         setShowGoodModal(false);
+        setEditingGoodId(null);
         setGoodForm({ name: '', nameAm: '', category: 'Subsidized Essential', unit: 'kg', priceCeiling: 0 });
         fetchData();
       }
     } catch (err) {
-      setModalError(extractApiErrorMessage(err, 'Failed to create commodity'));
+      setModalError(extractApiErrorMessage(err, editingGoodId ? 'Failed to update commodity' : 'Failed to create commodity'));
+    }
+  };
+
+  const openAddQuotaModal = () => {
+    setModalError('');
+    setQuotaForm({ goodsId: '', quantityPerPerson: 1, minPerHousehold: 2, maxPerHousehold: 5 });
+    setShowQuotaModal(true);
+  };
+
+  const openEditQuotaModal = (q) => {
+    setModalError('');
+    setQuotaForm({
+      goodsId: q.goodsId?._id || q.goodsId || '',
+      quantityPerPerson: q.quantityPerPerson ?? 1,
+      minPerHousehold: q.minPerHousehold ?? 0,
+      maxPerHousehold: q.maxPerHousehold ?? 5
+    });
+    setShowQuotaModal(true);
+  };
+
+  const handleDeleteQuotaRule = async (q) => {
+    const label = q.goodsId?.name || 'this commodity';
+    if (!window.confirm(`Permanently delete the monthly quota rule for '${label}'?`)) return;
+    setMsg('');
+    setErrorMsg('');
+    try {
+      const res = await api.delete(`/quota-rules/${q._id}`);
+      if (res.data.success) {
+        setMsg(res.data.message || `Quota rule for '${label}' deleted successfully.`);
+        fetchData();
+      }
+    } catch (err) {
+      setErrorMsg(extractApiErrorMessage(err, 'Failed to delete quota rule'));
     }
   };
 
@@ -483,7 +641,7 @@ export const ZoneExpertPage = () => {
 
   const handleDeleteAllAdded = async (count) => {
     if (count === 0) return;
-    if (!window.confirm(`Permanently delete ALL ${count} account(s) added by you? (The last active officer in an office will be kept.)`)) return;
+    if (!window.confirm(`Permanently delete ALL ${count} account(s) added by you?`)) return;
     try {
       setMsg('');
       setErrorMsg('');
@@ -498,6 +656,23 @@ export const ZoneExpertPage = () => {
   };
 
   const metrics = summary?.metrics || {};
+  const myAddedStaff = users.filter(u => {
+    const uid = (u._id || u.id)?.toString() || '';
+    const creatorId = (u.createdBy?._id || u.createdBy)?.toString() || '';
+    return uid !== currentUserId && creatorId === currentUserId;
+  });
+  const woredaIdSet = new Set(woredas.map(w => w._id?.toString()));
+  const visibleZoneStaff = users.filter(u => {
+    const uid = (u._id || u.id)?.toString() || '';
+    if (uid === currentUserId) return false;
+    const creatorId = (u.createdBy?._id || u.createdBy)?.toString() || '';
+    if (creatorId === currentUserId) return true;
+    const targetLocId = (u.locationId?._id || u.locationId)?.toString() || '';
+    const isWoredaDistributer =
+      ['distributer', 'DISTRIBUTER', 'STOREKEEPER', 'store_manager'].includes(u.role) &&
+      (u.locationId?.type === 'woreda' || woredaIdSet.has(targetLocId));
+    return isWoredaDistributer;
+  });
 
   return (
     <div>
@@ -541,7 +716,7 @@ export const ZoneExpertPage = () => {
           {isAm ? `ሸቀጦችና የኮታ ደንቦች (${goods.length})` : `Goods & Quota Rules (${goods.length})`}
         </button>
         <button className={`tab-btn ${activeTab === 'staff' ? 'active' : ''}`} onClick={() => setActiveTab('staff')}>
-          {isAm ? `የወረዳ ኃላፊዎችና አከፋፋዮች (${users.length})` : `Woreda Officers & Distributers (${users.length})`}
+          {isAm ? `የወረዳ ኃላፊዎችና አከፋፋዮች (${visibleZoneStaff.length})` : `Woreda Officers & Distributers (${visibleZoneStaff.length})`}
         </button>
       </div>
 
@@ -578,6 +753,53 @@ export const ZoneExpertPage = () => {
             <button className="btn btn-primary btn-sm" onClick={() => openAllocModal()}>
               <Package size={15} /> Allocate Goods to Woredas
             </button>
+          </div>
+
+          <div style={{ marginBottom: '1.1rem' }}>
+            <div style={{ fontSize: '0.82rem', fontWeight: 700, color: 'var(--text-main)', marginBottom: '0.5rem' }}>
+              {isAm ? 'በዞን መጋዘን (ዞን አከፋፋይ) ያለ ዝግጁ ክምችት' : 'Available Total Goods in Zone Store (Zone Distributer)'}
+            </div>
+            <div className="grid-cards" style={{ marginBottom: 0 }}>
+              {goods.map(g => {
+                const avail = getZoneStockForGood(g._id);
+                const summaryRow = (allocationsData.outgoingSummaryByGoods || []).find(
+                  s => (s.goodsId?._id || s.goodsId)?.toString() === g._id?.toString()
+                );
+                const allocated = summaryRow?.totalAllocated || 0;
+                const remaining = Math.max(0, Number((avail - (summaryRow?.totalPendingPickup || 0)).toFixed(2)));
+                return (
+                  <div
+                    key={g._id}
+                    className="card"
+                    style={{
+                      background: avail > 0 ? '#f0fdf4' : '#f8fafc',
+                      borderColor: avail > 0 ? '#bbf7d0' : 'var(--border)',
+                      padding: '0.9rem'
+                    }}
+                  >
+                    <div className="card-title" style={{ marginBottom: '0.25rem' }}>
+                      {g.name} ({g.unit})
+                    </div>
+                    <div className="card-value" style={{ fontSize: '1.35rem', color: avail > 0 ? '#15803d' : 'var(--text-muted)' }}>
+                      {avail} {g.unit}
+                    </div>
+                    <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)', marginTop: '0.25rem' }}>
+                      Allocated: {allocated} {g.unit} • Unallocated: {remaining} {g.unit}
+                    </div>
+                    {avail > 0 && (
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        style={{ marginTop: '0.5rem', width: '100%' }}
+                        onClick={() => openAllocModal(g._id)}
+                      >
+                        Allocate {g.name}
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
           </div>
 
           {allocationsData.outgoingSummaryByGoods?.length > 0 && (
@@ -682,15 +904,16 @@ export const ZoneExpertPage = () => {
           </table>
         </div>
       ) : activeTab === 'catalog' ? (
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: '1rem' }}>
           <div className="card">
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem', flexWrap: 'wrap', gap: '0.5rem' }}>
               <h3><Package size={16} /> Goods Catalog</h3>
-              <button className="btn btn-primary btn-sm" onClick={() => setShowGoodModal(true)}>+ Add Commodity</button>
+              <button className="btn btn-primary btn-sm" onClick={openAddGoodModal}>+ Add Commodity</button>
             </div>
+            <div className="table-container">
             <table>
               <thead>
-                <tr><th>Name</th><th>Amharic</th><th>Unit</th><th>Ceiling (ETB)</th></tr>
+                <tr><th>Name</th><th>Amharic</th><th>Unit</th><th>Ceiling (ETB)</th><th>Actions</th></tr>
               </thead>
               <tbody>
                 {goods.map(g => (
@@ -699,20 +922,42 @@ export const ZoneExpertPage = () => {
                     <td>{g.nameAm || '—'}</td>
                     <td>{g.unit}</td>
                     <td>{g.priceCeiling || 0}</td>
+                    <td>
+                      <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'nowrap' }}>
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          style={{ minWidth: '78px', justifyContent: 'center' }}
+                          onClick={() => openEditGoodModal(g)}
+                        >
+                          <Pencil size={13} /> Edit
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-danger btn-sm"
+                          style={{ minWidth: '78px', justifyContent: 'center' }}
+                          onClick={() => handleDeleteGood(g)}
+                        >
+                          <Trash2 size={13} /> Delete
+                        </button>
+                      </div>
+                    </td>
                   </tr>
                 ))}
               </tbody>
             </table>
+            </div>
           </div>
 
           <div className="card">
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem', flexWrap: 'wrap', gap: '0.5rem' }}>
               <h3><Layers size={16} /> Monthly Quota Rules</h3>
-              <button className="btn btn-primary btn-sm" onClick={() => setShowQuotaModal(true)}>Set Quota Rule</button>
+              <button className="btn btn-primary btn-sm" onClick={openAddQuotaModal}>Set Quota Rule</button>
             </div>
+            <div className="table-container">
             <table>
               <thead>
-                <tr><th>Commodity</th><th>Per Person</th><th>Min Household</th><th>Max Household</th></tr>
+                <tr><th>Commodity</th><th>Per Person</th><th>Min Household</th><th>Max Household</th><th>Actions</th></tr>
               </thead>
               <tbody>
                 {quotaRules.map(q => (
@@ -721,10 +966,31 @@ export const ZoneExpertPage = () => {
                     <td>{q.quantityPerPerson} {q.goodsId?.unit}</td>
                     <td>{q.minPerHousehold || 0} {q.goodsId?.unit}</td>
                     <td>{q.maxPerHousehold} {q.goodsId?.unit}</td>
+                    <td>
+                      <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'nowrap' }}>
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          style={{ minWidth: '78px', justifyContent: 'center' }}
+                          onClick={() => openEditQuotaModal(q)}
+                        >
+                          <Pencil size={13} /> Edit
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-danger btn-sm"
+                          style={{ minWidth: '78px', justifyContent: 'center' }}
+                          onClick={() => handleDeleteQuotaRule(q)}
+                        >
+                          <Trash2 size={13} /> Delete
+                        </button>
+                      </div>
+                    </td>
                   </tr>
                 ))}
               </tbody>
             </table>
+            </div>
           </div>
         </div>
       ) : (
@@ -733,7 +999,7 @@ export const ZoneExpertPage = () => {
             <h3>Hierarchical Staff Under Zone</h3>
             <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
               {(() => {
-                const myAddedCount = users.filter(u => (u.createdBy?._id || u.createdBy)?.toString() === currentUserId).length;
+                const myAddedCount = myAddedStaff.length;
                 return (
                   <button
                     className="btn btn-danger btn-sm"
@@ -788,7 +1054,14 @@ export const ZoneExpertPage = () => {
               <tr><th>Full Name</th><th>Username</th><th>Role</th><th>Office</th><th>Status</th><th>Action</th></tr>
             </thead>
             <tbody>
-              {users.map(u => (
+              {visibleZoneStaff.length === 0 ? (
+                <tr>
+                  <td colSpan="6" style={{ textAlign: 'center', color: 'var(--text-muted)' }}>
+                    No staff accounts found yet.
+                  </td>
+                </tr>
+              ) : (
+              visibleZoneStaff.map(u => (
                 <tr key={u._id}>
                   <td><strong>{u.fullName}</strong></td>
                   <td><code>{u.username}</code></td>
@@ -797,6 +1070,21 @@ export const ZoneExpertPage = () => {
                   <td><span className={`badge ${u.status === 'active' ? 'badge-success' : 'badge-danger'}`}>{u.status}</span></td>
                   <td>
                     <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+                      {(() => {
+                        const targetLocId = (u.locationId?._id || u.locationId)?.toString() || '';
+                        const canReset =
+                          ['woreda_officer', 'WOREDA_OFFICER'].includes(u.role) ||
+                          (['distributer', 'DISTRIBUTER', 'STOREKEEPER', 'store_manager'].includes(u.role) &&
+                            targetLocId === zoneId?.toString());
+                        return canReset ? (
+                          <button
+                            className="btn btn-secondary btn-sm"
+                            onClick={() => setResetTargetUser(u)}
+                          >
+                            <Key size={13} /> Reset Password
+                          </button>
+                        ) : null;
+                      })()}
                       <button className="btn btn-secondary btn-sm" onClick={() => handleToggleUserStatus(u)}>
                         {u.status === 'active' ? 'Deactivate' : 'Activate'}
                       </button>
@@ -816,7 +1104,8 @@ export const ZoneExpertPage = () => {
                     </div>
                   </td>
                 </tr>
-              ))}
+              ))
+              )}
             </tbody>
           </table>
         </div>
@@ -837,14 +1126,52 @@ export const ZoneExpertPage = () => {
             )}
             <form onSubmit={handleCreateWoreda}>
               <div className="form-group">
+                <label>Choose Added Woreda / City Administration (or create new)</label>
+                <select
+                  className="form-control"
+                  value={selectedExistingWoredaId}
+                  onChange={e => handleSelectExistingWoreda(e.target.value)}
+                >
+                  <option value="">— Create New Woreda / City Administration —</option>
+                  {woredas.map(w => (
+                    <option key={w._id} value={w._id}>
+                      {w.name} ({w.code}) — {w.adminType === 'CITY_ADMIN' ? 'City Administration' : 'Woreda'}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="form-group">
                 <label>Type</label>
-                <select className="form-control" value={woredaForm.adminType} onChange={e => setWoredaForm({ ...woredaForm, adminType: e.target.value })}>
+                <select
+                  className="form-control"
+                  disabled={Boolean(selectedExistingWoredaId)}
+                  value={woredaForm.adminType}
+                  onChange={e => setWoredaForm({ ...woredaForm, adminType: e.target.value })}
+                >
                   <option value="RURAL_WOREDA">Woreda (Rural Woreda)</option>
                   <option value="CITY_ADMIN">City Administration</option>
                 </select>
               </div>
-              <div className="form-group"><label>Woreda / City Administration Name</label><input className="form-control" required value={woredaForm.name} onChange={e => setWoredaForm({ ...woredaForm, name: e.target.value })} /></div>
-              <div className="form-group"><label>Code</label><input className="form-control" required value={woredaForm.code} onChange={e => setWoredaForm({ ...woredaForm, code: e.target.value })} /></div>
+              <div className="form-group">
+                <label>Woreda / City Administration Name</label>
+                <input
+                  className="form-control"
+                  required
+                  readOnly={Boolean(selectedExistingWoredaId)}
+                  value={woredaForm.name}
+                  onChange={e => setWoredaForm({ ...woredaForm, name: e.target.value })}
+                />
+              </div>
+              <div className="form-group">
+                <label>Code</label>
+                <input
+                  className="form-control"
+                  required
+                  readOnly={Boolean(selectedExistingWoredaId)}
+                  value={woredaForm.code}
+                  onChange={e => setWoredaForm({ ...woredaForm, code: e.target.value })}
+                />
+              </div>
               <div className="form-group"><label>Officer Full Name</label><input className="form-control" required value={woredaForm.officerFullName} onChange={e => setWoredaForm({ ...woredaForm, officerFullName: e.target.value })} /></div>
               <div className="form-group"><label>Officer Username</label><input className="form-control" required value={woredaForm.officerUsername} onChange={e => setWoredaForm({ ...woredaForm, officerUsername: e.target.value })} /></div>
               <div className="form-group"><label>Officer Phone (Optional)</label><input className="form-control" value={woredaForm.officerPhone} onChange={e => setWoredaForm({ ...woredaForm, officerPhone: e.target.value })} placeholder="0911223344" /></div>
@@ -993,8 +1320,8 @@ export const ZoneExpertPage = () => {
         <div className="modal-overlay">
           <div className="modal-card" style={{ maxWidth: '440px' }}>
             <div className="modal-header">
-              <h3>Add Essential Commodity</h3>
-              <button className="btn btn-secondary btn-sm" onClick={() => { setModalError(''); setShowGoodModal(false); }}><X size={16} /></button>
+              <h3>{editingGoodId ? 'Edit Essential Commodity' : 'Add Essential Commodity'}</h3>
+              <button className="btn btn-secondary btn-sm" onClick={() => { setModalError(''); setEditingGoodId(null); setShowGoodModal(false); }}><X size={16} /></button>
             </div>
             {modalError && (
               <div className="alert-banner alert-danger" style={{ marginBottom: '1rem' }}>
@@ -1015,8 +1342,8 @@ export const ZoneExpertPage = () => {
               </div>
               <div className="form-group"><label>Optional Price Ceiling (ETB)</label><input type="number" min="0" className="form-control" value={goodForm.priceCeiling} onChange={e => setGoodForm({ ...goodForm, priceCeiling: e.target.value })} /></div>
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '1rem' }}>
-                <button type="button" className="btn btn-secondary" onClick={() => setShowGoodModal(false)}>Cancel</button>
-                <button type="submit" className="btn btn-primary">Save Commodity</button>
+                <button type="button" className="btn btn-secondary" onClick={() => { setEditingGoodId(null); setShowGoodModal(false); }}>Cancel</button>
+                <button type="submit" className="btn btn-primary">{editingGoodId ? 'Update Commodity' : 'Save Commodity'}</button>
               </div>
             </form>
           </div>
@@ -1167,6 +1494,14 @@ export const ZoneExpertPage = () => {
       )}
 
       <CollectionLetterModal allocation={selectedLetter} onClose={() => setSelectedLetter(null)} />
+      <ResetPasswordModal
+        user={resetTargetUser}
+        onClose={() => setResetTargetUser(null)}
+        onSuccess={(message) => {
+          setMsg(message);
+          fetchData();
+        }}
+      />
     </div>
   );
 };

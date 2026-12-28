@@ -67,8 +67,33 @@ const getBeneficiaryQuota = async (req, res) => {
   }
 };
 
+const deleteQuotaRule = async (req, res) => {
+  try {
+    const rule = await QuotaRule.findById(req.params.id).populate('goodsId', 'name');
+    if (!rule) {
+      return errorResponse(res, 'Quota rule not found', 404);
+    }
+
+    await QuotaRule.findByIdAndDelete(rule._id);
+
+    await logAudit(req, 'QUOTA_RULE_DELETE', 'QuotaRule', rule._id, {
+      goodsId: rule.goodsId?._id || rule.goodsId,
+      goodsName: rule.goodsId?.name || ''
+    });
+
+    return successResponse(
+      res,
+      { _id: rule._id },
+      `Quota rule for '${rule.goodsId?.name || 'commodity'}' deleted successfully`
+    );
+  } catch (err) {
+    return errorResponse(res, err.message || 'Failed to delete quota rule', 500);
+  }
+};
+
 module.exports = {
   getQuotaRules,
   upsertQuotaRule,
+  deleteQuotaRule,
   getBeneficiaryQuota
 };

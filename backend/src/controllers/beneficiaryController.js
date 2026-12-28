@@ -4,8 +4,12 @@ const Counter = require('../models/Counter');
 const { successResponse, errorResponse } = require('../utils/response');
 const { getAccessibleLocationIds, canAccessLocation } = require('../utils/locationScope');
 const { logAudit } = require('../middleware/audit');
-const { notifyUsers } = require('../utils/notify');
-const { escapeRegex, STRICT_10_DIGIT_PHONE_REGEX } = require('../validators/common');
+const { notifyUsers, resolveNotificationsForRef } = require('../utils/notify');
+const {
+  escapeRegex,
+  HOUSEHOLD_PHONE_REGEX,
+  normalizeHouseholdPhone
+} = require('../validators/common');
 
 const normalizeIdKey = (idValue) => String(idValue || '').replace(/[^A-Z0-9]/gi, '').toUpperCase();
 
@@ -296,12 +300,24 @@ const registerBeneficiary = async (req, res) => {
       );
     }
 
-    const cleanPhone = phone.trim();
-    if (!STRICT_10_DIGIT_PHONE_REGEX.test(cleanPhone)) {
+    const rawPhone = String(phone || '').replace(/[\s-]+/g, '').trim();
+    if (!HOUSEHOLD_PHONE_REGEX.test(rawPhone)) {
       return errorResponse(
         res,
-        'Household phone number must be exactly 10 numeric digits starting with 09 or 07 (e.g. 0911223344).',
+        'Household phone number must be 10 digits starting with 09 or 07, or +2519/+2517 (e.g. 0911223344 or +251911223344).',
         400
+      );
+    }
+    const cleanPhone = normalizeHouseholdPhone(rawPhone);
+
+    const existingPhone = await Beneficiary.findOne({ phone: cleanPhone })
+      .populate('kebeleId', 'name code')
+      .lean();
+    if (existingPhone) {
+      return errorResponse(
+        res,
+        `Duplicate registration blocked: Phone number ${cleanPhone} is already registered under household "${existingPhone.headName}" (${existingPhone.kebeleId?.name || 'another Kebele'}).`,
+        409
       );
     }
 
@@ -540,7 +556,29 @@ const resubmitBeneficiary = async (req, res) => {
 
     const { headName, phone, got, houseNumber, address, maritalStatus } = req.body;
     if (headName) beneficiary.headName = headName.trim();
-    if (phone) beneficiary.phone = phone.trim();
+    if (phone) {
+      const rawPhone = String(phone || '').replace(/[\s-]+/g, '').trim();
+      if (!HOUSEHOLD_PHONE_REGEX.test(rawPhone)) {
+        return errorResponse(
+          res,
+          'Household phone number must be 10 digits starting with 09 or 07, or +2519/+2517 (e.g. 0911223344 or +251911223344).',
+          400
+        );
+      }
+      const cleanPhone = normalizeHouseholdPhone(rawPhone);
+      const existingPhone = await Beneficiary.findOne({
+        phone: cleanPhone,
+        _id: { $ne: beneficiary._id }
+      }).lean();
+      if (existingPhone) {
+        return errorResponse(
+          res,
+          `Duplicate phone number blocked: ${cleanPhone} is already registered under household "${existingPhone.headName}".`,
+          409
+        );
+      }
+      beneficiary.phone = cleanPhone;
+    }
     if (got) beneficiary.got = got.trim();
     if (houseNumber !== undefined) beneficiary.houseNumber = houseNumber.trim();
     if (address !== undefined) beneficiary.address = address.trim();
@@ -693,7 +731,29 @@ const updateFamilyMembers = async (req, res) => {
     beneficiary.familyMembers = sanitizedFamilyMembers;
     beneficiary.familySize = newFamilySize;
     if (maritalStatus) beneficiary.maritalStatus = maritalStatus;
-    if (phone) beneficiary.phone = phone.trim();
+    if (phone) {
+      const rawPhone = String(phone || '').replace(/[\s-]+/g, '').trim();
+      if (!HOUSEHOLD_PHONE_REGEX.test(rawPhone)) {
+        return errorResponse(
+          res,
+          'Household phone number must be 10 digits starting with 09 or 07, or +2519/+2517 (e.g. 0911223344 or +251911223344).',
+          400
+        );
+      }
+      const cleanPhone = normalizeHouseholdPhone(rawPhone);
+      const existingPhone = await Beneficiary.findOne({
+        phone: cleanPhone,
+        _id: { $ne: beneficiary._id }
+      }).lean();
+      if (existingPhone) {
+        return errorResponse(
+          res,
+          `Duplicate phone number blocked: ${cleanPhone} is already registered under household "${existingPhone.headName}".`,
+          409
+        );
+      }
+      beneficiary.phone = cleanPhone;
+    }
     if (got) beneficiary.got = got.trim();
     if (houseNumber !== undefined) beneficiary.houseNumber = houseNumber.trim();
 
@@ -930,6 +990,8 @@ const verifyBeneficiary = async (req, res) => {
     beneficiary.verifiedAt = new Date();
     await beneficiary.save();
 
+    await resolveNotificationsForRef({ refType: 'Beneficiary', refId: beneficiary._id });
+
     await notifyUsers({
       userIds: [beneficiary.registeredBy],
       locationId: beneficiary.kebeleId,
@@ -1082,6 +1144,8 @@ const returnBeneficiary = async (req, res) => {
     beneficiary.verifiedBy = null;
     beneficiary.verifiedAt = null;
     await beneficiary.save();
+
+    await resolveNotificationsForRef({ refType: 'Beneficiary', refId: beneficiary._id });
 
     await notifyUsers({
       userIds: [beneficiary.registeredBy],
@@ -1411,6 +1475,7 @@ const bulkImportBeneficiaries = async (req, res) => {
     const kebeleCode = kebele.code.replace(/[^A-Z0-9-]/gi, '').toUpperCase();
     const counterKey = `RATION-${kebeleCode}`;
     const seenIdsInBatch = new Set();
+    const seenPhonesInBatch = new Set();
     const imported = [];
     const skipped = [];
     let totalNewMembers = 0;
@@ -1444,16 +1509,39 @@ const bulkImportBeneficiaries = async (req, res) => {
         continue;
       }
 
-      const cleanPhone = phone.trim();
-      if (!STRICT_10_DIGIT_PHONE_REGEX.test(cleanPhone)) {
+      const rawPhone = String(phone || '').replace(/[\s-]+/g, '').trim();
+      if (!HOUSEHOLD_PHONE_REGEX.test(rawPhone)) {
         skipped.push({
           row: rowNum,
           headName,
           idNumber: primaryId,
-          reason: 'Household phone number must be exactly 10 numeric digits starting with 09 or 07 (e.g. 0911223344)'
+          reason: 'Household phone number must be 10 digits starting with 09 or 07, or +2519/+2517 (e.g. 0911223344 or +251911223344)'
         });
         continue;
       }
+      const cleanPhone = normalizeHouseholdPhone(rawPhone);
+
+      if (seenPhonesInBatch.has(cleanPhone)) {
+        skipped.push({
+          row: rowNum,
+          headName,
+          idNumber: primaryId,
+          reason: `Duplicate phone number (${cleanPhone}) within uploaded CSV file`
+        });
+        continue;
+      }
+
+      const existingPhoneDoc = await Beneficiary.findOne({ phone: cleanPhone }).select('headName').lean();
+      if (existingPhoneDoc) {
+        skipped.push({
+          row: rowNum,
+          headName,
+          idNumber: primaryId,
+          reason: `Duplicate phone number (${cleanPhone}) already registered to "${existingPhoneDoc.headName}"`
+        });
+        continue;
+      }
+      seenPhonesInBatch.add(cleanPhone);
 
       if (/^\d+$/.test(primaryId) && primaryId.length !== 16) {
         skipped.push({

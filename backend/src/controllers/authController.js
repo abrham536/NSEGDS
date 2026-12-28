@@ -13,7 +13,8 @@ const login = async (req, res) => {
       return errorResponse(res, 'Username and password are required', 400);
     }
 
-    const user = await User.findOne({ username: username.toLowerCase() }).populate('locationId');
+    const cleanUsername = String(username).trim().toLowerCase();
+    const user = await User.findOne({ username: cleanUsername }).populate('locationId');
     if (!user) {
       return errorResponse(res, 'Invalid username or password', 401);
     }

@@ -10,7 +10,7 @@ const Setting = require('../models/Setting');
 const PaymentTransaction = require('../models/PaymentTransaction');
 const inventoryService = require('./inventoryService');
 const { getEthiopianPeriodKey } = require('../utils/ethiopianDate');
-const { notifyUsers } = require('../utils/notify');
+const { notifyUsers, resolveNotificationsForRef } = require('../utils/notify');
 const { computeAllowedQuota } = require('../utils/quotaHelper');
 
 const normalizeId = val => String(val || '').replace(/[^A-Z0-9]/gi, '').toUpperCase();
@@ -470,6 +470,8 @@ const decideDistributionReversal = async ({ distributionId, decision, decisionNo
       await distribution.save({ session });
       await session.commitTransaction();
 
+      await resolveNotificationsForRef({ refType: 'Distribution', refId: distribution._id });
+
       await notifyUsers({
         userIds: [distribution.reversalRequestedBy, distribution.distributedBy],
         locationId: distribution.kebeleId,
@@ -577,6 +579,8 @@ const decideDistributionReversal = async ({ distributionId, decision, decisionNo
       );
 
       await session.commitTransaction();
+
+      await resolveNotificationsForRef({ refType: 'Distribution', refId: distribution._id });
 
       await notifyUsers({
         userIds: [distribution.reversalRequestedBy, distribution.distributedBy],

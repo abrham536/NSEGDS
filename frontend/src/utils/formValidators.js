@@ -1,5 +1,6 @@
 export const ETH_PHONE_REGEX = /^(\+?251|0)[79]\d{8}$/;
 export const STRICT_10_DIGIT_PHONE_REGEX = /^0[79]\d{8}$/;
+export const HOUSEHOLD_PHONE_REGEX = /^(?:0[79]\d{8}|\+251[79]\d{8})$/;
 const ALPHANUMERIC_ID_REGEX = /^[A-Za-z0-9][A-Za-z0-9\-_/]{2,31}$/;
 const PERSON_NAME_CHARS_REGEX = /^[\p{L}\s.'-]+$/u;
 
@@ -43,20 +44,18 @@ export const validateEthiopianPhone = (phone) => {
 };
 
 export const validateHouseholdPhone = (phone) => {
-  const clean = String(phone || '').trim();
+  const clean = String(phone || '').replace(/[\s-]+/g, '').trim();
   if (!clean) {
     return { isValid: false, message: 'Phone number is required' };
   }
-  if (!/^\d+$/.test(clean)) {
-    return { isValid: false, message: 'Household phone number must contain numbers only' };
-  }
-  if (!STRICT_10_DIGIT_PHONE_REGEX.test(clean)) {
+  if (!HOUSEHOLD_PHONE_REGEX.test(clean)) {
     return {
       isValid: false,
-      message: 'Household phone number must be exactly 10 numeric digits starting with 09 or 07 (e.g. 0911223344)'
+      message: 'Household phone number must be 10 digits starting with 09 or 07, or +2519/+2517 (e.g. 0911223344 or +251911223344)'
     };
   }
-  return { isValid: true, value: clean };
+  const normalized = /^\+251[79]\d{8}$/.test(clean) ? '0' + clean.slice(4) : clean;
+  return { isValid: true, value: normalized };
 };
 
 export const validateNationalId16 = (idValue) => {

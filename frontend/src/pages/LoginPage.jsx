@@ -90,7 +90,7 @@ export const LoginPage = () => {
 
   const handleQuickLogin = (uname) => {
     setUsername(uname);
-    setPassword('Admin@123456');
+    setPassword(uname === 'admin' ? 'Admin@123456' : '');
   };
 
   return (
@@ -370,7 +370,7 @@ export const LoginPage = () => {
         {showDemoCredentials && (
           <div style={{ marginTop: '1.25rem', paddingTop: '1rem', borderTop: '1px solid var(--border)' }}>
             <div style={{ fontSize: '0.7rem', fontWeight: 700, color: 'var(--text-muted)', marginBottom: '0.45rem', textTransform: 'uppercase' }}>
-              {loginMode === 'admin' ? 'Admin Quick Demo Credentials:' : 'Civil Service Demo Roles (Password: Admin@123456):'}
+              {loginMode === 'admin' ? 'Admin Quick Demo Credentials:' : 'Civil Service Roles (enter assigned password):'}
             </div>
 
             {loginMode === 'admin' ? (

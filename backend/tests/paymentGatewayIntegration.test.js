@@ -94,10 +94,11 @@ describe('Sample Electronic Payment Gateway Integration Flow', () => {
         idNumber: '1234567890123456',
         phone: '0911223344',
         got: 'Got 01',
+        kebeleId: kebele._id.toString(),
         familyMembers: [{ name: 'Tigist Abebe', relationship: 'Spouse', idExempt: true, idExemptReason: 'OTHER_SPECIAL_CASE' }]
       });
     expect(benRes.status).toBe(201);
-    verifiedHouseholdId = benRes.body.data._id;
+    verifiedHouseholdId = benRes.body.data.beneficiary?._id || benRes.body.data._id;
 
     const verifyRes = await request(app)
       .post(`/api/v1/beneficiaries/${verifiedHouseholdId}/verify`)

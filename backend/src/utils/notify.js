@@ -88,7 +88,25 @@ const notifyUsers = async ({
   }
 };
 
+/**
+ * Marks existing unread notifications for a workflow item as read once an action is taken on it.
+ */
+const resolveNotificationsForRef = async ({ refType, refId, userId = null, locationId = null }) => {
+  if (!refType || !refId) return 0;
+  try {
+    const query = { refType, refId, isRead: false };
+    if (userId) query.userId = userId;
+    if (locationId) query.locationId = locationId;
+    const res = await Notification.updateMany(query, { isRead: true });
+    return res.modifiedCount || 0;
+  } catch (err) {
+    console.warn('[Notification] Failed to mark notifications read:', err.message);
+    return 0;
+  }
+};
+
 module.exports = {
   notifyUsers,
+  resolveNotificationsForRef,
   expandRoles
 };
