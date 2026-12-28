@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useTranslation } from 'react-i18next';
-import { Lock, User, AlertCircle, ArrowRight, Globe, ShieldCheck, Building2, ShieldAlert } from 'lucide-react';
+import { Lock, User, AlertCircle, ArrowRight, Globe, ShieldCheck, Building2, ShieldAlert, Eye, EyeOff } from 'lucide-react';
 
 export const LoginPage = () => {
   const { login, logout, currentLanguage, changeLanguage } = useAuth();
@@ -11,21 +11,20 @@ export const LoginPage = () => {
 
   // Mode: 'ops' (Civil Service Operations) | 'admin' (System Administration)
   const [loginMode, setLoginMode] = useState('ops');
-  const [username, setUsername] = useState('kebele_officer');
-  const [password, setPassword] = useState('Admin@123456');
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+
+  const showDemoCredentials = import.meta.env.VITE_SHOW_DEMO_CREDENTIALS === 'true';
 
   const handleModeSwitch = (mode) => {
     setLoginMode(mode);
     setError('');
-    if (mode === 'admin') {
-      setUsername('admin');
-      setPassword('Admin@123456');
-    } else {
-      setUsername('kebele_officer');
-      setPassword('Admin@123456');
-    }
+    setUsername('');
+    setPassword('');
+    setShowPassword(false);
   };
 
   const handleSubmit = async (e) => {
@@ -303,7 +302,7 @@ export const LoginPage = () => {
               value={username}
               onChange={(e) => setUsername(e.target.value)}
               required
-              placeholder={loginMode === 'admin' ? 'admin' : 'e.g. kebele_officer or zone_expert'}
+              placeholder={loginMode === 'admin' ? 'admin' : 'e.g. kebele_officer or zone_officer'}
               style={{
                 borderColor: loginMode === 'admin' ? '#0f172a' : undefined
               }}
@@ -314,17 +313,41 @@ export const LoginPage = () => {
             <label style={{ fontSize: '0.82rem', fontWeight: 600, color: '#334155' }}>
               {t('login.password', 'Password')}
             </label>
-            <input
-              type="password"
-              className="form-control"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              required
-              placeholder="••••••••"
-              style={{
-                borderColor: loginMode === 'admin' ? '#0f172a' : undefined
-              }}
-            />
+            <div style={{ position: 'relative' }}>
+              <input
+                type={showPassword ? 'text' : 'password'}
+                className="form-control"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                required
+                placeholder="••••••••"
+                style={{
+                  borderColor: loginMode === 'admin' ? '#0f172a' : undefined,
+                  paddingRight: '2.5rem'
+                }}
+              />
+              <button
+                type="button"
+                onClick={() => setShowPassword((prev) => !prev)}
+                aria-label={showPassword ? t('login.hidePassword', 'Hide password') : t('login.showPassword', 'Show password')}
+                style={{
+                  position: 'absolute',
+                  right: '0.6rem',
+                  top: '50%',
+                  transform: 'translateY(-50%)',
+                  background: 'transparent',
+                  border: 'none',
+                  padding: '0.25rem',
+                  cursor: 'pointer',
+                  color: '#64748b',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center'
+                }}
+              >
+                {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+              </button>
+            </div>
           </div>
 
           <button
@@ -343,45 +366,47 @@ export const LoginPage = () => {
           </button>
         </form>
 
-        {/* Demo Fast Login Buttons */}
-        <div style={{ marginTop: '1.25rem', paddingTop: '1rem', borderTop: '1px solid var(--border)' }}>
-          <div style={{ fontSize: '0.7rem', fontWeight: 700, color: 'var(--text-muted)', marginBottom: '0.45rem', textTransform: 'uppercase' }}>
-            {loginMode === 'admin' ? 'Admin Quick Demo Credentials:' : 'Civil Service Demo Roles (Password: Admin@123456):'}
-          </div>
-
-          {loginMode === 'admin' ? (
-            <button
-              type="button"
-              onClick={() => handleQuickLogin('admin')}
-              className="btn btn-secondary btn-sm"
-              style={{ width: '100%', fontSize: '0.78rem', fontWeight: 700, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.4rem', background: '#f8fafc' }}
-            >
-              <ShieldCheck size={15} color="#0284c7" />
-              <span>ICT System Administrator (Root Admin)</span>
-            </button>
-          ) : (
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.4rem' }}>
-              <button type="button" onClick={() => handleQuickLogin('zone_officer')} className="btn btn-secondary btn-sm" style={{ fontSize: '0.74rem' }}>
-                1. Zone Officer
-              </button>
-              <button type="button" onClick={() => handleQuickLogin('woreda_officer')} className="btn btn-secondary btn-sm" style={{ fontSize: '0.74rem' }}>
-                2. Woreda Officer
-              </button>
-              <button type="button" onClick={() => handleQuickLogin('kebele_officer')} className="btn btn-secondary btn-sm" style={{ fontSize: '0.74rem' }}>
-                3. Kebele Officer
-              </button>
-              <button type="button" onClick={() => handleQuickLogin('kebele_distributer')} className="btn btn-secondary btn-sm" style={{ fontSize: '0.74rem' }}>
-                4. Kebele Distributer
-              </button>
-              <button type="button" onClick={() => handleQuickLogin('zone_distributer')} className="btn btn-secondary btn-sm" style={{ fontSize: '0.74rem' }}>
-                5. Zone Distributer
-              </button>
-              <button type="button" onClick={() => handleQuickLogin('woreda_distributer')} className="btn btn-secondary btn-sm" style={{ fontSize: '0.74rem' }}>
-                6. Woreda Distributer
-              </button>
+        {/* Demo Fast Login Buttons (hidden by default; set VITE_SHOW_DEMO_CREDENTIALS=true to enable) */}
+        {showDemoCredentials && (
+          <div style={{ marginTop: '1.25rem', paddingTop: '1rem', borderTop: '1px solid var(--border)' }}>
+            <div style={{ fontSize: '0.7rem', fontWeight: 700, color: 'var(--text-muted)', marginBottom: '0.45rem', textTransform: 'uppercase' }}>
+              {loginMode === 'admin' ? 'Admin Quick Demo Credentials:' : 'Civil Service Demo Roles (Password: Admin@123456):'}
             </div>
-          )}
-        </div>
+
+            {loginMode === 'admin' ? (
+              <button
+                type="button"
+                onClick={() => handleQuickLogin('admin')}
+                className="btn btn-secondary btn-sm"
+                style={{ width: '100%', fontSize: '0.78rem', fontWeight: 700, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.4rem', background: '#f8fafc' }}
+              >
+                <ShieldCheck size={15} color="#0284c7" />
+                <span>ICT System Administrator (Root Admin)</span>
+              </button>
+            ) : (
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.4rem' }}>
+                <button type="button" onClick={() => handleQuickLogin('zone_officer')} className="btn btn-secondary btn-sm" style={{ fontSize: '0.74rem' }}>
+                  1. Zone Officer
+                </button>
+                <button type="button" onClick={() => handleQuickLogin('woreda_officer')} className="btn btn-secondary btn-sm" style={{ fontSize: '0.74rem' }}>
+                  2. Woreda Officer
+                </button>
+                <button type="button" onClick={() => handleQuickLogin('kebele_officer')} className="btn btn-secondary btn-sm" style={{ fontSize: '0.74rem' }}>
+                  3. Kebele Officer
+                </button>
+                <button type="button" onClick={() => handleQuickLogin('kebele_distributer')} className="btn btn-secondary btn-sm" style={{ fontSize: '0.74rem' }}>
+                  4. Kebele Distributer
+                </button>
+                <button type="button" onClick={() => handleQuickLogin('zone_distributer')} className="btn btn-secondary btn-sm" style={{ fontSize: '0.74rem' }}>
+                  5. Zone Distributer
+                </button>
+                <button type="button" onClick={() => handleQuickLogin('woreda_distributer')} className="btn btn-secondary btn-sm" style={{ fontSize: '0.74rem' }}>
+                  6. Woreda Distributer
+                </button>
+              </div>
+            )}
+          </div>
+        )}
 
       </div>
     </div>

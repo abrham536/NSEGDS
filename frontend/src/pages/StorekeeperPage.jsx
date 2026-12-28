@@ -14,7 +14,8 @@ import {
 import { CollectionLetterModal } from '../components/CollectionLetterModal';
 
 export const StorekeeperPage = () => {
-  const { user } = useAuth();
+  const { user, currentLanguage } = useAuth();
+  const isAm = currentLanguage === 'am';
   const officeType = user?.location?.type || user?.locationId?.type || '';
   const officeName = user?.location?.name || user?.locationId?.name || 'Your Office Store';
   const officeId = user?.location?._id || user?.locationId?._id || user?.locationId || '';
@@ -65,10 +66,12 @@ export const StorekeeperPage = () => {
         <div>
           <h2 style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
             <Store size={22} color="#9333ea" />
-            Distributer Workstation — {officeName} ({officeType.toUpperCase()})
+            {isAm ? `የአከፋፋይ የስራ ገጽ — ${officeName} (${officeType.toUpperCase()})` : `Distributer Workstation — ${officeName} (${officeType.toUpperCase()})`}
           </h2>
           <p style={{ color: 'var(--text-muted)', fontSize: '0.88rem' }}>
-            Section 4.5: Physical stock handler. {officeType === 'zone' ? 'Receive from suppliers & FEFO-dispatch to Woredas.' : officeType === 'woreda' ? 'Confirm Zone transfers & FEFO-dispatch to Kebeles.' : 'Confirm Woreda transfers, conduct physical counts, and distribute goods to verified households.'}
+            {isAm
+              ? `የአካል ክምችት አስተዳዳሪ። ${officeType === 'zone' ? 'ከአቅራቢዎች ይቀበሉና በFEFO ለወረዳዎች ይላኩ።' : officeType === 'woreda' ? 'የዞን ዝውውሮችን ያረጋግጡና በFEFO ለቀበሌዎች ይላኩ።' : 'የወረዳ ዝውውሮችን ያረጋግጡ፣ የአካል ቆጠራ ያድርጉ እና ለተረጋገጡ አባወራዎች ያከፋፍሉ።'}`
+              : `Physical stock handler. ${officeType === 'zone' ? 'Receive from suppliers & FEFO-dispatch to Woredas.' : officeType === 'woreda' ? 'Confirm Zone transfers & FEFO-dispatch to Kebeles.' : 'Confirm Woreda transfers, conduct physical counts, and distribute goods to verified households.'}`}
           </p>
         </div>
       </div>
@@ -76,49 +79,51 @@ export const StorekeeperPage = () => {
       {/* Role-Level Action Hub */}
       <div className="grid-cards" style={{ marginBottom: '1.25rem' }}>
         <Link to="/inventory" className="card card-interactive" style={{ textDecoration: 'none' }}>
-          <div className="card-title"><Package size={16} /> Store Batches</div>
+          <div className="card-title"><Package size={16} /> {isAm ? 'የመጋዘን ባቾች' : 'Store Batches'}</div>
           <div className="card-value">{batches.filter(b => b.quantity > 0).length}</div>
           <div style={{ fontSize: '0.8rem', color: 'var(--primary)', marginTop: '0.3rem' }}>
-            {officeType === 'zone' ? 'Receive Supplier Stock / Adjust' : 'View Batches / Adjust / Write-Off'}
+            {isAm
+              ? officeType === 'zone' ? 'ከአቅራቢ ክምችት ይቀበሉ / ያስተካክሉ' : 'ባቾችን ይመልከቱ / ያስተካክሉ'
+              : officeType === 'zone' ? 'Receive Supplier Stock / Adjust' : 'View Batches / Adjust / Write-Off'}
           </div>
         </Link>
 
         {officeType !== 'kebele' && (
           <Link to="/requests?status=approved" className="card card-interactive" style={{ textDecoration: 'none', borderColor: toDispatch.length > 0 ? '#0284c7' : undefined }}>
-            <div className="card-title"><ArrowRightLeft size={16} /> Ready for FEFO Dispatch</div>
+            <div className="card-title"><ArrowRightLeft size={16} /> {isAm ? 'ለFEFO መላክ ዝግጁ' : 'Ready for FEFO Dispatch'}</div>
             <div className="card-value">{toDispatch.length}</div>
             <div style={{ fontSize: '0.8rem', color: toDispatch.length > 0 ? '#0284c7' : 'var(--text-muted)', marginTop: '0.3rem', fontWeight: toDispatch.length > 0 ? 600 : 400 }}>
-              Approved child office orders
+              {isAm ? 'የጸደቁ የበታች ቢሮ ትዕዛዞች' : 'Approved child office orders'}
             </div>
           </Link>
         )}
 
         {officeType !== 'zone' && (
           <Link to="/requests?status=dispatched" className="card card-interactive" style={{ textDecoration: 'none', borderColor: toReceive.length > 0 ? '#16a34a' : undefined }}>
-            <div className="card-title"><ArrowRightLeft size={16} /> Awaiting Receipt Confirmation</div>
+            <div className="card-title"><ArrowRightLeft size={16} /> {isAm ? 'የመቀበያ ማረጋገጫ በመጠባበቅ ላይ' : 'Awaiting Receipt Confirmation'}</div>
             <div className="card-value">{toReceive.length}</div>
             <div style={{ fontSize: '0.8rem', color: toReceive.length > 0 ? '#16a34a' : 'var(--text-muted)', marginTop: '0.3rem', fontWeight: toReceive.length > 0 ? 600 : 400 }}>
-              In-transit shipments from parent store
+              {isAm ? 'ከወላጅ መጋዘን በጉዞ ላይ ያሉ ጭነቶች' : 'In-transit shipments from parent store'}
             </div>
           </Link>
         )}
 
         <Link to="/inventory" className="card card-interactive" style={{ textDecoration: 'none' }}>
-          <div className="card-title"><ClipboardCheck size={16} /> Physical Stock Counts (W7)</div>
+          <div className="card-title"><ClipboardCheck size={16} /> {isAm ? 'የአካል ክምችት ቆጠራዎች (W7)' : 'Physical Stock Counts (W7)'}</div>
           <div className="card-value">{counts.length}</div>
           <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginTop: '0.3rem' }}>
-            Compare shelf count vs book balance
+            {isAm ? 'የመደርደሪያ ቆጠራ ከመዝገብ ቀሪ ጋር ያነጻጽሩ' : 'Compare shelf count vs book balance'}
           </div>
         </Link>
 
         {officeType === 'kebele' && (
           <Link to="/distribution" className="card card-interactive" style={{ textDecoration: 'none', borderColor: '#16a34a' }}>
-            <div className="card-title"><Send size={16} color="#16a34a" /> Counter Handover (W4)</div>
+            <div className="card-title"><Send size={16} color="#16a34a" /> {isAm ? 'የመስኮት ርክክብ (W4)' : 'Counter Handover (W4)'}</div>
             <div style={{ fontSize: '1.05rem', fontWeight: 700, color: '#16a34a', marginTop: '0.35rem' }}>
-              Distribute to Households &rarr;
+              {isAm ? 'ለአባወራዎች ያከፋፍሉ →' : 'Distribute to Households →'}
             </div>
             <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginTop: '0.25rem' }}>
-              FEFO deduction, proxy collector &amp; reversal requests
+              {isAm ? 'የFEFO ቅናሽ፣ ወኪል እና የተመላሽ ጥያቄዎች' : 'FEFO deduction, proxy collector & reversal requests'}
             </div>
           </Link>
         )}

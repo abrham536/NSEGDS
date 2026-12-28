@@ -8,6 +8,8 @@
     "subtitle": "የሰሜን ሸዋ ዞን አስተዳደር • የድጎማ ሸቀጦች መድረክ",
     "username": "የተጠቃሚ ስም",
     "password": "የይለፍ ቃል",
+    "showPassword": "የይለፍ ቃል አሳይ",
+    "hidePassword": "የይለፍ ቃል ደብቅ",
     "submit": "ግባ",
     "signingIn": "በመግባት ላይ...",
     "demoAccounts": "የሰራተኞች ማሳያ መለያዎች (የይለፍ ቃል: Admin@123456):",

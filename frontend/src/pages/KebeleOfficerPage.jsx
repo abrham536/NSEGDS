@@ -20,7 +20,8 @@ import {
 import { CollectionLetterModal } from '../components/CollectionLetterModal';
 
 export const KebeleOfficerPage = () => {
-  const { user } = useAuth();
+  const { user, currentLanguage } = useAuth();
+  const isAm = currentLanguage === 'am';
   const currentUserId = (user?._id || user?.id)?.toString() || '';
   const kebeleId = user?.location?._id || user?.locationId?._id || user?.locationId || '';
   const [activeTab, setActiveTab] = useState('reversals'); // 'reversals' | 'allocations' | 'returned' | 'staff'
@@ -275,19 +276,21 @@ export const KebeleOfficerPage = () => {
         <div>
           <h2 style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
             <UserCheck size={22} color="#16a34a" />
-            Kebele Officer Workstation (Section 4.4)
+            {isAm ? 'የቀበሌ ኃላፊ የስራ ገጽ' : 'Kebele Officer Workstation'}
           </h2>
           <p style={{ color: 'var(--text-muted)', fontSize: '0.88rem' }}>
-            Register &amp; maintain households, submit supply orders to Woreda, create Kebele Distributers, and approve distribution reversals (W8).
+            {isAm
+              ? 'አባወራዎችን ይመዝግቡና ያስተዳድሩ፣ ለወረዳ ትዕዛዝ ያቅርቡ፣ የቀበሌ አከፋፋዮችን ይፍጠሩ እና የስርጭት ተመላሾችን ያጽድቁ (W8)።'
+              : 'Register & maintain households, submit supply orders to Woreda, create Kebele Distributers, and approve distribution reversals (W8).'}
           </p>
         </div>
 
         <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
           <Link to="/beneficiaries" className="btn btn-primary btn-sm">
-            <Users size={15} /> Households Registry
+            <Users size={15} /> {isAm ? 'የአባወራዎች መዝገብ' : 'Households Registry'}
           </Link>
           <Link to="/requests" className="btn btn-secondary btn-sm">
-            <ArrowRightLeft size={15} /> Order from Woreda
+            <ArrowRightLeft size={15} /> {isAm ? 'ከወረዳ ይዘዙ' : 'Order from Woreda'}
           </Link>
         </div>
       </div>
@@ -324,21 +327,21 @@ export const KebeleOfficerPage = () => {
 
       <div className="tabs" style={{ marginBottom: '1rem' }}>
         <button className={`tab-btn ${activeTab === 'reversals' ? 'active' : ''}`} onClick={() => setActiveTab('reversals')}>
-          <RotateCcw size={15} /> Pending Reversals ({reversalRequests.length})
+          <RotateCcw size={15} /> {isAm ? `በመጠባበቅ ላይ ያሉ ተመላሾች (${reversalRequests.length})` : `Pending Reversals (${reversalRequests.length})`}
         </button>
         <button className={`tab-btn ${activeTab === 'allocations' ? 'active' : ''}`} onClick={() => setActiveTab('allocations')}>
-          <FileText size={15} /> Monthly Allocations &amp; Letters ({allocationsData.incoming?.length || 0})
+          <FileText size={15} /> {isAm ? `ወርሃዊ ድልድልና ደብዳቤዎች (${allocationsData.incoming?.length || 0})` : `Monthly Allocations & Letters (${allocationsData.incoming?.length || 0})`}
         </button>
         <button className={`tab-btn ${activeTab === 'returned' ? 'active' : ''}`} onClick={() => setActiveTab('returned')}>
-          Returned Households ({returnedHouseholds.length})
+          {isAm ? `የተመለሱ አባወራዎች (${returnedHouseholds.length})` : `Returned Households (${returnedHouseholds.length})`}
         </button>
         <button className={`tab-btn ${activeTab === 'staff' ? 'active' : ''}`} onClick={() => setActiveTab('staff')}>
-          <UserPlus size={15} /> Kebele Distributers
+          <UserPlus size={15} /> {isAm ? 'የቀበሌ አከፋፋዮች' : 'Kebele Distributers'}
         </button>
       </div>
 
       {loading ? (
-        <div className="card" style={{ textAlign: 'center', padding: '2rem' }}>Loading Kebele workstation...</div>
+        <div className="card" style={{ textAlign: 'center', padding: '2rem' }}>{isAm ? 'የቀበሌ የስራ ገጽ በመጫን ላይ...' : 'Loading Kebele workstation...'}</div>
       ) : activeTab === 'allocations' ? (
         <div className="card">
           <h3 style={{ marginBottom: '0.5rem' }}>Monthly Goods Allocated by Woreda Officer</h3>

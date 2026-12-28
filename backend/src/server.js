@@ -13,11 +13,13 @@ const startServer = async () => {
   try {
     await connectDB();
 
-    // Auto-seed if database is freshly spun up in-memory
+    // Auto-seed only outside production when database is empty
     const userCount = await User.countDocuments();
-    if (userCount === 0) {
+    if (userCount === 0 && process.env.NODE_ENV !== 'production') {
       console.log('No existing users detected. Auto-populating initial administrative seeds...');
       await seedData({ shouldConnect: false, shouldDisconnect: false });
+    } else if (userCount === 0) {
+      console.warn('No users found in production mode. Skipping automatic demo seed.');
     }
 
     // Backfill originalQuantity for pre-existing Inventory batches from their first StockMovement

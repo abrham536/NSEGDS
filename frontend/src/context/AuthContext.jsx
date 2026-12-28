@@ -23,6 +23,10 @@ export const getCanonicalRole = (role) => {
 
 export const AuthProvider = ({ children }) => {
   const { i18n } = useTranslation();
+  const [currentLanguage, setCurrentLanguage] = useState(() => {
+    const saved = localStorage.getItem('language');
+    return saved === 'am' || saved === 'en' ? saved : (i18n.language === 'am' ? 'am' : 'en');
+  });
   const [user, setUser] = useState(() => {
     try {
       const savedUser = localStorage.getItem('user');
@@ -34,6 +38,13 @@ export const AuthProvider = ({ children }) => {
   const [token, setToken] = useState(() => localStorage.getItem('token') || null);
   const [loading, setLoading] = useState(true);
 
+  const applyLanguage = (lng) => {
+    const normalized = lng === 'am' ? 'am' : 'en';
+    i18n.changeLanguage(normalized);
+    localStorage.setItem('language', normalized);
+    setCurrentLanguage(normalized);
+  };
+
   useEffect(() => {
     const verifyUser = async () => {
       if (token) {
@@ -42,9 +53,9 @@ export const AuthProvider = ({ children }) => {
           if (res.data.success) {
             setUser(res.data.data);
             localStorage.setItem('user', JSON.stringify(res.data.data));
-            if (res.data.data.language && ['en', 'am'].includes(res.data.data.language)) {
-              i18n.changeLanguage(res.data.data.language);
-              localStorage.setItem('language', res.data.data.language);
+            const savedLang = localStorage.getItem('language');
+            if (!savedLang && res.data.data.language && ['en', 'am'].includes(res.data.data.language)) {
+              applyLanguage(res.data.data.language);
             }
           }
         } catch {
@@ -65,9 +76,9 @@ export const AuthProvider = ({ children }) => {
       setUser(newUser);
       localStorage.setItem('token', newToken);
       localStorage.setItem('user', JSON.stringify(newUser));
-      if (newUser.language) {
-        i18n.changeLanguage(newUser.language);
-        localStorage.setItem('language', newUser.language);
+      const savedLang = localStorage.getItem('language');
+      if (!savedLang && newUser.language && ['en', 'am'].includes(newUser.language)) {
+        applyLanguage(newUser.language);
       }
       return newUser;
     }
@@ -89,8 +100,7 @@ export const AuthProvider = ({ children }) => {
   };
 
   const changeLanguage = (lng) => {
-    i18n.changeLanguage(lng);
-    localStorage.setItem('language', lng);
+    applyLanguage(lng);
   };
 
   // Strict RBAC check (Admin does NOT bypass into operational workflows)
@@ -111,7 +121,7 @@ export const AuthProvider = ({ children }) => {
         login,
         logout,
         changeLanguage,
-        currentLanguage: i18n.language || 'en',
+        currentLanguage,
         hasRole,
         canonicalRole,
         isAdmin: canonicalRole === 'admin'

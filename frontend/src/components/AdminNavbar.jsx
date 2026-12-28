@@ -87,13 +87,18 @@ export const AdminNavbar = ({ onToggleSidebar = () => {} }) => {
           </div>
 
           <div className="header-title-box">
-            <h1 style={{ color: '#f8fafc', fontSize: '1rem', fontWeight: 800 }}>
-              System Administration & IT Governance Console
+            <h1 style={{ color: '#f8fafc', fontSize: '1rem', fontWeight: 800, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+              {currentLanguage === 'am' ? 'የሥርዓት አስተዳደርና IT ኮንሶል' : 'System Administration & IT Governance Console'}
             </h1>
-            <span style={{ color: '#94a3b8', fontSize: '0.73rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-              <span>North Shewa Zone</span>
+            <span
+              className="header-subtitle"
+              style={{ color: '#94a3b8', fontSize: '0.73rem', display: 'flex', alignItems: 'center', gap: '0.45rem', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}
+            >
+              <span>{currentLanguage === 'am' ? 'የሰሜን ሸዋ ዞን' : 'North Shewa Zone'}</span>
               <span>•</span>
-              <span style={{ color: '#10b981', fontWeight: 600 }}>🔒 Tamper-Proof Audit Trail Active</span>
+              <span style={{ color: '#10b981', fontWeight: 600 }}>
+                {currentLanguage === 'am' ? '🔒 የማይቀየር የኦዲት መዝገብ ንቁ ነው' : '🔒 Tamper-Proof Audit Trail Active'}
+              </span>
             </span>
           </div>
         </div>
@@ -114,8 +119,8 @@ export const AdminNavbar = ({ onToggleSidebar = () => {} }) => {
               <div className="header-user-info">
                 <div className="user-name" style={{ color: '#f8fafc' }}>{user.fullName || user.username}</div>
                 <div className="user-meta">
-                  <span className="badge" style={{ background: '#0284c7', color: '#ffffff', fontWeight: 700 }}>
-                    SYSTEM ADMIN
+                  <span className="badge" style={{ background: '#0284c7', color: '#ffffff', fontWeight: 700, whiteSpace: 'nowrap' }}>
+                    {currentLanguage === 'am' ? 'የሥርዓት አስተዳዳሪ' : 'SYSTEM ADMIN'}
                   </span>
                 </div>
               </div>

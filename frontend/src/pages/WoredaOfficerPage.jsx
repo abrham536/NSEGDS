@@ -21,7 +21,8 @@ import {
 import { CollectionLetterModal } from '../components/CollectionLetterModal';
 
 export const WoredaOfficerPage = () => {
-  const { user } = useAuth();
+  const { user, currentLanguage } = useAuth();
+  const isAm = currentLanguage === 'am';
   const currentUserId = (user?._id || user?.id)?.toString() || '';
   const woredaId = user?.location?._id || user?.locationId?._id || user?.locationId || '';
 
@@ -501,15 +502,17 @@ export const WoredaOfficerPage = () => {
         <div>
           <h2 style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
             <Building2 size={22} color="#d97706" />
-            Woreda Officer Workstation (Section 4.3)
+            {isAm ? 'የወረዳ ኃላፊ የስራ ገጽ' : 'Woreda Officer Workstation'}
           </h2>
           <p style={{ color: 'var(--text-muted)', fontSize: '0.88rem' }}>
-            Order from Zone, approve Kebele orders, verify/return households (BR-11), and manage Kebeles &amp; Woreda Distributers.
+            {isAm
+              ? 'ከዞን ይዘዙ፣ የቀበሌ ትዕዛዞችን ያጽድቁ፣ አባወራዎችን ያረጋግጡ/ይመልሱ (BR-11) እና ቀበሌዎችንና የወረዳ አከፋፋዮችን ያስተዳድሩ።'
+              : 'Order from Zone, approve Kebele orders, verify/return households (BR-11), and manage Kebeles & Woreda Distributers.'}
           </p>
         </div>
 
         <Link to="/requests" className="btn btn-primary btn-sm">
-          <ArrowRightLeft size={15} /> Supply Orders ({pendingOrders.length} pending)
+          <ArrowRightLeft size={15} /> {isAm ? `የአቅርቦት ትዕዛዞች (${pendingOrders.length} በመጠባበቅ ላይ)` : `Supply Orders (${pendingOrders.length} pending)`}
         </Link>
       </div>
 
@@ -545,21 +548,21 @@ export const WoredaOfficerPage = () => {
 
       <div className="tabs" style={{ marginBottom: '1rem' }}>
         <button className={`tab-btn ${activeTab === 'verify' ? 'active' : ''}`} onClick={() => setActiveTab('verify')}>
-          <ShieldCheck size={15} /> Verify Households ({pendingHouseholds.length})
+          <ShieldCheck size={15} /> {isAm ? `አባወራዎችን ያረጋግጡ (${pendingHouseholds.length})` : `Verify Households (${pendingHouseholds.length})`}
         </button>
         <button className={`tab-btn ${activeTab === 'allocations' ? 'active' : ''}`} onClick={() => setActiveTab('allocations')}>
-          <FileText size={15} /> Monthly Allocations &amp; Letters ({allocationsData.incoming?.length || 0})
+          <FileText size={15} /> {isAm ? `ወርሃዊ ድልድልና ደብዳቤዎች (${allocationsData.incoming?.length || 0})` : `Monthly Allocations & Letters (${allocationsData.incoming?.length || 0})`}
         </button>
         <button className={`tab-btn ${activeTab === 'kebeles' ? 'active' : ''}`} onClick={() => setActiveTab('kebeles')}>
-          <MapPin size={15} /> Kebeles ({kebeles.length})
+          <MapPin size={15} /> {isAm ? `ቀበሌዎች (${kebeles.length})` : `Kebeles (${kebeles.length})`}
         </button>
         <button className={`tab-btn ${activeTab === 'staff' ? 'active' : ''}`} onClick={() => setActiveTab('staff')}>
-          <UserPlus size={15} /> Woreda &amp; Kebele Staff ({users.length})
+          <UserPlus size={15} /> {isAm ? `የወረዳና ቀበሌ ሰራተኞች (${users.length})` : `Woreda & Kebele Staff (${users.length})`}
         </button>
       </div>
 
       {loading ? (
-        <div className="card" style={{ textAlign: 'center', padding: '2rem' }}>Loading Woreda workstation...</div>
+        <div className="card" style={{ textAlign: 'center', padding: '2rem' }}>{isAm ? 'የወረዳ የስራ ገጽ በመጫን ላይ...' : 'Loading Woreda workstation...'}</div>
       ) : activeTab === 'allocations' ? (
         <div style={{ display: 'grid', gap: '1.25rem' }}>
           <div className="card">

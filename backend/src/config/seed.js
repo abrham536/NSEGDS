@@ -54,6 +54,12 @@ const SINGLE_WOREDA = NORTH_SHEWA_WOREDAS.find(w => w.woredaCode === 'NSZ-W01') 
 const SINGLE_WOREDA_DEMO = WOREDA_DEMOGRAPHICS[SINGLE_WOREDA.woredaCode] || { population: 185000, householdCount: 45000 };
 
 const seedData = async ({ shouldConnect = true, shouldDisconnect = true } = {}) => {
+  if (process.env.NODE_ENV === 'production') {
+    console.error('Refusing to run demo seed script in production mode (NODE_ENV=production).');
+    process.exitCode = 1;
+    return;
+  }
+
   try {
     console.log('--- Seeding North Shewa Zone Revised Essential Goods System ---');
     if (shouldConnect) {

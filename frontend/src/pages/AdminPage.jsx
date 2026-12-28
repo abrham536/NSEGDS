@@ -20,7 +20,8 @@ import { validatePassword } from '../utils/passwordValidator';
 import { extractApiErrorMessage } from '../utils/formValidators';
 
 export const AdminPage = () => {
-  const { user: currentUser } = useAuth();
+  const { user: currentUser, currentLanguage } = useAuth();
+  const isAm = currentLanguage === 'am';
   const currentUserId = (currentUser?._id || currentUser?.id)?.toString() || '';
   const [searchParams, setSearchParams] = useSearchParams();
   const urlTab = searchParams.get('tab');
@@ -281,14 +282,16 @@ export const AdminPage = () => {
         <div>
           <h2 style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
             <ShieldCheck size={22} color="#0284c7" />
-            Admin Console — Zone Bootstrap & Audit Accountability
+            {isAm ? 'የአስተዳዳሪ ኮንሶል — የዞን ማስጀመሪያና የኦዲት ተጠያቂነት' : 'Admin Console — Zone Bootstrap & Audit Accountability'}
           </h2>
           <p style={{ color: 'var(--text-muted)', fontSize: '0.88rem' }}>
-            Strict Separation of Duties (Section 4.1): Admin creates the Zone office &amp; Zone Officer, recovers locked Zone Officer accounts, and reads the immutable Audit Log.
+            {isAm
+              ? 'ጥብቅ የሥራ ክፍፍል፡ አስተዳዳሪው የዞን ቢሮውንና የዞን ኃላፊውን ብቻ ይፈጥራል፣ የተቆለፉ መለያዎችን ይመልሳል፣ የማይቀየር የኦዲት መዝገብ ያነባል።'
+              : 'Strict Separation of Duties: Admin creates the Zone office & Zone Officer, recovers locked Zone Officer accounts, and reads the immutable Audit Log.'}
           </p>
         </div>
         <Link to="/admin/audit-logs" className="btn btn-secondary">
-          <History size={16} /> View Audit Log
+          <History size={16} /> {isAm ? 'የኦዲት መዝገብ ይመልከቱ' : 'View Audit Log'}
         </Link>
       </div>
 
@@ -303,7 +306,15 @@ export const AdminPage = () => {
           color: '#334155'
         }}
       >
-        <strong>Governance Boundary:</strong> Admin cannot touch stock, goods, quota rules, supply orders, households, or distributions, and does not create Woredas, Kebeles, or Distributers (each office level manages the level directly below it).
+        {isAm ? (
+          <>
+            <strong>የአስተዳደር ወሰን፡</strong> አስተዳዳሪው ክምችት፣ ሸቀጦች፣ የኮታ ደንቦች፣ የአቅርቦት ትዕዛዞች፣ አባወራዎች ወይም ስርጭትን መንካት አይችልም፤ እንዲሁም ወረዳዎችን፣ ቀበሌዎችን ወይም አከፋፋዮችን አይፈጥርም።
+          </>
+        ) : (
+          <>
+            <strong>Governance Boundary:</strong> Admin cannot touch stock, goods, quota rules, supply orders, households, or distributions, and does not create Woredas, Kebeles, or Distributers (each office level manages the level directly below it).
+          </>
+        )}
       </div>
 
       {msg && (
@@ -319,36 +330,38 @@ export const AdminPage = () => {
 
       <div className="tabs" style={{ marginBottom: '1.25rem' }}>
         <button className={`tab-btn ${activeTab === 'zone' ? 'active' : ''}`} onClick={() => handleTabChange('zone')}>
-          <MapPin size={15} /> Zone Office ({zones.length})
+          <MapPin size={15} /> {isAm ? `የዞን ቢሮ (${zones.length})` : `Zone Office (${zones.length})`}
         </button>
         <button className={`tab-btn ${activeTab === 'users' ? 'active' : ''}`} onClick={() => handleTabChange('users')}>
-          <Lock size={15} /> Zone Officers &amp; Recovery ({zoneOfficers.length})
+          <Lock size={15} /> {isAm ? `የዞን ኃላፊዎችና መልሶ ማግኛ (${zoneOfficers.length})` : `Zone Officers & Recovery (${zoneOfficers.length})`}
         </button>
       </div>
 
       {loading ? (
-        <div className="card" style={{ textAlign: 'center', padding: '2rem' }}>Loading...</div>
+        <div className="card" style={{ textAlign: 'center', padding: '2rem' }}>{isAm ? 'በመጫን ላይ...' : 'Loading...'}</div>
       ) : activeTab === 'zone' ? (
         <div className="card">
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem', marginBottom: '1rem' }}>
             <div>
-              <h3 style={{ fontSize: '1.05rem', fontWeight: 700 }}>Zone Administrative Office</h3>
+              <h3 style={{ fontSize: '1.05rem', fontWeight: 700 }}>{isAm ? 'የዞን አስተዳደር ቢሮ' : 'Zone Administrative Office'}</h3>
               <p style={{ fontSize: '0.82rem', color: 'var(--text-muted)' }}>
-                Zone Officers create all Woredas, Woreda Officers, and Zone Distributers beneath this office.
+                {isAm
+                  ? 'የዞን ኃላፊዎች ከዚህ ቢሮ በታች ያሉትን ወረዳዎች፣ የወረዳ ኃላፊዎችና የዞን አከፋፋዮች ይፈጥራሉ።'
+                  : 'Zone Officers create all Woredas, Woreda Officers, and Zone Distributers beneath this office.'}
               </p>
             </div>
             <button className="btn btn-primary btn-sm" onClick={() => { setModalError(''); setShowZoneModal(true); }}>
-              <MapPin size={15} /> Bootstrap Zone + First Zone Officer
+              <MapPin size={15} /> {isAm ? 'ዞን እና የመጀመሪያ የዞን ኃላፊ ፍጠር' : 'Bootstrap Zone + First Zone Officer'}
             </button>
           </div>
 
           <table>
             <thead>
               <tr>
-                <th>Code</th>
-                <th>Zone Name</th>
-                <th>Amharic Name</th>
-                <th>Status</th>
+                <th>{isAm ? 'ኮድ' : 'Code'}</th>
+                <th>{isAm ? 'የዞን ስም' : 'Zone Name'}</th>
+                <th>{isAm ? 'የአማርኛ ስም' : 'Amharic Name'}</th>
+                <th>{isAm ? 'ሁኔታ' : 'Status'}</th>
               </tr>
             </thead>
             <tbody>

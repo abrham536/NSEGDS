@@ -8,6 +8,8 @@
     "subtitle": "North Shewa Zone Administration • Subsidized Goods Platform",
     "username": "Username",
     "password": "Password",
+    "showPassword": "Show password",
+    "hidePassword": "Hide password",
     "submit": "Sign In",
     "signingIn": "Signing In...",
     "demoAccounts": "Staff Demo Accounts (Password: Admin@123456):",

@@ -22,7 +22,8 @@ import {
 import { CollectionLetterModal } from '../components/CollectionLetterModal';
 
 export const ZoneExpertPage = () => {
-  const { user } = useAuth();
+  const { user, currentLanguage } = useAuth();
+  const isAm = currentLanguage === 'am';
   const currentUserId = (user?._id || user?.id)?.toString() || '';
   const zoneId = user?.location?._id || user?.locationId?._id || user?.locationId || '';
   const [activeTab, setActiveTab] = useState('overview'); // 'overview' | 'allocations' | 'woredas' | 'catalog' | 'staff'
@@ -504,19 +505,21 @@ export const ZoneExpertPage = () => {
         <div>
           <h2 style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
             <TrendingUp size={22} color="#2563eb" />
-            Zone Officer Workstation (Section 4.2)
+            {isAm ? 'የዞን ኃላፊ የስራ ገጽ' : 'Zone Officer Workstation'}
           </h2>
           <p style={{ color: 'var(--text-muted)', fontSize: '0.88rem' }}>
-            Manage Woredas &amp; Zone Distributers, Goods &amp; Quota Rules, approve Woreda supply orders, and monitor Zone-wide live stock.
+            {isAm
+              ? 'ወረዳዎችንና የዞን አከፋፋዮችን፣ ሸቀጦችንና የኮታ ደንቦችን ያስተዳድሩ፣ የወረዳ ትዕዛዞችን ያጽድቁ እና የዞኑን ክምችት ይከታተሉ።'
+              : 'Manage Woredas & Zone Distributers, Goods & Quota Rules, approve Woreda supply orders, and monitor Zone-wide live stock.'}
           </p>
         </div>
 
         <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
           <Link to="/requests" className="btn btn-primary btn-sm">
-            <ArrowRightLeft size={15} /> Review Woreda Orders ({pendingOrders.length})
+            <ArrowRightLeft size={15} /> {isAm ? `የወረዳ ትዕዛዞችን ይገምግሙ (${pendingOrders.length})` : `Review Woreda Orders (${pendingOrders.length})`}
           </Link>
           <button className="btn btn-secondary btn-sm" onClick={handleTriggerAlertScan}>
-            <Bell size={15} /> Run Daily Alert Scan
+            <Bell size={15} /> {isAm ? 'የዕለት ማንቂያ ፍተሻ አሂድ' : 'Run Daily Alert Scan'}
           </button>
         </div>
       </div>
@@ -526,40 +529,40 @@ export const ZoneExpertPage = () => {
 
       <div className="tabs" style={{ marginBottom: '1rem' }}>
         <button className={`tab-btn ${activeTab === 'overview' ? 'active' : ''}`} onClick={() => setActiveTab('overview')}>
-          Zone Overview
+          {isAm ? 'የዞን አጠቃላይ እይታ' : 'Zone Overview'}
         </button>
         <button className={`tab-btn ${activeTab === 'allocations' ? 'active' : ''}`} onClick={() => setActiveTab('allocations')}>
-          Monthly Woreda Allocations ({allocationsData.outgoing?.length || 0})
+          {isAm ? `ወርሃዊ የወረዳ ድልድል (${allocationsData.outgoing?.length || 0})` : `Monthly Woreda Allocations (${allocationsData.outgoing?.length || 0})`}
         </button>
         <button className={`tab-btn ${activeTab === 'woredas' ? 'active' : ''}`} onClick={() => setActiveTab('woredas')}>
-          Woredas / City Administrations ({woredas.length})
+          {isAm ? `ወረዳዎች / ከተማ አስተዳደሮች (${woredas.length})` : `Woredas / City Administrations (${woredas.length})`}
         </button>
         <button className={`tab-btn ${activeTab === 'catalog' ? 'active' : ''}`} onClick={() => setActiveTab('catalog')}>
-          Goods &amp; Quota Rules ({goods.length})
+          {isAm ? `ሸቀጦችና የኮታ ደንቦች (${goods.length})` : `Goods & Quota Rules (${goods.length})`}
         </button>
         <button className={`tab-btn ${activeTab === 'staff' ? 'active' : ''}`} onClick={() => setActiveTab('staff')}>
-          Woreda Officers &amp; Distributers ({users.length})
+          {isAm ? `የወረዳ ኃላፊዎችና አከፋፋዮች (${users.length})` : `Woreda Officers & Distributers (${users.length})`}
         </button>
       </div>
 
       {loading ? (
-        <div className="card" style={{ textAlign: 'center', padding: '2rem' }}>Loading Zone data...</div>
+        <div className="card" style={{ textAlign: 'center', padding: '2rem' }}>{isAm ? 'የዞን መረጃ በመጫን ላይ...' : 'Loading Zone data...'}</div>
       ) : activeTab === 'overview' ? (
         <div className="grid-cards">
           <div className="card">
-            <div className="card-title">Woredas in Zone</div>
+            <div className="card-title">{isAm ? 'በዞኑ ያሉ ወረዳዎች' : 'Woredas in Zone'}</div>
             <div className="card-value">{woredas.length}</div>
           </div>
           <div className="card">
-            <div className="card-title">Pending Supply Orders</div>
+            <div className="card-title">{isAm ? 'በመጠባበቅ ላይ ያሉ ትዕዛዞች' : 'Pending Supply Orders'}</div>
             <div className="card-value">{metrics.ordersByStatus?.pending || 0}</div>
           </div>
           <div className="card">
-            <div className="card-title">Shortage Orders</div>
+            <div className="card-title">{isAm ? 'እጥረት ያጋጠማቸው ትዕዛዞች' : 'Shortage Orders'}</div>
             <div className="card-value" style={{ color: 'var(--danger)' }}>{metrics.shortagesCount || 0}</div>
           </div>
           <div className="card">
-            <div className="card-title">Expiring (&le; 30 Days)</div>
+            <div className="card-title">{isAm ? 'ጊዜው የሚያበቃ (≤ 30 ቀናት)' : 'Expiring (≤ 30 Days)'}</div>
             <div className="card-value" style={{ color: '#d97706' }}>{metrics.expiringSoonCount || 0}</div>
           </div>
         </div>
