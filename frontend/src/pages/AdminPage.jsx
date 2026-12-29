@@ -50,6 +50,7 @@ export const AdminPage = () => {
   const [userForm, setUserForm] = useState({
     fullName: '',
     username: '',
+    email: '',
     phone: '',
     password: '',
     locationId: ''
@@ -159,6 +160,7 @@ export const AdminPage = () => {
       const res = await api.post('/users', {
         fullName: userForm.fullName.trim(),
         username: cleanUsername,
+        email: userForm.email.trim() || undefined,
         phone: userForm.phone.trim() || undefined,
         password: userForm.password,
         role: 'zone_officer',
@@ -168,7 +170,7 @@ export const AdminPage = () => {
       if (res.data.success) {
         setMsg(`User '${res.data.data.fullName}' (${res.data.data.username}) created successfully as Zone Officer.`);
         setShowUserModal(false);
-        setUserForm({ fullName: '', username: '', phone: '', password: '', locationId: '' });
+        setUserForm({ fullName: '', username: '', email: '', phone: '', password: '', locationId: '' });
         fetchData();
         window.scrollTo({ top: 0, behavior: 'smooth' });
       }
@@ -541,6 +543,10 @@ export const AdminPage = () => {
               <div className="form-group">
                 <label>{isAm ? 'ስልክ (ኢትዮጵያ፣ አማራጭ)' : 'Phone (Ethiopian, Optional)'}</label>
                 <input className="form-control" value={userForm.phone} onChange={e => setUserForm({ ...userForm, phone: e.target.value })} placeholder="0911223344" />
+              </div>
+              <div className="form-group">
+                <label>{isAm ? 'ኢሜይል (አማራጭ)' : 'Email (Optional)'}</label>
+                <input type="email" className="form-control" value={userForm.email} onChange={e => setUserForm({ ...userForm, email: e.target.value })} placeholder="officer@gmail.com" />
               </div>
               <div className="form-group">
                 <label>{isAm ? 'የይለፍ ቃል' : 'Password'}</label>

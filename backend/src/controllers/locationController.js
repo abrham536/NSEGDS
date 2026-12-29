@@ -5,6 +5,17 @@ const { logAudit } = require('../middleware/audit');
 const { validatePassword } = require('../utils/passwordValidator');
 const { normalizeRole } = require('../middleware/auth');
 const { canAccessLocation } = require('../utils/locationScope');
+const { sendWelcomeCredentialsEmail } = require('../utils/mailer');
+
+const checkUniqueUserEmail = async (emailRaw, label = 'Email') => {
+  const cleanEmail = emailRaw ? String(emailRaw).trim().toLowerCase() : '';
+  if (!cleanEmail) return null;
+  const existing = await User.findOne({ email: cleanEmail }).select('_id').lean();
+  if (existing) {
+    return `${label} '${cleanEmail}' is already registered to another user.`;
+  }
+  return null;
+};
 
 const getLocations = async (req, res) => {
   try {
@@ -255,6 +266,11 @@ const createZoneWithOfficer = async (req, res) => {
       return errorResponse(res, `Username '${cleanUsername}' is already taken`, 409);
     }
 
+    const emailErr = await checkUniqueUserEmail(email, 'Email');
+    if (emailErr) {
+      return errorResponse(res, emailErr, 409);
+    }
+
     const validation = validatePassword(password, cleanUsername);
     if (!validation.isValid) {
       return errorResponse(res, validation.message, 400);
@@ -291,6 +307,16 @@ const createZoneWithOfficer = async (req, res) => {
       zoneCode: zone.code,
       zoneName: zone.name,
       officerUsername: newOfficer.username
+    });
+
+    await sendWelcomeCredentialsEmail({
+      to: newOfficer.email,
+      fullName: newOfficer.fullName,
+      username: newOfficer.username,
+      password,
+      role: 'zone_officer',
+      officeName: zone.name,
+      createdBy: req.user?.fullName || req.user?.username
     });
 
     const officerObj = newOfficer.toObject();
@@ -345,6 +371,11 @@ const createWoredaWithOfficer = async (req, res) => {
       return errorResponse(res, `Username '${cleanUsername}' is already taken`, 409);
     }
 
+    const officerEmailErr = await checkUniqueUserEmail(email, 'Officer email');
+    if (officerEmailErr) {
+      return errorResponse(res, officerEmailErr, 409);
+    }
+
     const validation = validatePassword(password, cleanUsername);
     if (!validation.isValid) {
       return errorResponse(res, validation.message, 400);
@@ -362,6 +393,15 @@ const createWoredaWithOfficer = async (req, res) => {
       const existingDist = await User.findOne({ username: cleanDistUsername });
       if (existingDist) {
         return errorResponse(res, `Distributer username '${cleanDistUsername}' is already taken`, 409);
+      }
+      const cleanOffEmail = email ? String(email).trim().toLowerCase() : '';
+      const cleanDistEmail = distributer.email ? String(distributer.email).trim().toLowerCase() : '';
+      if (cleanOffEmail && cleanDistEmail && cleanOffEmail === cleanDistEmail) {
+        return errorResponse(res, 'Woreda Officer and Woreda Distributer must have different email addresses', 400);
+      }
+      const distEmailErr = await checkUniqueUserEmail(distributer.email, 'Distributer email');
+      if (distEmailErr) {
+        return errorResponse(res, distEmailErr, 409);
       }
       const distValidation = validatePassword(distributer.password, cleanDistUsername);
       if (!distValidation.isValid) {
@@ -440,6 +480,29 @@ const createWoredaWithOfficer = async (req, res) => {
       ...(distributerObj ? { distributerUsername: distributerObj.username } : {})
     });
 
+    await Promise.all([
+      sendWelcomeCredentialsEmail({
+        to: newOfficer.email,
+        fullName: newOfficer.fullName,
+        username: newOfficer.username,
+        password,
+        role: 'woreda_officer',
+        officeName: woreda.name,
+        createdBy: req.user?.fullName || req.user?.username
+      }),
+      distributerObj
+        ? sendWelcomeCredentialsEmail({
+            to: distributerObj.email,
+            fullName: distributerObj.fullName,
+            username: distributerObj.username,
+            password: distributer.password,
+            role: 'distributer',
+            officeName: woreda.name,
+            createdBy: req.user?.fullName || req.user?.username
+          })
+        : Promise.resolve()
+    ]);
+
     const officerObj = newOfficer.toObject();
     delete officerObj.passwordHash;
 
@@ -506,6 +569,11 @@ const createKebeleWithOfficer = async (req, res) => {
       return errorResponse(res, `Username '${cleanUsername}' is already taken`, 409);
     }
 
+    const officerEmailErr = await checkUniqueUserEmail(email, 'Officer email');
+    if (officerEmailErr) {
+      return errorResponse(res, officerEmailErr, 409);
+    }
+
     const validation = validatePassword(password, cleanUsername);
     if (!validation.isValid) {
       return errorResponse(res, validation.message, 400);
@@ -523,6 +591,15 @@ const createKebeleWithOfficer = async (req, res) => {
       const existingDist = await User.findOne({ username: cleanDistUsername });
       if (existingDist) {
         return errorResponse(res, `Distributer username '${cleanDistUsername}' is already taken`, 409);
+      }
+      const cleanOffEmail = email ? String(email).trim().toLowerCase() : '';
+      const cleanDistEmail = distributer.email ? String(distributer.email).trim().toLowerCase() : '';
+      if (cleanOffEmail && cleanDistEmail && cleanOffEmail === cleanDistEmail) {
+        return errorResponse(res, 'Kebele Officer and Kebele Distributer must have different email addresses', 400);
+      }
+      const distEmailErr = await checkUniqueUserEmail(distributer.email, 'Distributer email');
+      if (distEmailErr) {
+        return errorResponse(res, distEmailErr, 409);
       }
       const distValidation = validatePassword(distributer.password, cleanDistUsername);
       if (!distValidation.isValid) {
@@ -593,6 +670,29 @@ const createKebeleWithOfficer = async (req, res) => {
       officerUsername: newOfficer.username,
       ...(distributerObj ? { distributerUsername: distributerObj.username } : {})
     });
+
+    await Promise.all([
+      sendWelcomeCredentialsEmail({
+        to: newOfficer.email,
+        fullName: newOfficer.fullName,
+        username: newOfficer.username,
+        password,
+        role: 'kebele_officer',
+        officeName: kebele.name,
+        createdBy: req.user?.fullName || req.user?.username
+      }),
+      distributerObj
+        ? sendWelcomeCredentialsEmail({
+            to: distributerObj.email,
+            fullName: distributerObj.fullName,
+            username: distributerObj.username,
+            password: distributer.password,
+            role: 'distributer',
+            officeName: kebele.name,
+            createdBy: req.user?.fullName || req.user?.username
+          })
+        : Promise.resolve()
+    ]);
 
     const officerObj = newOfficer.toObject();
     delete officerObj.passwordHash;

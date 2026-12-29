@@ -33,7 +33,8 @@ const markNotificationRead = async (req, res) => {
       return errorResponse(res, 'Notification not found', 404);
     }
 
-    return successResponse(res, notification, 'Notification marked as read');
+    const unreadCount = await Notification.countDocuments({ userId: req.user._id, isRead: false });
+    return successResponse(res, { notification, unreadCount }, 'Notification marked as read');
   } catch (err) {
     return errorResponse(res, 'Failed to update notification', 500);
   }

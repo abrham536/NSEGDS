@@ -25,7 +25,19 @@ const changePasswordSchema = {
   })
 };
 
+const forgotPasswordSchema = {
+  body: z.object({
+    identifier: z
+      .string({ required_error: 'Username or email is required' })
+      .trim()
+      .min(2, 'Please enter your username or email')
+      .max(120, 'Input is too long'),
+    note: z.string().trim().max(250).optional().default('')
+  })
+};
+
 module.exports = {
   loginSchema,
-  changePasswordSchema
+  changePasswordSchema,
+  forgotPasswordSchema
 };

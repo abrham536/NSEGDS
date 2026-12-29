@@ -41,7 +41,7 @@ export const KebeleOfficerPage = () => {
   const [modalError, setModalError] = useState('');
 
   const [showDistModal, setShowDistModal] = useState(false);
-  const [distForm, setDistForm] = useState({ fullName: '', username: '', password: '', phone: '', assignedGots: [] });
+  const [distForm, setDistForm] = useState({ fullName: '', username: '', email: '', password: '', phone: '', assignedGots: [] });
   const [resetTargetUser, setResetTargetUser] = useState(null);
   const [kebeleGots, setKebeleGots] = useState([
     'Got 01 (መሀል ሰፈር)',
@@ -147,6 +147,7 @@ export const KebeleOfficerPage = () => {
         username: cleanUsername,
         password: distForm.password,
         phone: distForm.phone.trim() || undefined,
+        email: distForm.email.trim() || undefined,
         role: 'distributer',
         assignedGots: distForm.assignedGots || [],
         mustChangePassword: false
@@ -154,7 +155,7 @@ export const KebeleOfficerPage = () => {
       if (res.data.success) {
         setMsg(`Kebele Distributer '${res.data.data.fullName}' (${res.data.data.username}) created successfully.`);
         setShowDistModal(false);
-        setDistForm({ fullName: '', username: '', password: '', phone: '', assignedGots: [] });
+        setDistForm({ fullName: '', username: '', email: '', password: '', phone: '', assignedGots: [] });
         fetchData();
         window.scrollTo({ top: 0, behavior: 'smooth' });
       }
@@ -778,6 +779,7 @@ export const KebeleOfficerPage = () => {
               <div className="form-group"><label>Full Name</label><input className="form-control" required value={distForm.fullName} onChange={e => setDistForm({ ...distForm, fullName: e.target.value })} /></div>
               <div className="form-group"><label>Username</label><input className="form-control" required value={distForm.username} onChange={e => setDistForm({ ...distForm, username: e.target.value })} /></div>
               <div className="form-group"><label>Phone (Optional)</label><input className="form-control" value={distForm.phone} onChange={e => setDistForm({ ...distForm, phone: e.target.value })} placeholder="0911223344" /></div>
+              <div className="form-group"><label>Email (Optional)</label><input type="email" className="form-control" value={distForm.email} onChange={e => setDistForm({ ...distForm, email: e.target.value })} placeholder="distributer@gmail.com" /></div>
               <div className="form-group">
                 <label>Password</label>
                 <input type="password" className="form-control" required value={distForm.password} onChange={e => setDistForm({ ...distForm, password: e.target.value })} />

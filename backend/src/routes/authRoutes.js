@@ -4,7 +4,7 @@ const router = express.Router();
 const authController = require('../controllers/authController');
 const { authenticate } = require('../middleware/auth');
 const { validate } = require('../middleware/validate');
-const { loginSchema, changePasswordSchema } = require('../validators/authValidators');
+const { loginSchema, changePasswordSchema, forgotPasswordSchema } = require('../validators/authValidators');
 
 const loginLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
@@ -19,6 +19,7 @@ const loginLimiter = rateLimit({
 });
 
 router.post('/login', loginLimiter, validate(loginSchema), authController.login);
+router.post('/forgot-password', loginLimiter, validate(forgotPasswordSchema), authController.forgotPassword);
 router.post('/logout', authenticate, authController.logout);
 router.get('/me', authenticate, authController.getMe);
 router.post('/change-password', authenticate, validate(changePasswordSchema), authController.changePassword);

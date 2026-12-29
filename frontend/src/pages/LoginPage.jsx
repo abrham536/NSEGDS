@@ -2,7 +2,9 @@ import React, { useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useTranslation } from 'react-i18next';
-import { Lock, User, AlertCircle, ArrowRight, Globe, ShieldCheck, Building2, ShieldAlert, Eye, EyeOff } from 'lucide-react';
+import api from '../api/client';
+import { extractApiErrorMessage } from '../utils/formValidators';
+import { Lock, User, AlertCircle, ArrowRight, Globe, ShieldCheck, Building2, ShieldAlert, Eye, EyeOff, Key, X, CheckCircle } from 'lucide-react';
 
 export const LoginPage = () => {
   const { login, logout, currentLanguage, changeLanguage } = useAuth();
@@ -16,6 +18,40 @@ export const LoginPage = () => {
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+
+  // Forgot Password modal state
+  const [showForgotModal, setShowForgotModal] = useState(false);
+  const [forgotIdentifier, setForgotIdentifier] = useState('');
+  const [forgotNote, setForgotNote] = useState('');
+  const [forgotStatus, setForgotStatus] = useState({ type: '', text: '' });
+  const [forgotSubmitting, setForgotSubmitting] = useState(false);
+
+  const handleForgotSubmit = async (e) => {
+    e.preventDefault();
+    setForgotStatus({ type: '', text: '' });
+    try {
+      setForgotSubmitting(true);
+      const res = await api.post('/auth/forgot-password', {
+        identifier: forgotIdentifier.trim(),
+        note: forgotNote.trim()
+      });
+      if (res.data.success) {
+        setForgotStatus({
+          type: 'success',
+          text: res.data.message || 'Password reset request sent to the supervising authority who added you.'
+        });
+        setForgotIdentifier('');
+        setForgotNote('');
+      }
+    } catch (err) {
+      setForgotStatus({
+        type: 'error',
+        text: extractApiErrorMessage(err, 'Failed to send password reset request')
+      });
+    } finally {
+      setForgotSubmitting(false);
+    }
+  };
 
   const showDemoCredentials = import.meta.env.VITE_SHOW_DEMO_CREDENTIALS === 'true';
 
@@ -294,7 +330,7 @@ export const LoginPage = () => {
             <label style={{ fontSize: '0.82rem', fontWeight: 600, color: '#334155' }}>
               {loginMode === 'admin'
                 ? currentLanguage === 'am' ? 'የአስተዳዳሪ መለያ ስም (Admin Username)' : 'Admin Username'
-                : t('login.username', 'Username')}
+                : currentLanguage === 'am' ? 'የተጠቃሚ ስም ወይም ኢሜይል' : 'Username or Email'}
             </label>
             <input
               type="text"
@@ -302,7 +338,7 @@ export const LoginPage = () => {
               value={username}
               onChange={(e) => setUsername(e.target.value)}
               required
-              placeholder={loginMode === 'admin' ? 'admin' : 'e.g. kebele_officer or zone_officer'}
+              placeholder={loginMode === 'admin' ? 'admin' : 'e.g. username or user@gmail.com'}
               style={{
                 borderColor: loginMode === 'admin' ? '#0f172a' : undefined
               }}
@@ -364,6 +400,31 @@ export const LoginPage = () => {
             {loading ? t('login.signingIn', 'Signing In...') : loginMode === 'admin' ? 'Access System Admin Console' : t('login.submit', 'Sign In')}
             <ArrowRight size={16} />
           </button>
+
+          {loginMode === 'ops' && (
+            <div style={{ textAlign: 'right', marginTop: '0.65rem' }}>
+              <button
+                type="button"
+                onClick={() => {
+                  setForgotIdentifier(username || '');
+                  setForgotNote('');
+                  setForgotStatus({ type: '', text: '' });
+                  setShowForgotModal(true);
+                }}
+                style={{
+                  background: 'transparent',
+                  border: 'none',
+                  color: 'var(--primary)',
+                  fontSize: '0.82rem',
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                  padding: '0.2rem 0'
+                }}
+              >
+                {currentLanguage === 'am' ? 'የይለፍ ቃል ረሱ?' : 'Forgot Password?'}
+              </button>
+            </div>
+          )}
         </form>
 
         {/* Demo Fast Login Buttons (hidden by default; set VITE_SHOW_DEMO_CREDENTIALS=true to enable) */}
@@ -409,6 +470,84 @@ export const LoginPage = () => {
         )}
 
       </div>
+
+      {showForgotModal && (
+        <div className="modal-overlay">
+          <div className="modal-card" style={{ maxWidth: '440px' }}>
+            <div className="modal-header">
+              <h3 style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+                <Key size={18} color="var(--primary)" />
+                {currentLanguage === 'am' ? 'የይለፍ ቃል ዳግም ማስጀመሪያ ጥያቄ' : 'Request Password Reset'}
+              </h3>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => setShowForgotModal(false)}
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            {forgotStatus.text && (
+              <div
+                className={`alert-banner ${forgotStatus.type === 'success' ? 'alert-success' : 'alert-danger'}`}
+                style={{ marginBottom: '1rem' }}
+              >
+                {forgotStatus.type === 'success' ? <CheckCircle size={16} /> : <AlertCircle size={16} />}
+                <span>{forgotStatus.text}</span>
+              </div>
+            )}
+
+            <form onSubmit={handleForgotSubmit}>
+              <p style={{ fontSize: '0.84rem', color: 'var(--text-muted)', marginBottom: '0.85rem' }}>
+                {currentLanguage === 'am'
+                  ? 'የተጠቃሚ ስምዎን ወይም ኢሜይልዎን ያስገቡ። መለያዎን የፈጠረው ከፍተኛ ኃላፊ ወዲያውኑ ማሳወቂያ ይደርሰዋል።'
+                  : 'Enter your username or registered email. A reset request notification will be sent to the supervising authority who added your account.'}
+              </p>
+
+              <div className="form-group">
+                <label>{currentLanguage === 'am' ? 'የተጠቃሚ ስም ወይም ኢሜይል *' : 'Username or Email *'}</label>
+                <input
+                  type="text"
+                  className="form-control"
+                  required
+                  value={forgotIdentifier}
+                  onChange={(e) => setForgotIdentifier(e.target.value)}
+                  placeholder="e.g. username or user@email.com"
+                />
+              </div>
+
+              <div className="form-group">
+                <label>{currentLanguage === 'am' ? 'ማስታወሻ (አማራጭ)' : 'Note (Optional)'}</label>
+                <input
+                  type="text"
+                  className="form-control"
+                  maxLength={250}
+                  value={forgotNote}
+                  onChange={(e) => setForgotNote(e.target.value)}
+                  placeholder={currentLanguage === 'am' ? 'አጭር መልእክት...' : 'Short message for your supervisor...'}
+                />
+              </div>
+
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '1rem' }}>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => setShowForgotModal(false)}
+                  disabled={forgotSubmitting}
+                >
+                  {currentLanguage === 'am' ? 'ዝጋ' : 'Close'}
+                </button>
+                <button type="submit" className="btn btn-primary" disabled={forgotSubmitting}>
+                  {forgotSubmitting
+                    ? (currentLanguage === 'am' ? 'በመላክ ላይ...' : 'Sending...')
+                    : (currentLanguage === 'am' ? 'ጥያቄ ላክ' : 'Send Reset Request')}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

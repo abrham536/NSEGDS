@@ -5,6 +5,8 @@ const { logAudit } = require('../middleware/audit');
 const { validatePassword } = require('../utils/passwordValidator');
 const { getAccessibleLocationIds, canAccessLocation } = require('../utils/locationScope');
 const { normalizeRole } = require('../middleware/auth');
+const { resolveNotificationsForRef } = require('../utils/notify');
+const { sendPasswordResetEmail, sendWelcomeCredentialsEmail } = require('../utils/mailer');
 
 const OFFICER_ROLES = ['zone_officer', 'woreda_officer', 'kebele_officer'];
 
@@ -352,6 +354,14 @@ const createUser = async (req, res) => {
       return errorResponse(res, 'Username already exists', 409);
     }
 
+    const cleanEmail = email ? String(email).trim().toLowerCase() : '';
+    if (cleanEmail) {
+      const existingEmailUser = await User.findOne({ email: cleanEmail }).select('_id').lean();
+      if (existingEmailUser) {
+        return errorResponse(res, `Email '${cleanEmail}' is already registered to another user.`, 409);
+      }
+    }
+
     const passwordHash = await User.hashPassword(password);
     const mustChangePassword = req.body.mustChangePassword === true;
     const assignedGots =
@@ -360,7 +370,7 @@ const createUser = async (req, res) => {
     const newUser = await User.create({
       fullName: fullName.trim(),
       username: cleanUsername,
-      email: email || '',
+      email: cleanEmail,
       passwordHash,
       phone: phone || '',
       role: finalRole,
@@ -378,10 +388,28 @@ const createUser = async (req, res) => {
       assignedGots: newUser.assignedGots
     });
 
+    const officeDoc = finalLocationId ? await Location.findById(finalLocationId).select('name').lean() : null;
+    const emailResult = await sendWelcomeCredentialsEmail({
+      to: newUser.email,
+      fullName: newUser.fullName,
+      username: newUser.username,
+      password,
+      role: newUser.role,
+      officeName: officeDoc?.name || '',
+      createdBy: req.user?.fullName || req.user?.username
+    });
+
     const userObj = newUser.toObject();
     delete userObj.passwordHash;
+    userObj.emailSent = emailResult.sent;
 
-    return successResponse(res, userObj, 'User created successfully', 201);
+    const emailNote = emailResult.sent
+      ? ` Credentials emailed to ${newUser.email}.`
+      : newUser.email && emailResult.reason
+        ? ` (Email not sent: ${emailResult.reason})`
+        : '';
+
+    return successResponse(res, userObj, `User created successfully.${emailNote}`, 201);
   } catch (err) {
     console.error('Error creating user:', err);
     return errorResponse(res, err.message || 'Failed to create user', 500);
@@ -419,7 +447,16 @@ const updateUser = async (req, res) => {
     }
 
     if (fullName) user.fullName = fullName.trim();
-    if (email !== undefined) user.email = email;
+    if (email !== undefined) {
+      const cleanEmail = email ? String(email).trim().toLowerCase() : '';
+      if (cleanEmail) {
+        const dupEmail = await User.findOne({ email: cleanEmail, _id: { $ne: user._id } }).select('_id').lean();
+        if (dupEmail) {
+          return errorResponse(res, `Email '${cleanEmail}' is already registered to another user.`, 409);
+        }
+      }
+      user.email = cleanEmail;
+    }
     if (phone !== undefined) user.phone = phone;
     if (language) user.language = language;
     if (assignedGots !== undefined && normalizeRole(user.role) === 'distributer') {
@@ -477,12 +514,36 @@ const resetPassword = async (req, res) => {
     user.mustChangePassword = forceReset;
     await user.save();
 
-    await logAudit(req, 'USER_PASSWORD_RESET', 'User', user._id, {
+    await resolveNotificationsForRef({ refType: 'User', refId: user._id });
+
+    const emailResult = await sendPasswordResetEmail({
+      to: user.email,
+      fullName: user.fullName,
       username: user.username,
-      resetBy: req.user.username
+      newPassword,
+      resetBy: req.user.fullName || req.user.username,
+      mustChangePassword: forceReset
     });
 
-    return successResponse(res, null, `Password for user '${user.username}' was reset successfully`);
+    await logAudit(req, 'USER_PASSWORD_RESET', 'User', user._id, {
+      username: user.username,
+      resetBy: req.user.username,
+      emailSent: emailResult.sent
+    });
+
+    const emailNote = emailResult.sent
+      ? ` and sent to ${user.email}`
+      : user.email && !emailResult.configured
+        ? ` (email not sent: configure EMAIL_USER & EMAIL_APP_PASSWORD in backend/.env)`
+        : user.email && emailResult.reason
+          ? ` (email delivery failed: ${emailResult.reason})`
+          : '';
+
+    return successResponse(
+      res,
+      { emailSent: emailResult.sent, email: user.email || '' },
+      `Password for user '${user.username}' was reset successfully${emailNote}`
+    );
   } catch (err) {
     console.error('Error resetting password:', err);
     return errorResponse(res, 'Failed to reset password', 500);

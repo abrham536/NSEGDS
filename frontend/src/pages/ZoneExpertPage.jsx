@@ -60,14 +60,16 @@ export const ZoneExpertPage = () => {
     officerUsername: '',
     officerPassword: '',
     officerPhone: '',
+    officerEmail: '',
     distFullName: '',
     distUsername: '',
     distPassword: '',
-    distPhone: ''
+    distPhone: '',
+    distEmail: ''
   });
 
   const [showDistModal, setShowDistModal] = useState(false);
-  const [distForm, setDistForm] = useState({ role: 'distributer', locationId: '', fullName: '', username: '', password: '', phone: '' });
+  const [distForm, setDistForm] = useState({ role: 'distributer', locationId: '', fullName: '', username: '', email: '', password: '', phone: '' });
   const [resetTargetUser, setResetTargetUser] = useState(null);
 
   const [showAllocModal, setShowAllocModal] = useState(false);
@@ -229,7 +231,8 @@ export const ZoneExpertPage = () => {
         fullName: woredaForm.distFullName.trim(),
         username: cleanDistUsername,
         password: woredaForm.distPassword,
-        phone: woredaForm.distPhone.trim() || undefined
+        phone: woredaForm.distPhone.trim() || undefined,
+        email: woredaForm.distEmail.trim() || undefined
       };
     }
 
@@ -240,6 +243,7 @@ export const ZoneExpertPage = () => {
           username: cleanUsername,
           password: woredaForm.officerPassword,
           phone: woredaForm.officerPhone.trim() || undefined,
+          email: woredaForm.officerEmail.trim() || undefined,
           role: 'woreda_officer',
           locationId: selectedExistingWoredaId,
           mustChangePassword: false
@@ -250,6 +254,7 @@ export const ZoneExpertPage = () => {
             username: distributerPayload.username,
             password: distributerPayload.password,
             phone: distributerPayload.phone,
+            email: distributerPayload.email,
             role: 'distributer',
             locationId: selectedExistingWoredaId,
             mustChangePassword: false
@@ -273,10 +278,12 @@ export const ZoneExpertPage = () => {
             officerUsername: '',
             officerPassword: '',
             officerPhone: '',
+            officerEmail: '',
             distFullName: '',
             distUsername: '',
             distPassword: '',
-            distPhone: ''
+            distPhone: '',
+            distEmail: ''
           });
           fetchData();
           window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -293,7 +300,8 @@ export const ZoneExpertPage = () => {
           fullName: woredaForm.officerFullName.trim(),
           username: cleanUsername,
           password: woredaForm.officerPassword,
-          phone: woredaForm.officerPhone.trim() || undefined
+          phone: woredaForm.officerPhone.trim() || undefined,
+          email: woredaForm.officerEmail.trim() || undefined
         },
         ...(distributerPayload ? { distributer: distributerPayload } : {})
       });
@@ -309,10 +317,12 @@ export const ZoneExpertPage = () => {
           officerUsername: '',
           officerPassword: '',
           officerPhone: '',
+          officerEmail: '',
           distFullName: '',
           distUsername: '',
           distPassword: '',
-          distPhone: ''
+          distPhone: '',
+          distEmail: ''
         });
         fetchData();
         window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -347,6 +357,7 @@ export const ZoneExpertPage = () => {
         username: cleanUsername,
         password: distForm.password,
         phone: distForm.phone.trim() || undefined,
+        email: distForm.email.trim() || undefined,
         role: apiRole,
         mustChangePassword: false
       };
@@ -364,7 +375,7 @@ export const ZoneExpertPage = () => {
               : 'Zone Distributer';
         setMsg(`${roleLabel} '${res.data.data.fullName}' (${res.data.data.username}) created successfully.`);
         setShowDistModal(false);
-        setDistForm({ role: 'distributer', locationId: '', fullName: '', username: '', password: '', phone: '' });
+        setDistForm({ role: 'distributer', locationId: '', fullName: '', username: '', email: '', password: '', phone: '' });
         fetchData();
         window.scrollTo({ top: 0, behavior: 'smooth' });
       }
@@ -1177,6 +1188,7 @@ export const ZoneExpertPage = () => {
               <div className="form-group"><label>Officer Full Name</label><input className="form-control" required value={woredaForm.officerFullName} onChange={e => setWoredaForm({ ...woredaForm, officerFullName: e.target.value })} /></div>
               <div className="form-group"><label>Officer Username</label><input className="form-control" required value={woredaForm.officerUsername} onChange={e => setWoredaForm({ ...woredaForm, officerUsername: e.target.value })} /></div>
               <div className="form-group"><label>Officer Phone (Optional)</label><input className="form-control" value={woredaForm.officerPhone} onChange={e => setWoredaForm({ ...woredaForm, officerPhone: e.target.value })} placeholder="0911223344" /></div>
+              <div className="form-group"><label>Officer Email (Optional)</label><input type="email" className="form-control" value={woredaForm.officerEmail} onChange={e => setWoredaForm({ ...woredaForm, officerEmail: e.target.value })} placeholder="officer@gmail.com" /></div>
               <div className="form-group">
                 <label>Officer Password</label>
                 <input type="password" className="form-control" required value={woredaForm.officerPassword} onChange={e => setWoredaForm({ ...woredaForm, officerPassword: e.target.value })} />
@@ -1193,6 +1205,7 @@ export const ZoneExpertPage = () => {
                     <div className="form-group"><label>Distributer Full Name</label><input className="form-control" required value={woredaForm.distFullName} onChange={e => setWoredaForm({ ...woredaForm, distFullName: e.target.value })} /></div>
                     <div className="form-group"><label>Distributer Username</label><input className="form-control" required value={woredaForm.distUsername} onChange={e => setWoredaForm({ ...woredaForm, distUsername: e.target.value })} /></div>
                     <div className="form-group"><label>Distributer Phone (Optional)</label><input className="form-control" value={woredaForm.distPhone} onChange={e => setWoredaForm({ ...woredaForm, distPhone: e.target.value })} placeholder="0911223344" /></div>
+                    <div className="form-group"><label>Distributer Email (Optional)</label><input type="email" className="form-control" value={woredaForm.distEmail} onChange={e => setWoredaForm({ ...woredaForm, distEmail: e.target.value })} placeholder="distributer@gmail.com" /></div>
                     <div className="form-group">
                       <label>Distributer Password</label>
                       <input type="password" className="form-control" required value={woredaForm.distPassword} onChange={e => setWoredaForm({ ...woredaForm, distPassword: e.target.value })} />
@@ -1255,6 +1268,7 @@ export const ZoneExpertPage = () => {
               <div className="form-group"><label>Full Name</label><input className="form-control" required value={distForm.fullName} onChange={e => setDistForm({ ...distForm, fullName: e.target.value })} /></div>
               <div className="form-group"><label>Username</label><input className="form-control" required value={distForm.username} onChange={e => setDistForm({ ...distForm, username: e.target.value })} /></div>
               <div className="form-group"><label>Phone (Optional)</label><input className="form-control" value={distForm.phone} onChange={e => setDistForm({ ...distForm, phone: e.target.value })} placeholder="0911223344" /></div>
+              <div className="form-group"><label>Email (Optional)</label><input type="email" className="form-control" value={distForm.email} onChange={e => setDistForm({ ...distForm, email: e.target.value })} placeholder="user@gmail.com" /></div>
               <div className="form-group">
                 <label>Password</label>
                 <input type="password" className="form-control" required value={distForm.password} onChange={e => setDistForm({ ...distForm, password: e.target.value })} />

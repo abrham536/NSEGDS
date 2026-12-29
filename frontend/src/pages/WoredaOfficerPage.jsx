@@ -59,11 +59,12 @@ export const WoredaOfficerPage = () => {
     officerFullName: '',
     officerUsername: '',
     officerPassword: '',
-    officerPhone: ''
+    officerPhone: '',
+    officerEmail: ''
   });
 
   const [showDistModal, setShowDistModal] = useState(false);
-  const [distForm, setDistForm] = useState({ role: 'distributer', locationId: '', fullName: '', username: '', password: '', phone: '' });
+  const [distForm, setDistForm] = useState({ role: 'distributer', locationId: '', fullName: '', username: '', email: '', password: '', phone: '' });
   const [resetTargetUser, setResetTargetUser] = useState(null);
   const [returnModal, setReturnModal] = useState({ open: false, beneficiaryId: null, reason: '', error: '' });
   const [verifyKebeleFilter, setVerifyKebeleFilter] = useState('');
@@ -302,6 +303,7 @@ export const WoredaOfficerPage = () => {
           username: cleanUsername,
           password: kebeleForm.officerPassword,
           phone: kebeleForm.officerPhone.trim() || undefined,
+          email: kebeleForm.officerEmail.trim() || undefined,
           role: 'kebele_officer',
           locationId: selectedExistingKebeleId,
           mustChangePassword: false
@@ -310,7 +312,7 @@ export const WoredaOfficerPage = () => {
           setMsg(`Kebele Officer '${cleanUsername}' assigned to '${kebeleForm.name || 'selected Kebele'}'.`);
           setShowKebeleModal(false);
           setSelectedExistingKebeleId('');
-          setKebeleForm({ name: '', nameAm: '', code: '', officerFullName: '', officerUsername: '', officerPassword: '', officerPhone: '' });
+          setKebeleForm({ name: '', nameAm: '', code: '', officerFullName: '', officerUsername: '', officerPassword: '', officerPhone: '', officerEmail: '' });
           fetchData();
           window.scrollTo({ top: 0, behavior: 'smooth' });
         }
@@ -326,13 +328,14 @@ export const WoredaOfficerPage = () => {
           fullName: kebeleForm.officerFullName.trim(),
           username: cleanUsername,
           password: kebeleForm.officerPassword,
-          phone: kebeleForm.officerPhone.trim() || undefined
+          phone: kebeleForm.officerPhone.trim() || undefined,
+          email: kebeleForm.officerEmail.trim() || undefined
         }
       });
       if (res.data.success) {
         setMsg(res.data.message || `Kebele '${kebeleForm.name}' and Officer '${cleanUsername}' created successfully.`);
         setShowKebeleModal(false);
-        setKebeleForm({ name: '', nameAm: '', code: '', officerFullName: '', officerUsername: '', officerPassword: '', officerPhone: '' });
+        setKebeleForm({ name: '', nameAm: '', code: '', officerFullName: '', officerUsername: '', officerPassword: '', officerPhone: '', officerEmail: '' });
         fetchData();
         window.scrollTo({ top: 0, behavior: 'smooth' });
       }
@@ -366,6 +369,7 @@ export const WoredaOfficerPage = () => {
         username: cleanUsername,
         password: distForm.password,
         phone: distForm.phone.trim() || undefined,
+        email: distForm.email.trim() || undefined,
         role: apiRole,
         mustChangePassword: false
       };
@@ -383,7 +387,7 @@ export const WoredaOfficerPage = () => {
               : 'Woreda Distributer';
         setMsg(`${roleLabel} '${res.data.data.fullName}' (${res.data.data.username}) created successfully.`);
         setShowDistModal(false);
-        setDistForm({ role: 'distributer', locationId: '', fullName: '', username: '', password: '', phone: '' });
+        setDistForm({ role: 'distributer', locationId: '', fullName: '', username: '', email: '', password: '', phone: '' });
         fetchData();
         window.scrollTo({ top: 0, behavior: 'smooth' });
       }
@@ -1048,6 +1052,7 @@ export const WoredaOfficerPage = () => {
               <div className="form-group"><label>Kebele Officer Name</label><input className="form-control" required value={kebeleForm.officerFullName} onChange={e => setKebeleForm({ ...kebeleForm, officerFullName: e.target.value })} /></div>
               <div className="form-group"><label>Officer Username</label><input className="form-control" required value={kebeleForm.officerUsername} onChange={e => setKebeleForm({ ...kebeleForm, officerUsername: e.target.value })} /></div>
               <div className="form-group"><label>Officer Phone (Optional)</label><input className="form-control" value={kebeleForm.officerPhone} onChange={e => setKebeleForm({ ...kebeleForm, officerPhone: e.target.value })} placeholder="0911223344" /></div>
+              <div className="form-group"><label>Officer Email (Optional)</label><input type="email" className="form-control" value={kebeleForm.officerEmail} onChange={e => setKebeleForm({ ...kebeleForm, officerEmail: e.target.value })} placeholder="officer@gmail.com" /></div>
               <div className="form-group">
                 <label>Password</label>
                 <input type="password" className="form-control" required value={kebeleForm.officerPassword} onChange={e => setKebeleForm({ ...kebeleForm, officerPassword: e.target.value })} />
@@ -1101,6 +1106,7 @@ export const WoredaOfficerPage = () => {
               <div className="form-group"><label>Full Name</label><input className="form-control" required value={distForm.fullName} onChange={e => setDistForm({ ...distForm, fullName: e.target.value })} /></div>
               <div className="form-group"><label>Username</label><input className="form-control" required value={distForm.username} onChange={e => setDistForm({ ...distForm, username: e.target.value })} /></div>
               <div className="form-group"><label>Phone (Optional)</label><input className="form-control" value={distForm.phone} onChange={e => setDistForm({ ...distForm, phone: e.target.value })} placeholder="0911223344" /></div>
+              <div className="form-group"><label>Email (Optional)</label><input type="email" className="form-control" value={distForm.email} onChange={e => setDistForm({ ...distForm, email: e.target.value })} placeholder="user@gmail.com" /></div>
               <div className="form-group">
                 <label>Password</label>
                 <input type="password" className="form-control" required value={distForm.password} onChange={e => setDistForm({ ...distForm, password: e.target.value })} />

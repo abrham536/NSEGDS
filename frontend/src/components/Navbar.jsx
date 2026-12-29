@@ -59,12 +59,15 @@ export const Navbar = ({ onToggleSidebar = () => {} }) => {
   }, []);
 
   const handleMarkRead = async (id) => {
+    setNotifications(prev => prev.map(n => (n._id === id ? { ...n, isRead: true } : n)));
+    setUnreadCount(prev => Math.max(0, prev - 1));
     try {
-      await api.patch(`/notifications/${id}/read`);
-      setNotifications(prev => prev.map(n => (n._id === id ? { ...n, isRead: true } : n)));
-      setUnreadCount(prev => Math.max(0, prev - 1));
+      const res = await api.patch(`/notifications/${id}/read`);
+      if (typeof res.data?.data?.unreadCount === 'number') {
+        setUnreadCount(res.data.data.unreadCount);
+      }
     } catch {
-      // ignore
+      fetchNotifications();
     }
   };
 
@@ -202,9 +205,10 @@ export const Navbar = ({ onToggleSidebar = () => {} }) => {
               </button>
 
               {showNotifMenu && (
-                <div className="notification-dropdown">
-                  <div style={{ padding: '0.75rem 1rem', borderBottom: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: '#f8fafc' }}>
-                    <span style={{ fontWeight: 700, fontSize: '0.85rem', color: '#0f172a' }}>
+                <div className="notification-dropdown" style={{ width: '380px' }}>
+                  <div style={{ padding: '0.8rem 1rem', borderBottom: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: '#f8fafc', gap: '0.5rem' }}>
+                    <span style={{ fontWeight: 700, fontSize: '0.86rem', color: '#0f172a', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                      <Bell size={14} color="var(--primary)" />
                       {currentLanguage === 'am' ? `ማሳወቂያዎች (${unreadCount} ያልተነበቡ)` : `Notifications (${unreadCount} unread)`}
                     </span>
                     {unreadCount > 0 && (
@@ -212,16 +216,16 @@ export const Navbar = ({ onToggleSidebar = () => {} }) => {
                         type="button"
                         onClick={handleMarkAllRead}
                         className="btn btn-secondary btn-sm"
-                        style={{ padding: '0.2rem 0.5rem', fontSize: '0.72rem', minHeight: '26px' }}
+                        style={{ padding: '0.25rem 0.6rem', fontSize: '0.73rem', minHeight: '26px' }}
                       >
                         <CheckCheck size={13} /> {currentLanguage === 'am' ? 'ሁሉንም ተነብቧል በል' : 'Mark all read'}
                       </button>
                     )}
                   </div>
 
-                  <div style={{ maxHeight: '320px', overflowY: 'auto' }}>
+                  <div style={{ maxHeight: '360px', overflowY: 'auto' }}>
                     {notifications.length === 0 ? (
-                      <div style={{ padding: '1.5rem 1rem', textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.82rem' }}>
+                      <div style={{ padding: '2rem 1rem', textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.83rem' }}>
                         {currentLanguage === 'am' ? 'ምንም ማሳወቂያ የለም።' : 'No workflow notifications yet.'}
                       </div>
                     ) : (
@@ -230,22 +234,23 @@ export const Navbar = ({ onToggleSidebar = () => {} }) => {
                           key={n._id}
                           onClick={() => !n.isRead && handleMarkRead(n._id)}
                           style={{
-                            padding: '0.75rem 1rem',
+                            padding: '0.85rem 1rem',
                             borderBottom: '1px solid var(--border)',
-                            background: n.isRead ? '#ffffff' : '#eff6ff',
+                            borderLeft: n.isRead ? '3px solid transparent' : '3px solid var(--primary)',
+                            background: n.isRead ? '#ffffff' : '#f0f9ff',
                             cursor: n.isRead ? 'default' : 'pointer',
                             transition: 'background 0.15s ease'
                           }}
                         >
-                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.2rem' }}>
-                            <span className={`badge ${n.isRead ? 'badge-default' : 'badge-info'}`} style={{ fontSize: '0.68rem' }}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', marginBottom: '0.4rem' }}>
+                            <span className={`badge ${n.isRead ? 'badge-default' : 'badge-info'}`} style={{ fontSize: '0.67rem', letterSpacing: '0.02em' }}>
                               {n.type?.replace(/_/g, ' ').toUpperCase()}
                             </span>
-                            <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>
-                              {new Date(n.createdAt).toLocaleDateString()}
+                            <span style={{ fontSize: '0.71rem', color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
+                              {new Date(n.createdAt).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
                             </span>
                           </div>
-                          <div style={{ fontSize: '0.8rem', color: '#1e293b', lineHeight: 1.35 }}>
+                          <div style={{ fontSize: '0.82rem', color: '#1e293b', lineHeight: 1.45, wordBreak: 'break-word' }}>
                             {n.message}
                           </div>
                         </div>

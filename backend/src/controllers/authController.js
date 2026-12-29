@@ -4,6 +4,8 @@ const { successResponse, errorResponse } = require('../utils/response');
 const { logAudit } = require('../middleware/audit');
 const { validatePassword } = require('../utils/passwordValidator');
 const { getJwtSecret } = require('../utils/jwtSecret');
+const { notifyUsers, expandRoles } = require('../utils/notify');
+const { normalizeRole } = require('../middleware/auth');
 
 const login = async (req, res) => {
   try {
@@ -13,8 +15,10 @@ const login = async (req, res) => {
       return errorResponse(res, 'Username and password are required', 400);
     }
 
-    const cleanUsername = String(username).trim().toLowerCase();
-    const user = await User.findOne({ username: cleanUsername }).populate('locationId');
+    const cleanIdentifier = String(username).trim().toLowerCase();
+    const user = await User.findOne({
+      $or: [{ username: cleanIdentifier }, { email: cleanIdentifier }]
+    }).populate('locationId');
     if (!user) {
       return errorResponse(res, 'Invalid username or password', 401);
     }
@@ -136,9 +140,114 @@ const logout = async (req, res) => {
   }
 };
 
+const forgotPassword = async (req, res) => {
+  try {
+    const clean = String(req.body.identifier || '').trim().toLowerCase();
+    const note = String(req.body.note || '').trim();
+
+    const user = await User.findOne({
+      $or: [{ username: clean }, { email: clean }]
+    }).populate('locationId', 'name type parentId');
+
+    if (!user) {
+      return errorResponse(res, 'No account found with that username or email.', 404);
+    }
+
+    if (user.status !== 'active') {
+      return errorResponse(res, 'Your account is inactive. Please contact your supervising authority.', 403);
+    }
+
+    const canonicalRole = normalizeRole(user.role);
+    if (canonicalRole === 'admin') {
+      return errorResponse(
+        res,
+        'Root Admin password cannot be reset via in-app request. Use server recovery or SEED_ADMIN_PASSWORD.',
+        400
+      );
+    }
+
+    const targetIds = [];
+    if (user.createdBy) {
+      const creator = await User.findOne({ _id: user.createdBy, status: 'active' }).select('_id').lean();
+      if (creator) targetIds.push(creator._id);
+    }
+
+    // Fallback to supervising authority in hierarchy if creator is unavailable
+    if (targetIds.length === 0) {
+      if (canonicalRole === 'zone_officer') {
+        const admins = await User.find({ role: { $in: expandRoles(['admin']) }, status: 'active' }).select('_id').lean();
+        admins.forEach(a => targetIds.push(a._id));
+      } else if (canonicalRole === 'woreda_officer' && user.locationId?.parentId) {
+        const zoneOfficers = await User.find({
+          locationId: user.locationId.parentId,
+          role: { $in: expandRoles(['zone_officer']) },
+          status: 'active'
+        }).select('_id').lean();
+        zoneOfficers.forEach(z => targetIds.push(z._id));
+      } else if (canonicalRole === 'kebele_officer' && user.locationId?.parentId) {
+        const woredaOfficers = await User.find({
+          locationId: user.locationId.parentId,
+          role: { $in: expandRoles(['woreda_officer']) },
+          status: 'active'
+        }).select('_id').lean();
+        woredaOfficers.forEach(w => targetIds.push(w._id));
+      } else if (canonicalRole === 'distributer' && user.locationId?._id) {
+        const officeType = user.locationId.type;
+        const officerRole =
+          officeType === 'zone' ? 'zone_officer' : officeType === 'woreda' ? 'woreda_officer' : 'kebele_officer';
+        const officers = await User.find({
+          locationId: user.locationId._id,
+          role: { $in: expandRoles([officerRole]) },
+          status: 'active'
+        }).select('_id').lean();
+        officers.forEach(o => targetIds.push(o._id));
+      }
+    }
+
+    const ROLE_DISPLAY = {
+      zone_officer: 'Zone Officer',
+      woreda_officer: 'Woreda Officer',
+      kebele_officer: 'Kebele Officer',
+      distributer: 'Distributer'
+    };
+    const roleLabel = ROLE_DISPLAY[canonicalRole] || canonicalRole;
+    const emailPart = user.email ? ` • Email: ${user.email}` : '';
+    const notePart = note ? ` — "${note}"` : '';
+    const officeName = user.locationId?.name ? ` (${user.locationId.name})` : '';
+
+    await notifyUsers({
+      userIds: targetIds,
+      category: 'workflow',
+      type: 'password_reset_request',
+      locationId: user.locationId?._id || null,
+      refType: 'User',
+      refId: user._id,
+      message: `${user.fullName} (@${user.username}) • ${roleLabel}${officeName}${emailPart} requested a password reset.${notePart}`
+    });
+
+    await logAudit(
+      { user, ip: req.ip },
+      'USER_FORGOT_PASSWORD_REQUEST',
+      'User',
+      user._id,
+      { username: user.username, email: user.email || '', notifiedCount: targetIds.length }
+    );
+
+    return successResponse(
+      res,
+      { notified: targetIds.length > 0 },
+      'Password reset request sent to the supervising authority who registered your account.'
+    );
+  } catch (err) {
+    console.error('Forgot password error:', err);
+    return errorResponse(res, 'Failed to submit password reset request', 500);
+  }
+};
+
 module.exports = {
   login,
   getMe,
   changePassword,
-  logout
+  logout,
+  forgotPassword
 };

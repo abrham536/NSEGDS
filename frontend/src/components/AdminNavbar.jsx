@@ -1,7 +1,7 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useTranslation } from 'react-i18next';
-import { Globe, LogOut, Key, Menu, ShieldCheck, X, CheckCircle, AlertTriangle } from 'lucide-react';
+import { Globe, LogOut, Key, Menu, ShieldCheck, X, CheckCircle, AlertTriangle, Bell, CheckCheck } from 'lucide-react';
 import api from '../api/client';
 import { PasswordRequirements } from './PasswordRequirements';
 import { validatePassword } from '../utils/passwordValidator';
@@ -17,6 +17,69 @@ export const AdminNavbar = ({ onToggleSidebar = () => {} }) => {
   const [confirmPassword, setConfirmPassword] = useState('');
   const [statusMsg, setStatusMsg] = useState({ type: '', text: '' });
   const [submitting, setSubmitting] = useState(false);
+
+  // In-App Notifications State (e.g. Zone Officer Forgot Password requests)
+  const [notifications, setNotifications] = useState([]);
+  const [unreadCount, setUnreadCount] = useState(0);
+  const [showNotifMenu, setShowNotifMenu] = useState(false);
+  const notifRef = useRef(null);
+
+  const fetchNotifications = async () => {
+    if (!user) return;
+    try {
+      const res = await api.get('/notifications?limit=15');
+      if (res.data.success) {
+        setNotifications(res.data.data.notifications || []);
+        setUnreadCount(res.data.data.unreadCount || 0);
+      }
+    } catch {
+      // ignore
+    }
+  };
+
+  useEffect(() => {
+    fetchNotifications();
+    const timer = setInterval(fetchNotifications, 15000);
+    const onRefresh = () => fetchNotifications();
+    window.addEventListener('notifications:refresh', onRefresh);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener('notifications:refresh', onRefresh);
+    };
+  }, [user?.id, user?._id]);
+
+  useEffect(() => {
+    const handleClickOutside = (e) => {
+      if (notifRef.current && !notifRef.current.contains(e.target)) {
+        setShowNotifMenu(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
+
+  const handleMarkRead = async (id) => {
+    setNotifications(prev => prev.map(n => (n._id === id ? { ...n, isRead: true } : n)));
+    setUnreadCount(prev => Math.max(0, prev - 1));
+    try {
+      const res = await api.patch(`/notifications/${id}/read`);
+      if (typeof res.data?.data?.unreadCount === 'number') {
+        setUnreadCount(res.data.data.unreadCount);
+      }
+    } catch {
+      fetchNotifications();
+    }
+  };
+
+  const handleMarkAllRead = async () => {
+    try {
+      await api.patch('/notifications/read-all');
+      setNotifications(prev => prev.map(n => ({ ...n, isRead: true })));
+      setUnreadCount(0);
+    } catch {
+      // ignore
+    }
+  };
 
   const toggleLanguage = () => {
     changeLanguage(currentLanguage === 'en' ? 'am' : 'en');
@@ -105,6 +168,84 @@ export const AdminNavbar = ({ onToggleSidebar = () => {} }) => {
         </div>
 
         <div className="header-controls">
+          {user && (
+            <div className="notification-wrapper" ref={notifRef}>
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !showNotifMenu;
+                  setShowNotifMenu(next);
+                  if (next) fetchNotifications();
+                }}
+                className="btn btn-secondary btn-sm"
+                title={isAm ? 'ማሳወቂያዎች' : 'Notifications'}
+                aria-label="Notifications"
+                style={{ position: 'relative', background: '#1e293b', color: '#e2e8f0', border: '1px solid #334155' }}
+              >
+                <Bell size={15} />
+                {unreadCount > 0 && (
+                  <span className="notification-badge">{unreadCount > 9 ? '9+' : unreadCount}</span>
+                )}
+              </button>
+
+              {showNotifMenu && (
+                <div className="notification-dropdown" style={{ width: '380px' }}>
+                  <div style={{ padding: '0.8rem 1rem', borderBottom: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: '#f8fafc', gap: '0.5rem' }}>
+                    <span style={{ fontWeight: 700, fontSize: '0.86rem', color: '#0f172a', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                      <Bell size={14} color="#0284c7" />
+                      {isAm ? `ማሳወቂያዎች (${unreadCount} ያልተነበቡ)` : `Notifications (${unreadCount} unread)`}
+                    </span>
+                    {unreadCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={handleMarkAllRead}
+                        className="btn btn-secondary btn-sm"
+                        style={{ padding: '0.25rem 0.6rem', fontSize: '0.73rem', minHeight: '26px' }}
+                      >
+                        <CheckCheck size={13} /> {isAm ? 'ሁሉንም ተነብቧል በል' : 'Mark all read'}
+                      </button>
+                    )}
+                  </div>
+
+                  <div style={{ maxHeight: '360px', overflowY: 'auto' }}>
+                    {notifications.length === 0 ? (
+                      <div style={{ padding: '2rem 1rem', textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.83rem' }}>
+                        {isAm ? 'ምንም ማሳወቂያ የለም።' : 'No notifications yet.'}
+                      </div>
+                    ) : (
+                      notifications.map(n => (
+                        <div
+                          key={n._id}
+                          onClick={() => !n.isRead && handleMarkRead(n._id)}
+                          style={{
+                            padding: '0.85rem 1rem',
+                            borderBottom: '1px solid var(--border)',
+                            borderLeft: n.isRead ? '3px solid transparent' : '3px solid #0284c7',
+                            background: n.isRead ? '#ffffff' : '#f0f9ff',
+                            cursor: n.isRead ? 'default' : 'pointer',
+                            transition: 'background 0.15s ease'
+                          }}
+                        >
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', marginBottom: '0.4rem' }}>
+                            <span className={`badge ${n.isRead ? 'badge-default' : 'badge-info'}`} style={{ fontSize: '0.67rem', letterSpacing: '0.02em' }}>
+                              {n.type?.replace(/_/g, ' ').toUpperCase()}
+                            </span>
+                            <span style={{ fontSize: '0.71rem', color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
+                              {new Date(n.createdAt).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
+                            </span>
+                          </div>
+                          <div style={{ fontSize: '0.82rem', color: '#1e293b', lineHeight: 1.45, wordBreak: 'break-word' }}>
+                            {n.message}
+                          </div>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
           <button
             onClick={toggleLanguage}
             className="btn btn-secondary btn-sm lang-toggle-btn"

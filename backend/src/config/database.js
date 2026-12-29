@@ -60,7 +60,7 @@ const connectDB = async () => {
         }
       });
       const existingUri = `mongodb://127.0.0.1:${localPort}/essential_goods?replicaSet=${localReplSetName}`;
-      await mongoose.connect(existingUri);
+      await mongoose.connect(existingUri, { serverSelectionTimeoutMS: 15000 });
       console.log('Persistent local MongoDB Replica Set connected at:', existingUri);
     } else {
       memoryReplSet = await MongoMemoryReplSet.create({
