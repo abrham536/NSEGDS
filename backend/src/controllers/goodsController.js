@@ -10,7 +10,11 @@ const getGoods = async (req, res) => {
   try {
     const { status, category } = req.query;
     const filter = {};
-    if (status) filter.status = status;
+    if (status) {
+      filter.status = status;
+    } else {
+      filter.status = { $ne: 'inactive' };
+    }
     if (category) filter.category = category;
 
     const goods = await Goods.find(filter).sort({ name: 1 });
@@ -110,20 +114,32 @@ const deleteGood = async (req, res) => {
       Distribution.exists({ 'items.goodsId': good._id })
     ]);
 
+    await QuotaRule.deleteMany({ goodsId: good._id });
+
     if (activeStock || orderCount || distCount) {
-      return errorResponse(
+      // Preserve historical ledger references safely while removing from active catalog
+      good.status = 'inactive';
+      await good.save();
+
+      await logAudit(req, 'GOODS_DELETE', 'Goods', good._id, {
+        name: good.name,
+        unit: good.unit,
+        archived: true
+      });
+
+      return successResponse(
         res,
-        `Cannot delete '${good.name}' because it is already used in inventory, supply orders, or distributions. Edit it instead.`,
-        400
+        { _id: good._id, name: good.name, archived: true },
+        `Commodity '${good.name}' removed from active catalog (historical records preserved).`
       );
     }
 
-    await QuotaRule.deleteMany({ goodsId: good._id });
     await Goods.findByIdAndDelete(good._id);
 
     await logAudit(req, 'GOODS_DELETE', 'Goods', good._id, {
       name: good.name,
-      unit: good.unit
+      unit: good.unit,
+      archived: false
     });
 
     return successResponse(res, { _id: good._id, name: good.name }, `Commodity '${good.name}' deleted successfully`);

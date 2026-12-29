@@ -22,12 +22,18 @@ import {
   ShieldAlert,
   History,
   Upload,
-  Download
+  Download,
+  Trash2
 } from 'lucide-react';
 
 export const BeneficiariesPage = () => {
   const { user, hasRole } = useAuth();
   const { t } = useTranslation();
+
+  const userLocId = (user?.location?._id || user?.locationId?._id || user?.locationId || '').toString();
+  const userLocType = user?.location?.type || user?.locationId?.type || '';
+  const isKebeleScoped = hasRole('kebele_officer') || (hasRole('distributer') && userLocType === 'kebele');
+  const isWoredaScoped = hasRole('woreda_officer') || (hasRole('distributer') && userLocType === 'woreda');
 
   const [beneficiaries, setBeneficiaries] = useState([]);
   const [kebeles, setKebeles] = useState([]);
@@ -36,7 +42,7 @@ export const BeneficiariesPage = () => {
   // Filters & Search
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
-  const [kebeleFilter, setKebeleFilter] = useState('');
+  const [kebeleFilter, setKebeleFilter] = useState(() => (isKebeleScoped && userLocId ? userLocId : ''));
   const [gotFilter, setGotFilter] = useState('');
 
   // Modals
@@ -116,7 +122,17 @@ export const BeneficiariesPage = () => {
         const pendingSet = new Set(list.filter(b => b.status === 'registered').map(b => b._id));
         setSelectedVerifyIds(prev => prev.filter(id => pendingSet.has(id)));
       }
-      if (locRes.data.success) setKebeles(locRes.data.data);
+      if (locRes.data.success) {
+        let loadedKebeles = locRes.data.data || [];
+        if (isKebeleScoped && userLocId) {
+          loadedKebeles = loadedKebeles.filter(k => k._id?.toString() === userLocId);
+        } else if (isWoredaScoped && userLocId) {
+          loadedKebeles = loadedKebeles.filter(
+            k => (k.parentId?._id || k.parentId)?.toString() === userLocId
+          );
+        }
+        setKebeles(loadedKebeles);
+      }
     } catch (err) {
       setErrorMsg('Failed to load beneficiary registry');
     } finally {
@@ -292,9 +308,9 @@ export const BeneficiariesPage = () => {
     }
 
     try {
-      const kebeleId = form.kebeleId || user.location?._id || user.locationId;
+      const kebeleId = form.kebeleId || userLocId || kebeles[0]?._id || '';
       const selectedKebeleObj = kebeles.find(k => k._id === kebeleId);
-      const fallbackGot = (selectedKebeleObj?.gots && selectedKebeleObj.gots[0]) || 'Got 01 (መሀል ሰፈር)';
+      const fallbackGot = (selectedKebeleObj?.gots && selectedKebeleObj.gots[0]) || '';
       const res = await api.post('/beneficiaries', {
         ...form,
         headName: nameCheck.value,
@@ -601,7 +617,7 @@ export const BeneficiariesPage = () => {
 
   const handleBulkImportSubmit = async (e) => {
     e.preventDefault();
-    const targetKebeleId = importKebeleId || user?.location?._id || user?.locationId;
+    const targetKebeleId = importKebeleId || userLocId || kebeles[0]?._id || '';
     if (!targetKebeleId) {
       setErrorMsg('Please select a target Kebele office for import');
       return;
@@ -641,18 +657,15 @@ export const BeneficiariesPage = () => {
   const canVerify = hasRole('woreda_officer');
   const canSuspend = hasRole('kebele_officer', 'woreda_officer');
 
-  const activeKebeleId = form.kebeleId || user?.location?._id || user?.locationId?._id || user?.locationId || '';
+  const activeKebeleId = form.kebeleId || userLocId || kebeles[0]?._id || '';
   const activeKebeleObj = kebeles.find(k => k._id === activeKebeleId);
   const availableFormGots =
-    (activeKebeleObj?.gots && activeKebeleObj.gots.length > 0
+    activeKebeleObj && Array.isArray(activeKebeleObj.gots)
       ? activeKebeleObj.gots
-      : ['Got 01 (መሀል ሰፈር)', 'Got 02 (አባይ ማዶ)', 'Got 03 (ወይራ ሰፈር)', 'Got 04 (ብርሃን ሰፈር)']);
+      : ['Got 01 (መሀል ሰፈር)', 'Got 02 (አባይ ማዶ)', 'Got 03 (ወይራ ሰፈር)', 'Got 04 (ብርሃን ሰፈር)'];
 
   const allFilterGots = Array.from(
-    new Set([
-      ...kebeles.flatMap(k => k.gots || []),
-      ...beneficiaries.map(b => b.got).filter(Boolean)
-    ])
+    new Set(kebeles.flatMap(k => k.gots || []))
   );
 
   const displayedBeneficiaries = gotFilter
@@ -696,6 +709,37 @@ export const BeneficiariesPage = () => {
     }
   };
 
+  const handleRemoveHousehold = async (b) => {
+    if (!window.confirm(`Permanently remove household '${b.headName}'?`)) return;
+    try {
+      setErrorMsg('');
+      setSuccessMsg('');
+      const res = await api.delete(`/beneficiaries/${b._id}`);
+      if (res.data.success) {
+        setSuccessMsg(res.data.message || `Household '${b.headName}' removed.`);
+        fetchData();
+      }
+    } catch (err) {
+      setErrorMsg(extractApiErrorMessage(err, 'Failed to remove household'));
+    }
+  };
+
+  const handleRemoveAllHouseholds = async () => {
+    if (beneficiaries.length === 0) return;
+    if (!window.confirm(`Permanently remove ALL ${beneficiaries.length} registered household(s) in your Kebele? (Households with existing distribution receipts will be kept.)`)) return;
+    try {
+      setErrorMsg('');
+      setSuccessMsg('');
+      const res = await api.delete('/beneficiaries/remove-all');
+      if (res.data.success) {
+        setSuccessMsg(res.data.message);
+        fetchData();
+      }
+    } catch (err) {
+      setErrorMsg(extractApiErrorMessage(err, 'Failed to remove households'));
+    }
+  };
+
   return (
     <div>
       <div className="page-header-banner">
@@ -710,6 +754,15 @@ export const BeneficiariesPage = () => {
 
         {canManage && (
           <div className="banner-actions">
+            <button
+              onClick={handleRemoveAllHouseholds}
+              className="btn btn-danger"
+              disabled={beneficiaries.length === 0}
+              title="Remove all registered households in your Kebele"
+            >
+              <Trash2 size={16} />
+              Remove All ({beneficiaries.length})
+            </button>
             <button
               onClick={() => {
                 setImportRows([]);
@@ -770,10 +823,10 @@ export const BeneficiariesPage = () => {
         <select
           className="form-control"
           style={{ width: 'auto', minWidth: '180px' }}
-          value={kebeleFilter}
+          value={isKebeleScoped ? (kebeleFilter || userLocId || kebeles[0]?._id || '') : kebeleFilter}
           onChange={(e) => setKebeleFilter(e.target.value)}
         >
-          <option value="">All Kebeles</option>
+          {!isKebeleScoped && <option value="">All Kebeles</option>}
           {kebeles.map(k => (
             <option key={k._id} value={k._id}>{k.name}</option>
           ))}
@@ -938,6 +991,15 @@ export const BeneficiariesPage = () => {
                           Reinstate
                         </button>
                       )}
+                      {canManage && (
+                        <button
+                          onClick={() => handleRemoveHousehold(b)}
+                          className="btn btn-danger btn-sm"
+                          title="Remove registered household"
+                        >
+                          <Trash2 size={13} /> Remove
+                        </button>
+                      )}
                     </div>
                   </td>
                 </tr>
@@ -1093,10 +1155,10 @@ export const BeneficiariesPage = () => {
                   <label>Kebele Office</label>
                   <select
                     className="form-control"
-                    value={form.kebeleId}
+                    value={isKebeleScoped ? (form.kebeleId || userLocId || kebeles[0]?._id || '') : form.kebeleId}
                     onChange={(e) => setForm({ ...form, kebeleId: e.target.value, got: '' })}
                   >
-                    <option value="">Default to current user Kebele</option>
+                    {!isKebeleScoped && <option value="">Default to current user Kebele</option>}
                     {kebeles.map(k => (
                       <option key={k._id} value={k._id}>{k.name}</option>
                     ))}
@@ -1109,11 +1171,15 @@ export const BeneficiariesPage = () => {
                     className="form-control"
                     value={form.got || availableFormGots[0] || ''}
                     onChange={(e) => setForm({ ...form, got: e.target.value })}
-                    required
+                    required={availableFormGots.length > 0}
                   >
-                    {availableFormGots.map(g => (
-                      <option key={g} value={g}>{g}</option>
-                    ))}
+                    {availableFormGots.length === 0 ? (
+                      <option value="">No Gots configured in this Kebele</option>
+                    ) : (
+                      availableFormGots.map(g => (
+                        <option key={g} value={g}>{g}</option>
+                      ))
+                    )}
                   </select>
                 </div>
               </div>
@@ -1429,10 +1495,10 @@ export const BeneficiariesPage = () => {
                   <label>Target Kebele Office</label>
                   <select
                     className="form-control"
-                    value={importKebeleId}
+                    value={isKebeleScoped ? (importKebeleId || userLocId || kebeles[0]?._id || '') : importKebeleId}
                     onChange={(e) => setImportKebeleId(e.target.value)}
                   >
-                    <option value="">Default to current user Kebele</option>
+                    {!isKebeleScoped && <option value="">Default to current user Kebele</option>}
                     {kebeles.map(k => (
                       <option key={k._id} value={k._id}>{k.name}</option>
                     ))}

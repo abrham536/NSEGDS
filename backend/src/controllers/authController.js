@@ -29,13 +29,6 @@ const login = async (req, res) => {
       return errorResponse(res, 'Invalid username or password', 401);
     }
 
-    // Clear any previously stored lockout state on successful login
-    if (user.failedLogins || user.lockedUntil) {
-      user.failedLogins = 0;
-      user.lockedUntil = null;
-      await user.save();
-    }
-
     const token = jwt.sign(
       { id: user._id, role: user.role, username: user.username },
       getJwtSecret(),

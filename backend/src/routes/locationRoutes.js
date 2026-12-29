@@ -7,6 +7,7 @@ const {
   getLocationByIdSchema,
   createLocationSchema,
   updateLocationSchema,
+  updateKebeleGotsSchema,
   createZoneWithOfficerSchema,
   createWoredaWithOfficerSchema,
   createKebeleWithOfficerSchema
@@ -50,5 +51,6 @@ router.post(
 // Direct office creation/update (strictly scoped by role level in controller)
 router.post('/', requireRoles('admin', 'zone_officer', 'woreda_officer'), validate(createLocationSchema), locationController.createLocation);
 router.put('/:id', requireRoles('admin', 'zone_officer', 'woreda_officer'), validate(updateLocationSchema), locationController.updateLocation);
+router.patch('/:id/gots', requireRoles('kebele_officer', 'woreda_officer'), validate(updateKebeleGotsSchema), locationController.updateKebeleGots);
 
 module.exports = router;

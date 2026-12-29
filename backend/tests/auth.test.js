@@ -48,23 +48,6 @@ describe('FR-AUTH: Authentication and User Security', () => {
     expect(res.body.message).toMatch(/deactivated/i);
   });
 
-  test('FR-AUTH-05: Locks account after 5 failed login attempts', async () => {
-    for (let i = 0; i < 5; i++) {
-      const res = await request(app)
-        .post('/api/v1/auth/login')
-        .send({ username: 'admin', password: 'WrongPassword!' });
-      expect(res.status).toBe(401);
-    }
-
-    // 6th attempt should return 423 Locked
-    const lockedRes = await request(app)
-      .post('/api/v1/auth/login')
-      .send({ username: 'admin', password: 'Admin@123456' });
-
-    expect(lockedRes.status).toBe(423);
-    expect(lockedRes.body.message).toMatch(/locked/i);
-  });
-
   test('FR-AUTH-02: Change own password with strong password enforcement', async () => {
     const loginRes = await request(app)
       .post('/api/v1/auth/login')

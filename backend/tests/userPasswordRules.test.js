@@ -150,7 +150,7 @@ describe('Server-side password rules on user creation and reset', () => {
         _id: 'user456',
         username: 'kebele_distributer',
         role: 'distributer',
-        locationId: null
+        locationId: 'kebele1'
       });
 
       const mockReq = {
@@ -173,7 +173,7 @@ describe('Server-side password rules on user creation and reset', () => {
         _id: 'user456',
         username: 'store_manager',
         role: 'distributer',
-        locationId: null
+        locationId: 'kebele1'
       });
 
       const mockReq = {
@@ -197,9 +197,7 @@ describe('Server-side password rules on user creation and reset', () => {
         _id: 'user456',
         username: 'store_manager',
         role: 'distributer',
-        locationId: null,
-        failedLogins: 4,
-        lockedUntil: new Date(),
+        locationId: 'kebele1',
         mustChangePassword: true,
         save: mockSave
       };

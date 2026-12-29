@@ -13,7 +13,8 @@ const EN_TO_AM = {
   'Save': 'አስቀምጥ',
   'Cancel': 'ሰርዝ',
   'Close': 'ዝጋ',
-  'Delete': 'ሰርዝ',
+  'Delete': 'አስወግድ',
+  'Remove': 'አስወግድ',
   'Edit': 'አርትዕ',
   'View': 'ይመልከቱ',
   'Print': 'አትም',
@@ -243,6 +244,9 @@ const EN_TO_AM = {
   'Order from Woreda': 'ከወረዳ ይዘዙ',
   'Kebele Distributers': 'የቀበሌ አከፋፋዮች',
   'Assigned Gots (Option B)': 'የተመደቡ ጎጦች',
+  'Assigned To': 'የተመደበበት ጎጥ',
+  'Target Got': 'የታለመ ጎጥ',
+  'All Gots in Kebele': 'በቀበሌው ያሉ ሁሉም ጎጦች',
   'All Gots': 'ሁሉም ጎጦች',
   'Assign Gots': 'ጎጦች መድብ',
   'Save Got Assignment': 'የጎጥ ምደባ አስቀምጥ',
@@ -375,7 +379,8 @@ const EN_TO_AM = {
 
 // Regex patterns for dynamic labels like "Delete All (3)" or "Woredas (2)"
 const DYNAMIC_PATTERNS = [
-  [/^Delete All \((\d+)\)$/, 'ሁሉንም ሰርዝ ($1)'],
+  [/^Delete All \((\d+)\)$/, 'ሁሉንም አስወግድ ($1)'],
+  [/^Remove All \((\d+)\)$/, 'ሁሉንም አስወግድ ($1)'],
   [/^Verify Selected \((\d+)\)$/, 'የተመረጡትን አረጋግጥ ($1)'],
   [/^Print (.+)$/, '$1 አትም'],
   [/^Zone Office \((\d+)\)$/, 'የዞን ቢሮ ($1)'],

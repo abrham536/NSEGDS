@@ -475,8 +475,6 @@ const resetPassword = async (req, res) => {
     user.passwordHash = await User.hashPassword(newPassword);
     const forceReset = req.body.mustChangePassword === true;
     user.mustChangePassword = forceReset;
-    user.failedLogins = 0;
-    user.lockedUntil = null;
     await user.save();
 
     await logAudit(req, 'USER_PASSWORD_RESET', 'User', user._id, {
@@ -493,7 +491,7 @@ const resetPassword = async (req, res) => {
 
 const updateUserStatus = async (req, res) => {
   try {
-    const { status, unlock } = req.body;
+    const { status } = req.body;
     const user = await User.findById(req.params.id);
 
     if (!user) {
@@ -515,17 +513,11 @@ const updateUserStatus = async (req, res) => {
       user.status = status;
     }
 
-    if (unlock) {
-      user.failedLogins = 0;
-      user.lockedUntil = null;
-    }
-
     await user.save();
 
     await logAudit(req, 'USER_STATUS_CHANGE', 'User', user._id, {
       username: user.username,
-      status: user.status,
-      unlocked: !!unlock
+      status: user.status
     });
 
     const userObj = user.toObject();

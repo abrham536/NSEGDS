@@ -60,9 +60,9 @@ export const ResetPasswordModal = ({ user, onClose, onSuccess }) => {
         <form onSubmit={handleSubmit}>
           <p style={{ fontSize: '0.84rem', color: 'var(--text-muted)', marginBottom: '0.85rem' }}>
             {isAm ? (
-              <>ለ <strong>{user.fullName}</strong> (<code>{user.role}</code>) አዲስ ጊዜያዊ የይለፍ ቃል ይስጡ። የመለያ መቆለፍ ካለም ይነሳል።</>
+              <>ለ <strong>{user.fullName}</strong> (<code>{user.role}</code>) አዲስ ጊዜያዊ የይለፍ ቃል ይስጡ።</>
             ) : (
-              <>Assign a new temporary password for <strong>{user.fullName}</strong> (<code>{user.role}</code>). Any account lockout will also be cleared.</>
+              <>Assign a new temporary password for <strong>{user.fullName}</strong> (<code>{user.role}</code>).</>
             )}
           </p>
           <div className="form-group">

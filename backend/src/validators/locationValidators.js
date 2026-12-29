@@ -96,10 +96,18 @@ const createDistributorWithStorekeeperSchema = {
   })
 };
 
+const updateKebeleGotsSchema = {
+  params: idParamSchema,
+  body: z.object({
+    gots: z.array(z.string().trim().min(1, 'Got name cannot be empty').max(100)).max(50)
+  })
+};
+
 module.exports = {
   getLocationByIdSchema: { params: idParamSchema },
   createLocationSchema,
   updateLocationSchema,
+  updateKebeleGotsSchema,
   createZoneWithOfficerSchema,
   createWoredaWithOfficerSchema,
   createKebeleWithOfficerSchema,

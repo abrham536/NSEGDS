@@ -156,7 +156,7 @@ describe('Step 3 Security & Access-Control Guards', () => {
       expect(res.json).toHaveBeenCalledWith(
         expect.objectContaining({
           success: false,
-          message: expect.stringMatching(/outside your office jurisdiction/i)
+          message: expect.stringMatching(/outside your Woreda/i)
         })
       );
     });

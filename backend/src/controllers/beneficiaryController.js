@@ -1,6 +1,7 @@
 const Beneficiary = require('../models/Beneficiary');
 const Location = require('../models/Location');
 const Counter = require('../models/Counter');
+const Distribution = require('../models/Distribution');
 const { successResponse, errorResponse } = require('../utils/response');
 const { getAccessibleLocationIds, canAccessLocation } = require('../utils/locationScope');
 const { logAudit } = require('../middleware/audit');
@@ -1663,6 +1664,109 @@ const bulkImportBeneficiaries = async (req, res) => {
   }
 };
 
+const removeBeneficiary = async (req, res) => {
+  try {
+    const beneficiary = await Beneficiary.findById(req.params.id);
+    if (!beneficiary) {
+      return errorResponse(res, 'Household not found', 404);
+    }
+
+    const canAccess = await canAccessLocation(req.user, beneficiary.kebeleId);
+    if (!canAccess) {
+      return errorResponse(res, 'Access denied: household is outside your Kebele jurisdiction', 403);
+    }
+
+    const hasDistributions = await Distribution.exists({ beneficiaryId: beneficiary._id });
+    if (hasDistributions) {
+      return errorResponse(
+        res,
+        `Cannot remove household '${beneficiary.headName}' because it already has distribution receipts. Suspend it instead.`,
+        400
+      );
+    }
+
+    await Beneficiary.findByIdAndDelete(beneficiary._id);
+    await resolveNotificationsForRef({ refType: 'Beneficiary', refId: beneficiary._id });
+
+    const size = Math.max(1, Number(beneficiary.familySize) || 1);
+    await Location.findByIdAndUpdate(beneficiary.kebeleId, {
+      $inc: { householdCount: -1, population: -size }
+    });
+    if (beneficiary.woredaId) {
+      await Location.findByIdAndUpdate(beneficiary.woredaId, {
+        $inc: { householdCount: -1, population: -size }
+      });
+    }
+
+    await logAudit(req, 'BENEFICIARY_REMOVE', 'Beneficiary', beneficiary._id, {
+      headName: beneficiary.headName,
+      rationCardId: beneficiary.rationCardId,
+      removedBy: req.user.username
+    });
+
+    return successResponse(
+      res,
+      { _id: beneficiary._id },
+      `Household '${beneficiary.headName}' removed successfully`
+    );
+  } catch (err) {
+    return errorResponse(res, err.message || 'Failed to remove household', 500);
+  }
+};
+
+const removeAllBeneficiaries = async (req, res) => {
+  try {
+    const kebeleId = req.user?.locationId ? (req.user.locationId._id || req.user.locationId) : null;
+    if (!kebeleId) {
+      return errorResponse(res, 'Kebele office is required', 400);
+    }
+
+    const candidates = await Beneficiary.find({ kebeleId }).lean();
+    if (candidates.length === 0) {
+      return successResponse(res, { removedCount: 0, skippedCount: 0 }, 'No households found in your Kebele to remove.');
+    }
+
+    const candidateIds = candidates.map(c => c._id);
+    const distRows = await Distribution.distinct('beneficiaryId', { beneficiaryId: { $in: candidateIds } });
+    const protectedSet = new Set(distRows.map(id => id.toString()));
+
+    const removable = candidates.filter(c => !protectedSet.has(c._id.toString()));
+    const skippedCount = candidates.length - removable.length;
+
+    if (removable.length > 0) {
+      const removeIds = removable.map(c => c._id);
+      const totalPop = removable.reduce((sum, c) => sum + Math.max(1, Number(c.familySize) || 1), 0);
+
+      await Beneficiary.deleteMany({ _id: { $in: removeIds } });
+
+      await Location.findByIdAndUpdate(kebeleId, {
+        $inc: { householdCount: -removable.length, population: -totalPop }
+      });
+      const woredaId = removable[0]?.woredaId;
+      if (woredaId) {
+        await Location.findByIdAndUpdate(woredaId, {
+          $inc: { householdCount: -removable.length, population: -totalPop }
+        });
+      }
+
+      await logAudit(req, 'BENEFICIARY_REMOVE_ALL', 'Beneficiary', kebeleId, {
+        removedCount: removable.length,
+        skippedCount,
+        removedBy: req.user.username
+      });
+    }
+
+    const msg =
+      skippedCount > 0
+        ? `Removed ${removable.length} household(s). Skipped ${skippedCount} household(s) that already have distribution receipts.`
+        : `Removed ${removable.length} household(s) from your Kebele.`;
+
+    return successResponse(res, { removedCount: removable.length, skippedCount }, msg);
+  } catch (err) {
+    return errorResponse(res, err.message || 'Failed to remove households', 500);
+  }
+};
+
 module.exports = {
   getBeneficiaries,
   getBeneficiaryById,
@@ -1670,6 +1774,8 @@ module.exports = {
   registerBeneficiary,
   resubmitBeneficiary,
   bulkImportBeneficiaries,
+  removeBeneficiary,
+  removeAllBeneficiaries,
   updateFamilyMembers,
   removeFamilyMember,
   reassignHead,

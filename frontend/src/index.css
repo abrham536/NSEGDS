@@ -652,13 +652,18 @@ tr:hover td {
 }
 
 .modal-header {
+  position: sticky;
+  top: -1.5rem;
+  z-index: 5;
+  background: inherit;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 0.75rem;
-  margin-bottom: 1rem;
-  padding-bottom: 0.75rem;
+  margin: -1.5rem -1.5rem 1rem -1.5rem;
+  padding: 1.25rem 1.5rem 0.75rem 1.5rem;
   border-bottom: 1px solid var(--border);
+  border-radius: 10px 10px 0 0;
 }
 
 .modal-header h3 {
@@ -1220,5 +1225,11 @@ tr:hover td {
   .modal {
     width: 100%;
     padding: 1rem;
+  }
+
+  .modal-header {
+    top: -1rem;
+    margin: -1rem -1rem 0.85rem -1rem;
+    padding: 0.9rem 1rem 0.65rem 1rem;
   }
 }

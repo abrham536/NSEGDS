@@ -611,12 +611,66 @@ const createKebeleWithOfficer = async (req, res) => {
   }
 };
 
+const updateKebeleGots = async (req, res) => {
+  try {
+    const location = await Location.findById(req.params.id);
+    if (!location) {
+      return errorResponse(res, 'Kebele location not found', 404);
+    }
+    if (location.type !== 'kebele') {
+      return errorResponse(res, 'Gots can only be configured on a Kebele office', 400);
+    }
+
+    const callerRole = normalizeRole(req.user?.role);
+    const callerLocId = req.user?.locationId ? (req.user.locationId._id || req.user.locationId).toString() : '';
+
+    if (callerRole === 'kebele_officer') {
+      if (!callerLocId || location._id.toString() !== callerLocId) {
+        return errorResponse(res, 'Kebele Officer can only manage Gots in their own Kebele', 403);
+      }
+    } else if (callerRole === 'woreda_officer') {
+      const allowed = await canAccessLocation(req.user, location._id);
+      if (!allowed) {
+        return errorResponse(res, 'Target Kebele is outside your Woreda jurisdiction', 403);
+      }
+    } else {
+      return errorResponse(res, 'Unauthorized to update Kebele Gots', 403);
+    }
+
+    const seen = new Set();
+    const cleanedGots = [];
+    for (const raw of req.body.gots || []) {
+      const val = String(raw || '').trim();
+      if (!val) continue;
+      const key = val.toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        cleanedGots.push(val);
+      }
+    }
+
+    location.gots = cleanedGots;
+    await location.save();
+
+    await logAudit(req, 'LOCATION_GOTS_UPDATE', 'Location', location._id, {
+      kebeleName: location.name,
+      gotsCount: cleanedGots.length,
+      gots: cleanedGots
+    });
+
+    return successResponse(res, location, 'Kebele Gots updated successfully');
+  } catch (err) {
+    return errorResponse(res, err.message || 'Failed to update Kebele Gots', 500);
+  }
+};
+
 module.exports = {
   getLocations,
   getLocationHierarchy,
   getLocationById,
   createLocation,
   updateLocation,
+  updateKebeleGots,
   getNextLocationCode,
   createZoneWithOfficer,
   createWoredaWithOfficer,

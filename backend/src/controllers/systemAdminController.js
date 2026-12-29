@@ -19,7 +19,6 @@ const getSecurityOverview = async (req, res) => {
   try {
     const totalUsers = await User.countDocuments();
     const activeUsers = await User.countDocuments({ status: 'active' });
-    const lockedUsers = await User.countDocuments({ lockedUntil: { $gt: new Date() } });
     const pendingPasswordChange = await User.countDocuments({ mustChangePassword: true });
     
     // Role distribution
@@ -33,7 +32,7 @@ const getSecurityOverview = async (req, res) => {
 
     // Recent critical audit logs
     const recentSecurityLogs = await AuditLog.find({
-      action: { $in: ['AUTH_LOGIN_FAILED', 'USER_LOCKOUT', 'USER_PASSWORD_RESET', 'SYSTEM_DATABASE_BACKUP', 'USER_CREATE'] }
+      action: { $in: ['AUTH_LOGIN_FAILED', 'USER_PASSWORD_RESET', 'SYSTEM_DATABASE_BACKUP', 'USER_CREATE'] }
     })
       .sort({ createdAt: -1 })
       .limit(10);
@@ -41,7 +40,6 @@ const getSecurityOverview = async (req, res) => {
     return successResponse(res, {
       totalUsers,
       activeUsers,
-      lockedUsers,
       pendingPasswordChange,
       roleStats,
       lastBackup,

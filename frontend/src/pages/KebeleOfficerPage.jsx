@@ -16,7 +16,8 @@ import {
   FileText,
   X,
   Trash2,
-  Key
+  Key,
+  Pencil
 } from 'lucide-react';
 import { CollectionLetterModal } from '../components/CollectionLetterModal';
 import { ResetPasswordModal } from '../components/ResetPasswordModal';
@@ -48,6 +49,8 @@ export const KebeleOfficerPage = () => {
     'Got 03 (ወይራ ሰፈር)',
     'Got 04 (ብርሃን ሰፈር)'
   ]);
+  const [newGotName, setNewGotName] = useState('');
+  const [savingGots, setSavingGots] = useState(false);
   const [gotEditModal, setGotEditModal] = useState({ open: false, user: null, assignedGots: [], error: '' });
   const [reversalModal, setReversalModal] = useState({ open: false, dist: null, decision: 'approve', note: '', error: '' });
 
@@ -74,7 +77,7 @@ export const KebeleOfficerPage = () => {
       }
       if (locRes.data.success) {
         const myLoc = (locRes.data.data || []).find(l => l._id === kebeleId) || (locRes.data.data || [])[0];
-        if (myLoc?.gots && myLoc.gots.length > 0) setKebeleGots(myLoc.gots);
+        if (myLoc && Array.isArray(myLoc.gots)) setKebeleGots(myLoc.gots);
       }
       if (allocRes.data.success) {
         setAllocationsData(allocRes.data.data || { incoming: [] });
@@ -236,6 +239,74 @@ export const KebeleOfficerPage = () => {
     }
   };
 
+  const handleAddKebeleGot = async (e) => {
+    e.preventDefault();
+    const trimmed = newGotName.trim();
+    if (!trimmed) return;
+    if (kebeleGots.some(g => g.toLowerCase() === trimmed.toLowerCase())) {
+      setErrorMsg(`Got '${trimmed}' already exists in this Kebele.`);
+      return;
+    }
+    if (!kebeleId) {
+      setErrorMsg('Kebele office ID not found.');
+      return;
+    }
+    const updated = [...kebeleGots, trimmed];
+    try {
+      setSavingGots(true);
+      setMsg('');
+      setErrorMsg('');
+      const res = await api.patch(`/locations/${kebeleId}/gots`, { gots: updated });
+      if (res.data.success) {
+        setKebeleGots(res.data.data?.gots || updated);
+        setNewGotName('');
+        setMsg(`Got '${trimmed}' added to your Kebele. Households can now select it during registration.`);
+      }
+    } catch (err) {
+      setErrorMsg(extractApiErrorMessage(err, 'Failed to add Got'));
+    } finally {
+      setSavingGots(false);
+    }
+  };
+
+  const handleRemoveKebeleGot = async (gotToRemove) => {
+    if (!window.confirm(`Remove '${gotToRemove}' from this Kebele?`)) return;
+    const updated = kebeleGots.filter(g => g !== gotToRemove);
+    try {
+      setSavingGots(true);
+      setMsg('');
+      setErrorMsg('');
+      const res = await api.patch(`/locations/${kebeleId}/gots`, { gots: updated });
+      if (res.data.success) {
+        setKebeleGots(res.data.data?.gots ?? updated);
+        setMsg(`Got '${gotToRemove}' removed.`);
+      }
+    } catch (err) {
+      setErrorMsg(extractApiErrorMessage(err, 'Failed to remove Got'));
+    } finally {
+      setSavingGots(false);
+    }
+  };
+
+  const handleDeleteAllGots = async () => {
+    if (kebeleGots.length === 0) return;
+    if (!window.confirm(`Delete ALL ${kebeleGots.length} Got(s) from this Kebele?`)) return;
+    try {
+      setSavingGots(true);
+      setMsg('');
+      setErrorMsg('');
+      const res = await api.patch(`/locations/${kebeleId}/gots`, { gots: [] });
+      if (res.data.success) {
+        setKebeleGots([]);
+        setMsg('All Gots deleted from this Kebele.');
+      }
+    } catch (err) {
+      setErrorMsg(extractApiErrorMessage(err, 'Failed to delete all Gots'));
+    } finally {
+      setSavingGots(false);
+    }
+  };
+
   const kebeleDistributers = kebeleUsers.filter(
     u => ['distributer', 'STOREKEEPER', 'store_manager'].includes(u.role) && u.status === 'active'
   );
@@ -351,6 +422,9 @@ export const KebeleOfficerPage = () => {
         <button className={`tab-btn ${activeTab === 'staff' ? 'active' : ''}`} onClick={() => setActiveTab('staff')}>
           <UserPlus size={15} /> {isAm ? 'የቀበሌ አከፋፋዮች' : 'Kebele Distributers'}
         </button>
+        <button className={`tab-btn ${activeTab === 'gots' ? 'active' : ''}`} onClick={() => setActiveTab('gots')}>
+          {isAm ? `የቀበሌ ጎጦች (${kebeleGots.length})` : `Kebele Gots (${kebeleGots.length})`}
+        </button>
       </div>
 
       {loading ? (
@@ -463,6 +537,78 @@ export const KebeleOfficerPage = () => {
             </tbody>
           </table>
         </div>
+      ) : activeTab === 'gots' ? (
+        <div className="card">
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem', flexWrap: 'wrap', gap: '0.5rem' }}>
+            <div>
+              <h3>{isAm ? 'የቀበሌ ጎጦች / ሰፈሮች' : 'Kebele Gots / Sub-Villages'}</h3>
+              <p style={{ fontSize: '0.83rem', color: 'var(--text-muted)', margin: 0 }}>
+                {isAm
+                  ? 'በዚህ ቀበሌ ውስጥ የሚገኙ ጎጦችን ይጨምሩ። አባወራዎች በምዝገባ ወቅት የራሳቸውን ጎጥ ይመርጣሉ።'
+                  : 'Manage the Gots in this Kebele. Households can choose their Got during registration.'}
+              </p>
+            </div>
+            <button
+              type="button"
+              className="btn btn-danger btn-sm"
+              disabled={savingGots || kebeleGots.length === 0}
+              onClick={handleDeleteAllGots}
+            >
+              <Trash2 size={15} /> {isAm ? `ሁሉንም አስወግድ (${kebeleGots.length})` : `Remove All (${kebeleGots.length})`}
+            </button>
+          </div>
+
+          <form onSubmit={handleAddKebeleGot} style={{ display: 'flex', gap: '0.5rem', marginBottom: '1rem', flexWrap: 'wrap' }}>
+            <input
+              type="text"
+              className="form-control"
+              style={{ flex: 1, minWidth: '220px' }}
+              placeholder={isAm ? 'አዲስ የጎጥ ስም ያስገቡ (ለምሳሌ Got 05 (አዲስ ሰፈር))' : 'Enter new Got name (e.g. Got 05 (አዲስ ሰፈር))'}
+              value={newGotName}
+              onChange={(e) => setNewGotName(e.target.value)}
+              required
+            />
+            <button type="submit" className="btn btn-primary btn-sm" disabled={savingGots || !newGotName.trim()}>
+              {savingGots ? (isAm ? 'በማስቀመጥ ላይ...' : 'Saving...') : (isAm ? '+ ጎጥ ጨምር' : '+ Add Got')}
+            </button>
+          </form>
+
+          <table>
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>{isAm ? 'የጎጥ ስም' : 'Got Name'}</th>
+                <th>{isAm ? 'ተግባር' : 'Action'}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {kebeleGots.length === 0 ? (
+                <tr>
+                  <td colSpan="3" style={{ textAlign: 'center', color: 'var(--text-muted)' }}>
+                    {isAm ? 'ምንም ጎጥ አልተጨመረም።' : 'No Gots added yet.'}
+                  </td>
+                </tr>
+              ) : (
+                kebeleGots.map((g, idx) => (
+                  <tr key={g}>
+                    <td>{idx + 1}</td>
+                    <td><strong>{g}</strong></td>
+                    <td>
+                      <button
+                        type="button"
+                        className="btn btn-danger btn-sm"
+                        disabled={savingGots}
+                        onClick={() => handleRemoveKebeleGot(g)}
+                      >
+                        <Trash2 size={13} /> {isAm ? 'አስወግድ' : 'Remove'}
+                      </button>
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
       ) : (
         <div className="card">
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem', flexWrap: 'wrap', gap: '0.5rem' }}>
@@ -474,10 +620,10 @@ export const KebeleOfficerPage = () => {
                   <button
                     className="btn btn-danger btn-sm"
                     disabled={myAddedDistCount === 0}
-                    title={myAddedDistCount > 0 ? 'Delete all Kebele Distributers you added' : 'No accounts added by you'}
+                    title={myAddedDistCount > 0 ? 'Remove all Kebele Distributers you added' : 'No accounts added by you'}
                     onClick={() => handleDeleteAllAdded(myAddedDistCount)}
                   >
-                    <Trash2 size={15} /> Delete All ({myAddedDistCount})
+                    <Trash2 size={15} /> Remove All ({myAddedDistCount})
                   </button>
                 );
               })()}
@@ -488,7 +634,7 @@ export const KebeleOfficerPage = () => {
           </div>
           <table>
             <thead>
-              <tr><th>Full Name</th><th>Username</th><th>Role</th><th>Assigned Gots (Option B)</th><th>Status</th><th>Action</th></tr>
+              <tr><th>Full Name</th><th>Username</th><th>Role</th><th>Assigned To</th><th>Status</th><th>Action</th></tr>
             </thead>
             <tbody>
               {myAddedDistributers.length === 0 ? (
@@ -517,7 +663,7 @@ export const KebeleOfficerPage = () => {
                         className="btn btn-primary btn-sm"
                         onClick={() => setGotEditModal({ open: true, user: u, assignedGots: u.assignedGots || [], error: '' })}
                       >
-                        Assign Gots
+                        <Pencil size={13} /> Edit
                       </button>
                       <button
                         className="btn btn-secondary btn-sm"
@@ -534,10 +680,10 @@ export const KebeleOfficerPage = () => {
                           <button
                             className="btn btn-danger btn-sm"
                             disabled={!canDelete}
-                            title={canDelete ? 'Delete account you added' : 'Only the officer who added this account can delete it'}
+                            title={canDelete ? 'Remove account you added' : 'Only the officer who added this account can remove it'}
                             onClick={() => handleDeleteUser(u)}
                           >
-                            <Trash2 size={13} /> Delete
+                            <Trash2 size={13} /> Remove
                           </button>
                         );
                       })()}
@@ -616,6 +762,19 @@ export const KebeleOfficerPage = () => {
               </div>
             )}
             <form onSubmit={handleCreateKebeleDistributer}>
+              <div className="form-group">
+                <label>Target Got</label>
+                <select
+                  className="form-control"
+                  value={distForm.assignedGots[0] || ''}
+                  onChange={e => setDistForm({ ...distForm, assignedGots: e.target.value ? [e.target.value] : [] })}
+                >
+                  <option value="">All Gots in Kebele</option>
+                  {kebeleGots.map(g => (
+                    <option key={g} value={g}>{g}</option>
+                  ))}
+                </select>
+              </div>
               <div className="form-group"><label>Full Name</label><input className="form-control" required value={distForm.fullName} onChange={e => setDistForm({ ...distForm, fullName: e.target.value })} /></div>
               <div className="form-group"><label>Username</label><input className="form-control" required value={distForm.username} onChange={e => setDistForm({ ...distForm, username: e.target.value })} /></div>
               <div className="form-group"><label>Phone (Optional)</label><input className="form-control" value={distForm.phone} onChange={e => setDistForm({ ...distForm, phone: e.target.value })} placeholder="0911223344" /></div>
@@ -623,24 +782,6 @@ export const KebeleOfficerPage = () => {
                 <label>Password</label>
                 <input type="password" className="form-control" required value={distForm.password} onChange={e => setDistForm({ ...distForm, password: e.target.value })} />
                 <PasswordRequirements password={distForm.password} username={distForm.username} />
-              </div>
-              <div className="form-group">
-                <label>Assigned Gots (Option B — Strict Got Scope)</label>
-                <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)', marginBottom: '0.4rem' }}>
-                  Select specific Gots this distributer serves (leave all unchecked to allow all Gots in Kebele).
-                </div>
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.4rem' }}>
-                  {kebeleGots.map(g => (
-                    <label key={g} style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.82rem', fontWeight: 500 }}>
-                      <input
-                        type="checkbox"
-                        checked={distForm.assignedGots.includes(g)}
-                        onChange={() => toggleDistFormGot(g)}
-                      />
-                      {g}
-                    </label>
-                  ))}
-                </div>
               </div>
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '1rem' }}>
                 <button type="button" className="btn btn-secondary" onClick={() => { setModalError(''); setShowDistModal(false); }}>Cancel</button>

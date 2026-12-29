@@ -122,21 +122,30 @@ describe('Revised Business Logic & Defense Additions (Unit Tests)', () => {
       );
     });
 
-    test('blocks deactivating the last active Officer in an office', async () => {
+    test('allows Woreda Officer to deactivate a subordinate Kebele Officer in their Woreda', async () => {
       jest.spyOn(Location, 'findById').mockReturnValue({
         lean: jest.fn().mockResolvedValue({ _id: 'wor1', type: 'woreda' })
       });
       jest.spyOn(Location, 'find').mockReturnValue({
         lean: jest.fn().mockResolvedValue([{ _id: 'keb1' }])
       });
-      jest.spyOn(User, 'findById').mockResolvedValue({
+      const mockSave = jest.fn().mockResolvedValue(true);
+      const targetUser = {
         _id: 'ko1',
         username: 'kebele_officer',
         role: 'kebele_officer',
         locationId: 'keb1',
-        status: 'active'
-      });
-      jest.spyOn(User, 'countDocuments').mockResolvedValue(0);
+        status: 'active',
+        save: mockSave,
+        toObject: () => ({
+          _id: 'ko1',
+          username: 'kebele_officer',
+          role: 'kebele_officer',
+          locationId: 'keb1',
+          status: 'inactive'
+        })
+      };
+      jest.spyOn(User, 'findById').mockResolvedValue(targetUser);
 
       const res = createMockRes();
       await updateUserStatus(
@@ -148,11 +157,13 @@ describe('Revised Business Logic & Defense Additions (Unit Tests)', () => {
         res
       );
 
-      expect(res.status).toHaveBeenCalledWith(400);
+      expect(mockSave).toHaveBeenCalled();
+      expect(targetUser.status).toBe('inactive');
+      expect(res.status).toHaveBeenCalledWith(200);
       expect(res.json).toHaveBeenCalledWith(
         expect.objectContaining({
-          success: false,
-          message: expect.stringMatching(/last active Officer/i)
+          success: true,
+          message: expect.stringMatching(/updated successfully/i)
         })
       );
     });

@@ -82,14 +82,11 @@ const resetPasswordSchema = {
 
 const updateUserStatusSchema = {
   params: idParamSchema,
-  body: z
-    .object({
-      status: z.enum(['active', 'inactive']).optional(),
-      unlock: z.boolean().optional()
+  body: z.object({
+    status: z.enum(['active', 'inactive'], {
+      required_error: 'Status must be active or inactive'
     })
-    .refine(data => data.status !== undefined || data.unlock !== undefined, {
-      message: 'Either status or unlock flag must be provided'
-    })
+  })
 };
 
 module.exports = {

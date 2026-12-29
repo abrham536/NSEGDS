@@ -120,9 +120,13 @@ describe('Defense Features: Receipt Verification & Bulk Household CSV Import', (
       });
       Location.findByIdAndUpdate = jest.fn().mockResolvedValue({});
 
-      Beneficiary.findOne = jest.fn().mockReturnValue({
-        populate: jest.fn().mockResolvedValue(null)
-      });
+      const emptyFindOneChain = {
+        populate: jest.fn().mockResolvedValue(null),
+        select: jest.fn().mockReturnValue({
+          lean: jest.fn().mockResolvedValue(null)
+        })
+      };
+      Beneficiary.findOne = jest.fn().mockReturnValue(emptyFindOneChain);
       Beneficiary.find = jest.fn().mockReturnValue({
         populate: jest.fn().mockResolvedValue([])
       });

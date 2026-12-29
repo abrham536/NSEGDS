@@ -146,4 +146,18 @@ router.post(
   beneficiaryController.reinstateBeneficiary
 );
 
+// Remove registered households (Kebele Officer only)
+router.delete(
+  '/remove-all',
+  requireRoles('kebele_officer'),
+  beneficiaryController.removeAllBeneficiaries
+);
+
+router.delete(
+  '/:id',
+  requireRoles('kebele_officer'),
+  validate({ params: idParamSchema }),
+  beneficiaryController.removeBeneficiary
+);
+
 module.exports = router;

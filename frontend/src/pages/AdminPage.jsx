@@ -7,7 +7,6 @@ import {
   UserPlus,
   MapPin,
   Lock,
-  Unlock,
   Key,
   X,
   CheckCircle,
@@ -194,23 +193,23 @@ export const AdminPage = () => {
   };
 
   const handleDeleteUser = async (u) => {
-    if (!window.confirm(`Permanently delete account '${u.fullName}' (${u.username})?`)) return;
+    if (!window.confirm(`Permanently remove account '${u.fullName}' (${u.username})?`)) return;
     try {
       setMsg('');
       setErrorMsg('');
       const res = await api.delete(`/users/${u._id}`);
       if (res.data.success) {
-        setMsg(res.data.message || `Account '${u.username}' deleted successfully.`);
+        setMsg(res.data.message || `Account '${u.username}' removed successfully.`);
         fetchData();
       }
     } catch (err) {
-      setErrorMsg(extractApiErrorMessage(err, 'Failed to delete account'));
+      setErrorMsg(extractApiErrorMessage(err, 'Failed to remove account'));
     }
   };
 
   const handleDeleteAllAdded = async (count) => {
     if (count === 0) return;
-    if (!window.confirm(`Permanently delete ALL ${count} Zone Officer account(s) added by you?`)) return;
+    if (!window.confirm(`Permanently remove ALL ${count} Zone Officer account(s) added by you?`)) return;
     try {
       setMsg('');
       setErrorMsg('');
@@ -220,21 +219,7 @@ export const AdminPage = () => {
         fetchData();
       }
     } catch (err) {
-      setErrorMsg(extractApiErrorMessage(err, 'Failed to delete accounts'));
-    }
-  };
-
-  const handleUnlockUser = async (u) => {
-    try {
-      setMsg('');
-      setErrorMsg('');
-      const res = await api.patch(`/users/${u._id}/status`, { unlock: true });
-      if (res.data.success) {
-        setMsg(`Account '${u.username}' unlocked.`);
-        fetchData();
-      }
-    } catch (err) {
-      setErrorMsg(extractApiErrorMessage(err, 'Failed to unlock account'));
+      setErrorMsg(extractApiErrorMessage(err, 'Failed to remove accounts'));
     }
   };
 
@@ -385,18 +370,18 @@ export const AdminPage = () => {
               <h3 style={{ fontSize: '1.05rem', fontWeight: 700 }}>{isAm ? 'የዞን ኃላፊ መለያዎች' : 'Zone Officer Accounts'}</h3>
               <p style={{ fontSize: '0.82rem', color: 'var(--text-muted)' }}>
                 {isAm
-                  ? 'የተቆለፉ የዞን ኃላፊ መለያዎችን ይመልሱ፣ የይለፍ ቃል ዳግም ያስጀምሩ፣ ያቦዝኑ ወይም ያስወግዱ።'
-                  : 'Recover locked Zone Officer accounts, reset passwords, deactivate, or remove Zone Officers you added.'}
+                  ? 'የዞን ኃላፊ መለያዎችን የይለፍ ቃል ዳግም ያስጀምሩ፣ ያቦዝኑ ወይም ያስወግዱ።'
+                  : 'Reset passwords, deactivate, or remove Zone Officers you added.'}
               </p>
             </div>
             <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
               <button
                 className="btn btn-danger btn-sm"
                 disabled={myAddedZoneOfficersCount === 0}
-                title={myAddedZoneOfficersCount > 0 ? (isAm ? 'እርስዎ የጨመሯቸውን ሁሉንም የዞን ኃላፊዎች ሰርዝ' : 'Delete all Zone Officers you added') : (isAm ? 'እርስዎ የጨመሩት መለያ የለም' : 'No accounts added by you')}
+                title={myAddedZoneOfficersCount > 0 ? (isAm ? 'እርስዎ የጨመሯቸውን ሁሉንም የዞን ኃላፊዎች አስወግድ' : 'Remove all Zone Officers you added') : (isAm ? 'እርስዎ የጨመሩት መለያ የለም' : 'No accounts added by you')}
                 onClick={() => handleDeleteAllAdded(myAddedZoneOfficersCount)}
               >
-                <Trash2 size={15} /> {isAm ? `ሁሉንም ሰርዝ (${myAddedZoneOfficersCount})` : `Delete All (${myAddedZoneOfficersCount})`}
+                <Trash2 size={15} /> {isAm ? `ሁሉንም አስወግድ (${myAddedZoneOfficersCount})` : `Remove All (${myAddedZoneOfficersCount})`}
               </button>
               <button className="btn btn-primary btn-sm" onClick={() => { setModalError(''); setShowUserModal(true); }}>
                 <UserPlus size={15} /> {isAm ? 'የዞን ኃላፊ ጨምር' : 'Add Zone Officer'}
@@ -411,13 +396,11 @@ export const AdminPage = () => {
                 <th>{isAm ? 'የተጠቃሚ ስም' : 'Username'}</th>
                 <th>{isAm ? 'የዞን ቢሮ' : 'Zone Office'}</th>
                 <th>{isAm ? 'ሁኔታ' : 'Status'}</th>
-                <th>{isAm ? 'መቆለፍ' : 'Lockout'}</th>
                 <th>{isAm ? 'ተግባራት' : 'Actions'}</th>
               </tr>
             </thead>
             <tbody>
               {zoneOfficers.map(u => {
-                const isLocked = u.lockedUntil && new Date(u.lockedUntil) > new Date();
                 return (
                   <tr key={u._id}>
                     <td><strong>{u.fullName}</strong></td>
@@ -429,19 +412,7 @@ export const AdminPage = () => {
                       </span>
                     </td>
                     <td>
-                      {isLocked ? (
-                        <span className="badge badge-danger">{isAm ? 'ተቆልፏል' : 'Locked'}</span>
-                      ) : (
-                        <span style={{ color: 'var(--text-muted)', fontSize: '0.8rem' }}>{isAm ? 'ጥሩ' : 'OK'}</span>
-                      )}
-                    </td>
-                    <td>
                       <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
-                        {isLocked && (
-                          <button className="btn btn-secondary btn-sm" onClick={() => handleUnlockUser(u)}>
-                            <Unlock size={13} /> {isAm ? 'ክፈት' : 'Unlock'}
-                          </button>
-                        )}
                         <button
                           className="btn btn-secondary btn-sm"
                           onClick={() => {
@@ -462,10 +433,10 @@ export const AdminPage = () => {
                             <button
                               className="btn btn-danger btn-sm"
                               disabled={!canDelete}
-                              title={canDelete ? (isAm ? 'እርስዎ የጨመሩትን መለያ ሰርዝ' : 'Delete account you added') : (isAm ? 'መለያውን የፈጠረው ኃላፊ ብቻ መሰረዝ ይችላል' : 'Only the officer who added this account can delete it')}
+                              title={canDelete ? (isAm ? 'እርስዎ የጨመሩትን መለያ አስወግድ' : 'Remove account you added') : (isAm ? 'መለያውን የፈጠረው ኃላፊ ብቻ ማስወገድ ይችላል' : 'Only the officer who added this account can remove it')}
                               onClick={() => handleDeleteUser(u)}
                             >
-                              <Trash2 size={13} /> {isAm ? 'ሰርዝ' : 'Delete'}
+                              <Trash2 size={13} /> {isAm ? 'አስወግድ' : 'Remove'}
                             </button>
                           );
                         })()}
@@ -612,7 +583,7 @@ export const AdminPage = () => {
               </div>
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '1rem' }}>
                 <button type="button" className="btn btn-secondary" onClick={() => setShowResetModal(false)}>{isAm ? 'ሰርዝ' : 'Cancel'}</button>
-                <button type="submit" className="btn btn-primary">{isAm ? 'ዳግም አስጀምር እና ክፈት' : 'Reset & Unlock'}</button>
+                <button type="submit" className="btn btn-primary">{isAm ? 'የይለፍ ቃል ቀይር' : 'Reset Password'}</button>
               </div>
             </form>
           </div>

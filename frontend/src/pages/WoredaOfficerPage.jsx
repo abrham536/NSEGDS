@@ -844,10 +844,10 @@ export const WoredaOfficerPage = () => {
                   <button
                     className="btn btn-danger btn-sm"
                     disabled={myAddedCount === 0}
-                    title={myAddedCount > 0 ? 'Delete all accounts you added' : 'No accounts added by you'}
+                    title={myAddedCount > 0 ? 'Remove all accounts you added' : 'No accounts added by you'}
                     onClick={() => handleDeleteAllAdded(myAddedCount)}
                   >
-                    <Trash2 size={15} /> Delete All ({myAddedCount})
+                    <Trash2 size={15} /> Remove All ({myAddedCount})
                   </button>
                 );
               })()}
@@ -934,10 +934,10 @@ export const WoredaOfficerPage = () => {
                           <button
                             className="btn btn-danger btn-sm"
                             disabled={!canDelete}
-                            title={canDelete ? 'Delete account you added' : 'Only the officer who added this account can delete it'}
+                            title={canDelete ? 'Remove account you added' : 'Only the officer who added this account can remove it'}
                             onClick={() => handleDeleteUser(u)}
                           >
-                            <Trash2 size={13} /> Delete
+                            <Trash2 size={13} /> Remove
                           </button>
                         );
                       })()}

@@ -67,14 +67,6 @@ const userSchema = new mongoose.Schema(
       enum: ['active', 'inactive'],
       default: 'active'
     },
-    failedLogins: {
-      type: Number,
-      default: 0
-    },
-    lockedUntil: {
-      type: Date,
-      default: null
-    },
     mustChangePassword: {
       type: Boolean,
       default: false
