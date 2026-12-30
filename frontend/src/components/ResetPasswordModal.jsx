@@ -5,6 +5,7 @@ import { useAuth } from '../context/AuthContext';
 import { validatePassword } from '../utils/passwordValidator';
 import { extractApiErrorMessage } from '../utils/formValidators';
 import { PasswordRequirements } from './PasswordRequirements';
+import { PasswordInput } from './PasswordInput';
 
 export const ResetPasswordModal = ({ user, onClose, onSuccess }) => {
   const { currentLanguage } = useAuth();
@@ -67,9 +68,7 @@ export const ResetPasswordModal = ({ user, onClose, onSuccess }) => {
           </p>
           <div className="form-group">
             <label>{isAm ? 'አዲስ የይለፍ ቃል' : 'New Password'}</label>
-            <input
-              type="password"
-              className="form-control"
+            <PasswordInput
               required
               value={newPassword}
               onChange={(e) => setNewPassword(e.target.value)}

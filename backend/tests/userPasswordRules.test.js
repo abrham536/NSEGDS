@@ -102,6 +102,9 @@ describe('Server-side password rules on user creation and reset', () => {
 
     test('accepts strong compliant password and creates user', async () => {
       Location.findById = jest.fn().mockReturnValue({
+        select: jest.fn().mockReturnValue({
+          lean: jest.fn().mockResolvedValue({ _id: 'kebele1', type: 'kebele', parentId: 'woreda1' })
+        }),
         lean: jest.fn().mockResolvedValue({ _id: 'kebele1', type: 'kebele', parentId: 'woreda1' })
       });
       User.findOne = jest.fn().mockResolvedValue(null);

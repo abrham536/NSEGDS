@@ -2,14 +2,18 @@ import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import api from '../api/client';
+import { StoreSummaryTable } from '../components/StoreSummaryTable';
 import {
   Store,
   Package,
-  ArrowRightLeft,
+  ArrowDownCircle,
+  ArrowUpCircle,
+  CheckCircle2,
   ClipboardCheck,
+  PlusCircle,
   Send,
-  FileText,
-  Users
+  History,
+  FileText
 } from 'lucide-react';
 import { CollectionLetterModal } from '../components/CollectionLetterModal';
 
@@ -20,11 +24,13 @@ export const StorekeeperPage = () => {
   const officeName = user?.location?.name || user?.locationId?.name || 'Your Office Store';
   const officeId = user?.location?._id || user?.locationId?._id || user?.locationId || '';
 
-  const [batches, setBatches] = useState([]);
+  const [summary, setSummary] = useState({
+    totals: { received: 0, givenOut: 0, availableNow: 0 },
+    items: [],
+    recentMovements: []
+  });
   const [orders, setOrders] = useState([]);
-  const [counts, setCounts] = useState([]);
-  const [allocationsData, setAllocationsData] = useState({ incoming: [], outgoing: [], outgoingSummaryByGoods: [] });
-  const [directory, setDirectory] = useState({ childType: '', offices: [] });
+  const [allocationsData, setAllocationsData] = useState({ incoming: [] });
   const [selectedLetter, setSelectedLetter] = useState(null);
   const [loading, setLoading] = useState(true);
 
@@ -32,18 +38,22 @@ export const StorekeeperPage = () => {
     const load = async (silent = false) => {
       try {
         if (!silent) setLoading(true);
-        const [invRes, ordRes, cntRes, allocRes, dirRes] = await Promise.all([
-          api.get(`/inventory${officeId ? `?locationId=${officeId}` : ''}`),
+        const [sumRes, ordRes, allocRes] = await Promise.all([
+          api.get('/inventory/store-summary'),
           api.get('/supply-orders'),
-          api.get(`/inventory/stock-counts${officeId ? `?locationId=${officeId}` : ''}`),
-          api.get('/allocations').catch(() => ({ data: { success: false } })),
-          api.get('/users/receiving-directory').catch(() => ({ data: { success: false } }))
+          api.get('/allocations').catch(() => ({ data: { success: false } }))
         ]);
-        if (invRes.data.success) setBatches(invRes.data.data || []);
+        if (sumRes.data.success) {
+          setSummary(
+            sumRes.data.data || {
+              totals: { received: 0, givenOut: 0, availableNow: 0 },
+              items: [],
+              recentMovements: []
+            }
+          );
+        }
         if (ordRes.data.success) setOrders(ordRes.data.data || []);
-        if (cntRes.data.success) setCounts(cntRes.data.data || []);
-        if (allocRes.data.success) setAllocationsData(allocRes.data.data || { incoming: [], outgoing: [], outgoingSummaryByGoods: [] });
-        if (dirRes.data.success) setDirectory(dirRes.data.data || { childType: '', offices: [] });
+        if (allocRes.data.success) setAllocationsData(allocRes.data.data || { incoming: [] });
       } finally {
         if (!silent) setLoading(false);
       }
@@ -54,318 +64,342 @@ export const StorekeeperPage = () => {
   }, [officeId]);
 
   const toDispatch = orders.filter(
-    o => (o.toLocationId?._id || o.toLocationId)?.toString() === officeId?.toString() && o.status === 'approved'
+    (o) => (o.toLocationId?._id || o.toLocationId)?.toString() === officeId?.toString() && o.status === 'approved'
   );
   const toReceive = orders.filter(
-    o => (o.fromLocationId?._id || o.fromLocationId)?.toString() === officeId?.toString() && o.status === 'dispatched'
+    (o) => (o.fromLocationId?._id || o.fromLocationId)?.toString() === officeId?.toString() && o.status === 'dispatched'
   );
+
+  const totals = summary.totals || { received: 0, givenOut: 0, availableNow: 0 };
+  const items = summary.items || [];
+  const recentMovements = summary.recentMovements || [];
+
+  const formatMovementSentence = (m) => {
+    const qty = Math.abs(Number(m.quantityChange || 0)).toLocaleString();
+    const unit = m.goodsId?.unit || '';
+    const itemName = isAm ? m.goodsId?.nameAm || m.goodsId?.name || 'እቃ' : m.goodsId?.name || 'Item';
+    const batch = m.batchNumber ? ` (${isAm ? 'ባች' : 'Batch'} ${m.batchNumber})` : '';
+
+    switch (m.type) {
+      case 'receipt':
+        return isAm
+          ? `ከአቅራቢ ${qty} ${unit} ${itemName} ተቀብሏል${batch}`
+          : `Received ${qty} ${unit} ${itemName} from supplier${batch}`;
+      case 'transfer_in':
+        return isAm
+          ? `${qty} ${unit} ${itemName} ወደ መጋዘን መድረሱ ተረጋግጧል${batch}`
+          : `Confirmed arrival of ${qty} ${unit} ${itemName}${batch}`;
+      case 'transfer_out':
+        return isAm
+          ? `${qty} ${unit} ${itemName} ለቀጣይ ቢሮ ተልኳል${batch}`
+          : `Sent ${qty} ${unit} ${itemName} to next office${batch}`;
+      case 'distribution':
+        return isAm
+          ? `ለአባወራ ${qty} ${unit} ${itemName} ተሰጥቷል${batch}`
+          : `Gave ${qty} ${unit} ${itemName} to household${batch}`;
+      case 'reversal':
+        return isAm
+          ? `${qty} ${unit} ${itemName} ወደ መጋዘን ተመልሷል${batch}`
+          : `Returned ${qty} ${unit} ${itemName} back to store${batch}`;
+      case 'write_off':
+        return isAm
+          ? `${qty} ${unit} የተበላሸ ወይም ጊዜው ያለፈበት ${itemName} ተሰርዟል${batch}`
+          : `Removed ${qty} ${unit} expired/damaged ${itemName}${batch}`;
+      default: {
+        const sign = Number(m.quantityChange || 0) >= 0 ? '+' : '-';
+        return isAm
+          ? `${itemName} በ${sign}${qty} ${unit} ተስተካክሏል${batch}`
+          : `Adjusted ${itemName} by ${sign}${qty} ${unit}${batch}`;
+      }
+    }
+  };
+
+  const levelLabel =
+    officeType === 'zone'
+      ? isAm ? 'የዞን አከፋፋይ' : 'Zone Distributer'
+      : officeType === 'woreda'
+        ? isAm ? 'የወረዳ አከፋፋይ' : 'Woreda Distributer'
+        : isAm ? 'የቀበሌ አከፋፋይ' : 'Kebele Distributer';
+
+  const bigActionBtnStyle = {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: '0.75rem',
+    padding: '1rem 1.25rem',
+    borderRadius: '12px',
+    fontSize: '1rem',
+    fontWeight: 700,
+    textDecoration: 'none',
+    minHeight: '60px',
+    boxShadow: '0 2px 8px rgba(15, 23, 42, 0.08)'
+  };
+
+  const countBadgeStyle = (count) => ({
+    display: 'inline-flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    minWidth: '28px',
+    height: '28px',
+    padding: '0 0.5rem',
+    borderRadius: '999px',
+    fontSize: '0.85rem',
+    fontWeight: 800,
+    background: count > 0 ? '#fef08a' : 'rgba(255,255,255,0.2)',
+    color: count > 0 ? '#854d0e' : '#ffffff'
+  });
 
   return (
     <div>
-      <div className="page-header">
+      {/* Header */}
+      <div className="page-header" style={{ alignItems: 'flex-start' }}>
         <div>
-          <h2 style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+          <h2 style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
             <Store size={22} color="#9333ea" />
-            {isAm ? `የአከፋፋይ የስራ ገጽ — ${officeName} (${officeType.toUpperCase()})` : `Distributer Workstation — ${officeName} (${officeType.toUpperCase()})`}
+            <span>{officeName}</span>
+            <span className="badge badge-info">{levelLabel}</span>
           </h2>
           <p style={{ color: 'var(--text-muted)', fontSize: '0.88rem' }}>
             {isAm
-              ? `የአካል ክምችት አስተዳዳሪ። ${officeType === 'zone' ? 'ከአቅራቢዎች ይቀበሉና በFEFO ለወረዳዎች ይላኩ።' : officeType === 'woreda' ? 'የዞን ዝውውሮችን ያረጋግጡና በFEFO ለቀበሌዎች ይላኩ።' : 'የወረዳ ዝውውሮችን ያረጋግጡ፣ የአካል ቆጠራ ያድርጉ እና ለተረጋገጡ አባወራዎች ያከፋፍሉ።'}`
-              : `Physical stock handler. ${officeType === 'zone' ? 'Receive from suppliers & FEFO-dispatch to Woredas.' : officeType === 'woreda' ? 'Confirm Zone transfers & FEFO-dispatch to Kebeles.' : 'Confirm Woreda transfers, conduct physical counts, and distribute goods to verified households.'}`}
+              ? 'ቀላል የመጋዘን መቆጣጠሪያ ዳሽቦርድ — ክምችት፣ ዝውውሮች እና የቅርብ እንቅስቃሴዎች'
+              : 'Simple Store Dashboard — stock totals, level actions, and recent movements'}
           </p>
         </div>
+
+        <Link
+          to="/inventory?action=count"
+          className="btn btn-secondary btn-sm"
+          style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}
+        >
+          <ClipboardCheck size={15} />
+          {isAm ? 'ክምችት ይቁጠሩ' : 'Count Stock'}
+        </Link>
       </div>
 
-      {/* Role-Level Action Hub */}
-      <div className="grid-cards" style={{ marginBottom: '1.25rem' }}>
-        <Link to="/inventory" className="card card-interactive" style={{ textDecoration: 'none' }}>
-          <div className="card-title"><Package size={16} /> {isAm ? 'የመጋዘን ባቾች' : 'Store Batches'}</div>
-          <div className="card-value">{batches.filter(b => b.quantity > 0).length}</div>
-          <div style={{ fontSize: '0.8rem', color: 'var(--primary)', marginTop: '0.3rem' }}>
-            {isAm
-              ? officeType === 'zone' ? 'ከአቅራቢ ክምችት ይቀበሉ / ያስተካክሉ' : 'ባቾችን ይመልከቱ / ያስተካክሉ'
-              : officeType === 'zone' ? 'Receive Supplier Stock / Adjust' : 'View Batches / Adjust / Write-Off'}
+      {/* Three Big Cards: Received, Given Out, Available Now */}
+      <div
+        style={{
+          display: 'grid',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))',
+          gap: '1rem',
+          marginBottom: '1.25rem'
+        }}
+      >
+        <div className="card" style={{ borderLeft: '4px solid #2563eb' }}>
+          <div className="card-title" style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', color: '#1e40af' }}>
+            <ArrowDownCircle size={18} />
+            <span>{isAm ? 'የተቀበለው' : 'Received'}</span>
           </div>
-        </Link>
+          <div className="card-value" style={{ fontSize: '1.85rem', marginTop: '0.35rem' }}>
+            {Number(totals.received || 0).toLocaleString()}
+          </div>
+          <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginTop: '0.2rem' }}>
+            {isAm ? 'ጠቅላላ ወደ መጋዘን የገባ' : 'Total stock received into store'}
+          </div>
+        </div>
 
-        {officeType !== 'kebele' && (
-          <Link to="/requests?status=approved" className="card card-interactive" style={{ textDecoration: 'none', borderColor: toDispatch.length > 0 ? '#0284c7' : undefined }}>
-            <div className="card-title"><ArrowRightLeft size={16} /> {isAm ? 'ለFEFO መላክ ዝግጁ' : 'Ready for FEFO Dispatch'}</div>
-            <div className="card-value">{toDispatch.length}</div>
-            <div style={{ fontSize: '0.8rem', color: toDispatch.length > 0 ? '#0284c7' : 'var(--text-muted)', marginTop: '0.3rem', fontWeight: toDispatch.length > 0 ? 600 : 400 }}>
-              {isAm ? 'የጸደቁ የበታች ቢሮ ትዕዛዞች' : 'Approved child office orders'}
-            </div>
-          </Link>
+        <div className="card" style={{ borderLeft: '4px solid #d97706' }}>
+          <div className="card-title" style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', color: '#b45309' }}>
+            <ArrowUpCircle size={18} />
+            <span>{isAm ? 'የወጣው' : 'Given Out'}</span>
+          </div>
+          <div className="card-value" style={{ fontSize: '1.85rem', marginTop: '0.35rem' }}>
+            {Number(totals.givenOut || 0).toLocaleString()}
+          </div>
+          <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginTop: '0.2rem' }}>
+            {isAm ? 'ጠቅላላ የተላከ ወይም የተከፋፈለ' : 'Total sent out or distributed'}
+          </div>
+        </div>
+
+        <div className="card" style={{ borderLeft: '4px solid #16a34a' }}>
+          <div className="card-title" style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', color: '#15803d' }}>
+            <CheckCircle2 size={18} />
+            <span>{isAm ? 'አሁን ያለው' : 'Available Now'}</span>
+          </div>
+          <div className="card-value" style={{ fontSize: '1.85rem', marginTop: '0.35rem', color: '#15803d' }}>
+            {Number(totals.availableNow || 0).toLocaleString()}
+          </div>
+          <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginTop: '0.2rem' }}>
+            {isAm ? 'ጊዜው ያላለፈበት ጠቃሚ ክምችት' : 'Usable stock now (excluding expired)'}
+          </div>
+        </div>
+      </div>
+
+      {/* Big Buttons by Level */}
+      <div
+        style={{
+          display: 'grid',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))',
+          gap: '0.9rem',
+          marginBottom: '1.25rem'
+        }}
+      >
+        {officeType === 'zone' && (
+          <>
+            <Link
+              to="/inventory?action=receive"
+              className="btn btn-primary"
+              style={bigActionBtnStyle}
+            >
+              <span style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
+                <PlusCircle size={20} />
+                {isAm ? 'ከአቅራቢ ይቀበሉ' : 'Receive from Supplier'}
+              </span>
+            </Link>
+
+            <Link
+              to="/requests?status=approved"
+              className="btn btn-success"
+              style={{ ...bigActionBtnStyle, background: '#0284c7', borderColor: '#0284c7', color: '#fff' }}
+            >
+              <span style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
+                <Send size={20} />
+                {isAm ? 'ለወረዳ ይላኩ' : 'Send to Woreda'}
+              </span>
+              <span style={countBadgeStyle(toDispatch.length)}>{toDispatch.length}</span>
+            </Link>
+          </>
         )}
 
-        {officeType !== 'zone' && (
-          <Link to="/requests?status=dispatched" className="card card-interactive" style={{ textDecoration: 'none', borderColor: toReceive.length > 0 ? '#16a34a' : undefined }}>
-            <div className="card-title"><ArrowRightLeft size={16} /> {isAm ? 'የመቀበያ ማረጋገጫ በመጠባበቅ ላይ' : 'Awaiting Receipt Confirmation'}</div>
-            <div className="card-value">{toReceive.length}</div>
-            <div style={{ fontSize: '0.8rem', color: toReceive.length > 0 ? '#16a34a' : 'var(--text-muted)', marginTop: '0.3rem', fontWeight: toReceive.length > 0 ? 600 : 400 }}>
-              {isAm ? 'ከወላጅ መጋዘን በጉዞ ላይ ያሉ ጭነቶች' : 'In-transit shipments from parent store'}
-            </div>
-          </Link>
-        )}
+        {officeType === 'woreda' && (
+          <>
+            <Link
+              to="/requests?status=dispatched"
+              className="btn btn-success"
+              style={{ ...bigActionBtnStyle, background: '#16a34a', borderColor: '#16a34a', color: '#fff' }}
+            >
+              <span style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
+                <CheckCircle2 size={20} />
+                {isAm ? 'ከዞን መድረሱን ያረጋግጡ' : 'Confirm Arrival from Zone'}
+              </span>
+              <span style={countBadgeStyle(toReceive.length)}>{toReceive.length}</span>
+            </Link>
 
-        <Link to="/inventory" className="card card-interactive" style={{ textDecoration: 'none' }}>
-          <div className="card-title"><ClipboardCheck size={16} /> {isAm ? 'የአካል ክምችት ቆጠራዎች (W7)' : 'Physical Stock Counts (W7)'}</div>
-          <div className="card-value">{counts.length}</div>
-          <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginTop: '0.3rem' }}>
-            {isAm ? 'የመደርደሪያ ቆጠራ ከመዝገብ ቀሪ ጋር ያነጻጽሩ' : 'Compare shelf count vs book balance'}
-          </div>
-        </Link>
+            <Link
+              to="/requests?status=approved"
+              className="btn btn-primary"
+              style={{ ...bigActionBtnStyle, background: '#0284c7', borderColor: '#0284c7', color: '#fff' }}
+            >
+              <span style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
+                <Send size={20} />
+                {isAm ? 'ለቀበሌ ይላኩ' : 'Send to Kebele'}
+              </span>
+              <span style={countBadgeStyle(toDispatch.length)}>{toDispatch.length}</span>
+            </Link>
+          </>
+        )}
 
         {officeType === 'kebele' && (
-          <Link to="/distribution" className="card card-interactive" style={{ textDecoration: 'none', borderColor: '#16a34a' }}>
-            <div className="card-title"><Send size={16} color="#16a34a" /> {isAm ? 'የመስኮት ርክክብ (W4)' : 'Counter Handover (W4)'}</div>
-            <div style={{ fontSize: '1.05rem', fontWeight: 700, color: '#16a34a', marginTop: '0.35rem' }}>
-              {isAm ? 'ለአባወራዎች ያከፋፍሉ →' : 'Distribute to Households →'}
-            </div>
-            <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginTop: '0.25rem' }}>
-              {isAm ? 'የFEFO ቅናሽ፣ ወኪል እና የተመላሽ ጥያቄዎች' : 'FEFO deduction, proxy collector & reversal requests'}
-            </div>
-          </Link>
+          <>
+            <Link
+              to="/requests?status=dispatched"
+              className="btn btn-primary"
+              style={{ ...bigActionBtnStyle, background: '#0284c7', borderColor: '#0284c7', color: '#fff' }}
+            >
+              <span style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
+                <CheckCircle2 size={20} />
+                {isAm ? 'ከወረዳ መድረሱን ያረጋግጡ' : 'Confirm Arrival from Woreda'}
+              </span>
+              <span style={countBadgeStyle(toReceive.length)}>{toReceive.length}</span>
+            </Link>
+
+            <Link
+              to="/distribution"
+              className="btn btn-success"
+              style={{ ...bigActionBtnStyle, background: '#16a34a', borderColor: '#16a34a', color: '#fff' }}
+            >
+              <span style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
+                <Send size={20} />
+                {isAm ? 'ለአባወራ ያከፋፍሉ' : 'Give to Household'}
+              </span>
+            </Link>
+          </>
         )}
       </div>
 
-      {/* Approved Orders Automatically Visible for Pickup / Dispatch */}
-      {officeType !== 'kebele' && toDispatch.length > 0 && (
-        <div className="table-container" style={{ marginBottom: '1.25rem', border: '1px solid #bae6fd' }}>
-          <div style={{ padding: '0.85rem 1rem', borderBottom: '1px solid #bae6fd', background: '#f0f9ff', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
-            <div style={{ fontWeight: 700, color: '#0369a1' }}>
-              Approved Orders Ready for Pickup &amp; FEFO Dispatch ({toDispatch.length})
-            </div>
-            <Link to="/requests?status=approved" className="btn btn-primary btn-sm">
-              Open Dispatch Queue &rarr;
-            </Link>
-          </div>
-          <table>
-            <thead>
-              <tr>
-                <th>Order No</th>
-                <th>Requesting Office</th>
-                <th>Approved By</th>
-                <th>Approved Goods</th>
-                <th>Action</th>
-              </tr>
-            </thead>
-            <tbody>
-              {toDispatch.map(o => (
-                <tr key={o._id}>
-                  <td>
-                    <strong>{o.orderNo}</strong>
-                    {o.collectionLetterNo && (
-                      <div style={{ fontSize: '0.75rem', color: '#166534' }}>
-                        Letter: <code>{o.collectionLetterNo}</code>
-                      </div>
-                    )}
-                  </td>
-                  <td>
-                    {o.fromLocationId?.name || '—'}
-                    {o.assignedDistributerId && (
-                      <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-                        Collector: {o.assignedDistributerId.fullName}
-                      </div>
-                    )}
-                  </td>
-                  <td style={{ fontSize: '0.82rem' }}>
-                    {o.decidedBy?.fullName || 'Approving Officer'}
-                    {o.decidedAt && (
-                      <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>
-                        {new Date(o.decidedAt).toLocaleString()}
-                      </div>
-                    )}
-                  </td>
-                  <td style={{ fontSize: '0.82rem' }}>
-                    {o.items.filter(it => it.quantityApproved > 0).map((it, idx) => (
-                      <div key={idx}>
-                        {it.goodsId?.name}: <strong>{it.quantityApproved}</strong> {it.goodsId?.unit}
-                      </div>
-                    ))}
-                  </td>
-                  <td>
-                    <Link to={`/requests?status=approved&orderId=${o._id}`} className="btn btn-primary btn-sm">
-                      FEFO Dispatch &rarr;
-                    </Link>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-
-      {/* Assigned Collection Letters for Receiving Distributers (Woreda / Kebele) */}
-      {officeType !== 'zone' && allocationsData.incoming?.some(a => a.letterNo) && (
-        <div className="table-container" style={{ marginBottom: '1.25rem', border: '1px solid #bbf7d0' }}>
-          <div style={{ padding: '0.85rem 1rem', borderBottom: '1px solid #bbf7d0', background: '#f0fdf4', fontWeight: 700, color: '#166534', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-            <FileText size={16} /> Official Collection Letters for Pickup
-          </div>
-          <table>
-            <thead>
-              <tr>
-                <th>Letter No</th>
-                <th>Commodity</th>
-                <th>Quantity</th>
-                <th>Supplying Office</th>
-                <th>Authorized Collector</th>
-                <th>Status</th>
-                <th>Document</th>
-              </tr>
-            </thead>
-            <tbody>
-              {allocationsData.incoming.filter(a => a.letterNo).map(a => (
-                <tr key={a._id}>
-                  <td><code>{a.letterNo}</code></td>
-                  <td><strong>{a.goodsId?.name}</strong></td>
-                  <td><strong>{a.allocatedQuantity}</strong> {a.goodsId?.unit}</td>
-                  <td>{a.fromLocationId?.name}</td>
-                  <td>{a.assignedDistributerId?.fullName || '—'}</td>
-                  <td><span className="badge badge-info">{a.status.replace(/_/g, ' ')}</span></td>
-                  <td>
-                    <button type="button" className="btn btn-success btn-sm" onClick={() => setSelectedLetter(a)}>
-                      <FileText size={13} /> View / Print Letter
-                    </button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-
-      {/* Allocated Goods Summary & Breakdown Set by Officer (Zone -> Woredas, Woreda -> Kebeles) */}
-      {officeType !== 'kebele' && (
-        <div className="table-container" style={{ marginBottom: '1.25rem' }}>
-          <div style={{ padding: '0.85rem 1rem', borderBottom: '1px solid var(--border)', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-            <Package size={16} color="var(--primary)" />
-            Monthly Allocated Goods for {officeType === 'zone' ? 'Woredas' : 'Kebeles'} (Set by {officeType === 'zone' ? 'Zone' : 'Woreda'} Officer)
-          </div>
-          {allocationsData.outgoingSummaryByGoods?.length > 0 && (
-            <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap', padding: '0.75rem 1rem', background: '#f8fafc', borderBottom: '1px solid var(--border)' }}>
-              {allocationsData.outgoingSummaryByGoods.map(s => (
-                <div key={s.goodsId} style={{ padding: '0.5rem 0.75rem', background: '#fff', border: '1px solid #e2e8f0', borderRadius: '6px', fontSize: '0.82rem' }}>
-                  <strong>{s.goodsName}:</strong> Total Allocated <strong>{s.totalAllocated} {s.unit}</strong> across {s.officesCount} {officeType === 'zone' ? 'Woreda(s)' : 'Kebele(s)'} (Pending Pickup: {s.totalPendingPickup} {s.unit})
-                </div>
-              ))}
-            </div>
-          )}
-          <table>
-            <thead>
-              <tr>
-                <th>Period</th>
-                <th>{officeType === 'zone' ? 'Woreda' : 'Kebele'}</th>
-                <th>Commodity</th>
-                <th>Allocated Qty</th>
-                <th>Collection Letter</th>
-                <th>Authorized Distributer</th>
-                <th>Status</th>
-              </tr>
-            </thead>
-            <tbody>
-              {(allocationsData.outgoing || []).length === 0 ? (
-                <tr><td colSpan="7" style={{ textAlign: 'center', color: 'var(--text-muted)' }}>No monthly allocations set by officer yet.</td></tr>
-              ) : (
-                (allocationsData.outgoing || []).map(a => (
-                  <tr key={a._id}>
-                    <td><code>{a.periodKey}</code></td>
-                    <td><strong>{a.toLocationId?.name}</strong></td>
-                    <td>{a.goodsId?.name}</td>
-                    <td><strong>{a.allocatedQuantity}</strong> {a.goodsId?.unit}</td>
-                    <td>
-                      {a.letterNo ? (
-                        <button type="button" className="btn btn-secondary btn-sm" onClick={() => setSelectedLetter(a)}>
-                          <FileText size={13} /> {a.letterNo}
-                        </button>
-                      ) : 'Pending Letter'}
-                    </td>
-                    <td>{a.assignedDistributerId?.fullName || '—'}</td>
-                    <td><span className="badge badge-info">{a.status.replace(/_/g, ' ')}</span></td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
-      )}
-
-      {/* Verified Receiving Distributers Directory from Officer */}
-      {officeType !== 'kebele' && directory.offices?.length > 0 && (
-        <div className="table-container" style={{ marginBottom: '1.25rem' }}>
-          <div style={{ padding: '0.85rem 1rem', borderBottom: '1px solid var(--border)', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-            <Users size={16} color="#0284c7" />
-            Verified {directory.childType === 'woreda' ? 'Woreda' : 'Kebele'} Distributers &amp; Valid Officers Directory
-          </div>
-          <table>
-            <thead>
-              <tr>
-                <th>{directory.childType === 'woreda' ? 'Woreda' : 'Kebele'}</th>
-                <th>Valid Officer(s)</th>
-                <th>Registered Receiving Distributer(s)</th>
-              </tr>
-            </thead>
-            <tbody>
-              {directory.offices.map(off => (
-                <tr key={off._id}>
-                  <td><strong>{off.name}</strong> <code style={{ fontSize: '0.75rem' }}>{off.code}</code></td>
-                  <td style={{ fontSize: '0.82rem' }}>
-                    {off.validOfficers?.length > 0
-                      ? off.validOfficers.map(o => (
-                          <div key={o._id}>{o.fullName} (<code>{o.username}</code>{o.phone ? `, ${o.phone}` : ''})</div>
-                        ))
-                      : <span style={{ color: 'var(--text-muted)' }}>No active officer</span>}
-                  </td>
-                  <td style={{ fontSize: '0.82rem' }}>
-                    {off.distributers?.length > 0
-                      ? off.distributers.map(d => (
-                          <div key={d._id}><strong>{d.fullName}</strong> (<code>{d.username}</code>{d.phone ? `, ${d.phone}` : ''})</div>
-                        ))
-                      : <span style={{ color: 'var(--text-muted)' }}>No active distributer registered</span>}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-
-      {/* Live Store Batches Table */}
-      <div className="table-container">
-        <div style={{ padding: '0.85rem 1rem', borderBottom: '1px solid var(--border)', fontWeight: 700 }}>
-          Current Store Batches (Ordered by Earliest Expiry — FEFO)
-        </div>
-        <table>
-          <thead>
-            <tr>
-              <th>Commodity</th>
-              <th>Batch Number</th>
-              <th>Remaining</th>
-              <th>Expiry Date</th>
-              <th>Status</th>
-            </tr>
-          </thead>
-          <tbody>
-            {loading ? (
-              <tr><td colSpan="5" style={{ textAlign: 'center' }}>Loading store batches...</td></tr>
-            ) : batches.length === 0 ? (
-              <tr><td colSpan="5" style={{ textAlign: 'center', color: 'var(--text-muted)' }}>No stock batches in this store yet.</td></tr>
-            ) : (
-              batches.map(b => (
-                <tr key={b._id}>
-                  <td><strong>{b.goodsId?.name}</strong></td>
-                  <td><code>{b.batchNumber}</code></td>
-                  <td><strong>{b.quantity}</strong> {b.goodsId?.unit}</td>
-                  <td>{new Date(b.expiryDate).toLocaleDateString()}</td>
-                  <td><span className={`badge ${b.status === 'available' ? 'badge-success' : 'badge-danger'}`}>{b.status}</span></td>
-                </tr>
-              ))
-            )}
-          </tbody>
-        </table>
+      {/* Store Table from Part 1 */}
+      <div style={{ marginBottom: '0.5rem', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem' }}>
+        <h3 style={{ fontSize: '1.02rem', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '0.45rem', margin: 0 }}>
+          <Package size={18} color="var(--primary)" />
+          {isAm ? 'የመጋዘን አስተዳደር ሠንጠረዥ' : 'Store Management Summary'}
+        </h3>
+        <Link to="/inventory" style={{ fontSize: '0.82rem', fontWeight: 600, color: 'var(--primary)' }}>
+          {isAm ? 'ሙሉ የመጋዘን አስተዳደር ክፈት →' : 'Open Store Management →'}
+        </Link>
       </div>
 
-      <CollectionLetterModal allocation={selectedLetter} onClose={() => setSelectedLetter(null)} />
+      <StoreSummaryTable items={items} loading={loading} isAm={isAm} />
+
+      {/* Optional Incoming Collection Letters if present */}
+      {officeType !== 'zone' && allocationsData.incoming?.some((a) => a.letterNo) && (
+        <div className="card" style={{ marginBottom: '1.25rem', border: '1px solid #bbf7d0', background: '#f0fdf4' }}>
+          <div style={{ fontWeight: 700, color: '#166534', marginBottom: '0.5rem', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+            <FileText size={16} />
+            {isAm ? 'የመሰብሰቢያ ደብዳቤዎች' : 'Collection Letters'}
+          </div>
+          <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+            {allocationsData.incoming
+              .filter((a) => a.letterNo)
+              .map((a) => (
+                <button
+                  key={a._id}
+                  type="button"
+                  className="btn btn-success btn-sm"
+                  onClick={() => setSelectedLetter(a)}
+                >
+                  <FileText size={13} /> {a.letterNo} ({a.goodsId?.name}: {a.allocatedQuantity} {a.goodsId?.unit})
+                </button>
+              ))}
+          </div>
+        </div>
+      )}
+
+      {/* Bottom: Last 5 Stock Movements in Simple Words */}
+      <div className="card">
+        <h3 style={{ fontSize: '1rem', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '0.45rem', marginBottom: '0.75rem' }}>
+          <History size={18} color="var(--primary)" />
+          {isAm ? 'የመጨረሻዎቹ 5 የመጋዘን እንቅስቃሴዎች' : 'Last 5 Stock Movements'}
+        </h3>
+
+        {loading ? (
+          <div style={{ color: 'var(--text-muted)', fontSize: '0.86rem' }}>
+            {isAm ? 'በመጫን ላይ...' : 'Loading recent movements...'}
+          </div>
+        ) : recentMovements.length === 0 ? (
+          <div style={{ color: 'var(--text-muted)', fontSize: '0.86rem' }}>
+            {isAm ? 'እስካሁን ምንም የመጋዘን እንቅስቃሴ የለም።' : 'No stock movements recorded yet.'}
+          </div>
+        ) : (
+          <ul style={{ listStyle: 'none', padding: 0, margin: 0, display: 'flex', flexDirection: 'column', gap: '0.55rem' }}>
+            {recentMovements.map((m) => (
+              <li
+                key={m._id}
+                style={{
+                  padding: '0.65rem 0.85rem',
+                  background: '#f8fafc',
+                  border: '1px solid var(--border)',
+                  borderRadius: '8px',
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  flexWrap: 'wrap',
+                  gap: '0.4rem',
+                  fontSize: '0.88rem'
+                }}
+              >
+                <span style={{ fontWeight: 500, color: '#0f172a' }}>{formatMovementSentence(m)}</span>
+                <span style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>
+                  {new Date(m.createdAt).toLocaleString()}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+
+      {selectedLetter && (
+        <CollectionLetterModal allocation={selectedLetter} onClose={() => setSelectedLetter(null)} />
+      )}
     </div>
   );
 };

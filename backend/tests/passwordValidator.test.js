@@ -62,6 +62,12 @@ describe('Strong Password Validator Rules', () => {
       expect(res.message).toMatch(/special character/i);
     });
 
+    test('rejects period (.) as the only special character', () => {
+      const res = validatePassword('Abcdefgh12.');
+      expect(res.isValid).toBe(false);
+      expect(res.message).toMatch(/special character/i);
+    });
+
     test('rejects passwords containing spaces or whitespace', () => {
       const res = validatePassword('Abcdefg 12');
       expect(res.isValid).toBe(false);

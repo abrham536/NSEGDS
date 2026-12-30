@@ -2,9 +2,10 @@ import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import api from '../api/client';
-import { extractApiErrorMessage } from '../utils/formValidators';
+import { extractApiErrorMessage, sanitizeDigitsOnly } from '../utils/formValidators';
 import { validatePassword } from '../utils/passwordValidator';
 import { PasswordRequirements } from '../components/PasswordRequirements';
+import { PasswordInput } from '../components/PasswordInput';
 import {
   UserCheck,
   Users,
@@ -778,11 +779,11 @@ export const KebeleOfficerPage = () => {
               </div>
               <div className="form-group"><label>Full Name</label><input className="form-control" required value={distForm.fullName} onChange={e => setDistForm({ ...distForm, fullName: e.target.value })} /></div>
               <div className="form-group"><label>Username</label><input className="form-control" required value={distForm.username} onChange={e => setDistForm({ ...distForm, username: e.target.value })} /></div>
-              <div className="form-group"><label>Phone (Optional)</label><input className="form-control" value={distForm.phone} onChange={e => setDistForm({ ...distForm, phone: e.target.value })} placeholder="0911223344" /></div>
+              <div className="form-group"><label>Phone (Optional)</label><input type="text" inputMode="numeric" maxLength={10} className="form-control" value={distForm.phone} onChange={e => setDistForm({ ...distForm, phone: sanitizeDigitsOnly(e.target.value, 10) })} placeholder="0911223344" /></div>
               <div className="form-group"><label>Email (Optional)</label><input type="email" className="form-control" value={distForm.email} onChange={e => setDistForm({ ...distForm, email: e.target.value })} placeholder="distributer@gmail.com" /></div>
               <div className="form-group">
                 <label>Password</label>
-                <input type="password" className="form-control" required value={distForm.password} onChange={e => setDistForm({ ...distForm, password: e.target.value })} />
+                <PasswordInput required value={distForm.password} onChange={e => setDistForm({ ...distForm, password: e.target.value })} />
                 <PasswordRequirements password={distForm.password} username={distForm.username} />
               </div>
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '1rem' }}>

@@ -745,7 +745,7 @@ export const BeneficiariesPage = () => {
       <div className="page-header-banner">
         <div>
           <h2 style={{ fontSize: '1.3rem', fontWeight: 700 }}>
-            {t('beneficiaries.title', 'Beneficiary Household Registry')}
+            {t('beneficiaries.title', 'Households')}
           </h2>
           <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>
             {t('beneficiaries.subtitle', 'Unique Fayda/Kebele ID verification, household size, and quota eligibility')}
@@ -1126,16 +1126,16 @@ export const BeneficiariesPage = () => {
                 <label>10-Digit Phone Number (Numbers Only)</label>
                 <input
                   type="text"
-                  inputMode="tel"
+                  inputMode="numeric"
                   className="form-control"
-                  placeholder="0911223344 or +251911223344"
-                  maxLength={13}
+                  placeholder="0911223344"
+                  maxLength={10}
                   value={form.phone}
-                  onChange={(e) => setForm({ ...form, phone: e.target.value.replace(/[^\d+]/g, '').slice(0, 13) })}
+                  onChange={(e) => setForm({ ...form, phone: sanitizeDigitsOnly(e.target.value, 10) })}
                   required
                 />
                 <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
-                  10 digits starting with 09 or 07, or +2519/+2517 (e.g. 0911223344 or +251911223344)
+                  Numbers only ({form.phone.length}/10 digits, starts with 09 or 07)
                 </div>
               </div>
 
@@ -1610,13 +1610,17 @@ export const BeneficiariesPage = () => {
                     <label>Confirm / Update 10-Digit Phone *</label>
                     <input
                       type="text"
+                      inputMode="numeric"
                       className="form-control"
                       required
-                      maxLength={13}
+                      maxLength={10}
                       value={actionModal.primaryValue}
-                      onChange={e => setActionModal(prev => ({ ...prev, primaryValue: e.target.value.replace(/[^\d+]/g, '').slice(0, 13) }))}
-                      placeholder="0911223344 or +251911223344"
+                      onChange={e => setActionModal(prev => ({ ...prev, primaryValue: sanitizeDigitsOnly(e.target.value, 10) }))}
+                      placeholder="0911223344"
                     />
+                    <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
+                      Numbers only ({actionModal.primaryValue.length}/10 digits, starts with 09 or 07)
+                    </div>
                   </div>
                 </>
               )}

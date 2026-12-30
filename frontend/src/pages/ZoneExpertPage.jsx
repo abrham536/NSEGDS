@@ -2,9 +2,10 @@ import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import api from '../api/client';
-import { extractApiErrorMessage } from '../utils/formValidators';
+import { extractApiErrorMessage, sanitizeDigitsOnly } from '../utils/formValidators';
 import { validatePassword } from '../utils/passwordValidator';
 import { PasswordRequirements } from '../components/PasswordRequirements';
+import { PasswordInput } from '../components/PasswordInput';
 import {
   TrendingUp,
   MapPin,
@@ -73,6 +74,7 @@ export const ZoneExpertPage = () => {
   const [resetTargetUser, setResetTargetUser] = useState(null);
 
   const [showAllocModal, setShowAllocModal] = useState(false);
+  const [allocDetailItem, setAllocDetailItem] = useState(null);
   const [allocForm, setAllocForm] = useState({
     goodsId: '',
     unitPrice: '',
@@ -693,23 +695,22 @@ export const ZoneExpertPage = () => {
         <div>
           <h2 style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
             <TrendingUp size={22} color="#2563eb" />
-            {isAm ? 'የዞን ኃላፊ የስራ ገጽ' : 'Zone Officer Workstation'}
+            {isAm ? 'የዞን መነሻ' : 'Zone Home'}
           </h2>
           <p style={{ color: 'var(--text-muted)', fontSize: '0.88rem' }}>
             {isAm
-              ? 'ወረዳዎችንና የዞን አከፋፋዮችን፣ ሸቀጦችንና የኮታ ደንቦችን ያስተዳድሩ፣ የወረዳ ትዕዛዞችን ያጽድቁ እና የዞኑን ክምችት ይከታተሉ።'
-              : 'Manage Woredas & Zone Distributers, Goods & Quota Rules, approve Woreda supply orders, and monitor Zone-wide live stock.'}
+              ? 'ሸቀጦችን ይመድቡ እና ክምችቱን ይከታተሉ።'
+              : 'Allocate goods and follow the stock.'}
           </p>
         </div>
 
-        <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
-          <Link to="/requests" className="btn btn-primary btn-sm">
-            <ArrowRightLeft size={15} /> {isAm ? `የወረዳ ትዕዛዞችን ይገምግሙ (${pendingOrders.length})` : `Review Woreda Orders (${pendingOrders.length})`}
-          </Link>
-          <button className="btn btn-secondary btn-sm" onClick={handleTriggerAlertScan}>
-            <Bell size={15} /> {isAm ? 'የዕለት ማንቂያ ፍተሻ አሂድ' : 'Run Daily Alert Scan'}
-          </button>
-        </div>
+        {pendingOrders.length > 0 && (
+          <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+            <Link to="/requests" className="btn btn-primary btn-sm">
+              <ArrowRightLeft size={15} /> {isAm ? `የወረዳ ትዕዛዞችን ይገምግሙ (${pendingOrders.length})` : `Review Woreda Orders (${pendingOrders.length})`}
+            </Link>
+          </div>
+        )}
       </div>
 
       {msg && <div className="alert-banner alert-success" style={{ marginBottom: '1rem' }}><CheckCircle size={16} /> {msg}</div>}
@@ -717,166 +718,222 @@ export const ZoneExpertPage = () => {
 
       <div className="tabs" style={{ marginBottom: '1rem' }}>
         <button className={`tab-btn ${activeTab === 'overview' ? 'active' : ''}`} onClick={() => setActiveTab('overview')}>
-          {isAm ? 'የዞን አጠቃላይ እይታ' : 'Zone Overview'}
+          {isAm ? 'አጠቃላይ እይታ' : 'Overview'}
         </button>
         <button className={`tab-btn ${activeTab === 'allocations' ? 'active' : ''}`} onClick={() => setActiveTab('allocations')}>
-          {isAm ? `ወርሃዊ የወረዳ ድልድል (${allocationsData.outgoing?.length || 0})` : `Monthly Woreda Allocations (${allocationsData.outgoing?.length || 0})`}
+          {isAm ? `ድልድል (${allocationsData.outgoing?.length || 0})` : `Allocate (${allocationsData.outgoing?.length || 0})`}
         </button>
         <button className={`tab-btn ${activeTab === 'woredas' ? 'active' : ''}`} onClick={() => setActiveTab('woredas')}>
-          {isAm ? `ወረዳዎች / ከተማ አስተዳደሮች (${woredas.length})` : `Woredas / City Administrations (${woredas.length})`}
+          {isAm ? `ወረዳዎች (${woredas.length})` : `Woredas (${woredas.length})`}
         </button>
         <button className={`tab-btn ${activeTab === 'catalog' ? 'active' : ''}`} onClick={() => setActiveTab('catalog')}>
           {isAm ? `ሸቀጦችና የኮታ ደንቦች (${goods.length})` : `Goods & Quota Rules (${goods.length})`}
         </button>
         <button className={`tab-btn ${activeTab === 'staff' ? 'active' : ''}`} onClick={() => setActiveTab('staff')}>
-          {isAm ? `የወረዳ ኃላፊዎችና አከፋፋዮች (${visibleZoneStaff.length})` : `Woreda Officers & Distributers (${visibleZoneStaff.length})`}
+          {isAm ? `ሰራተኞች (${visibleZoneStaff.length})` : `Staff (${visibleZoneStaff.length})`}
         </button>
       </div>
 
       {loading ? (
         <div className="card" style={{ textAlign: 'center', padding: '2rem' }}>{isAm ? 'የዞን መረጃ በመጫን ላይ...' : 'Loading Zone data...'}</div>
       ) : activeTab === 'overview' ? (
-        <div className="grid-cards">
-          <div className="card">
-            <div className="card-title">{isAm ? 'በዞኑ ያሉ ወረዳዎች' : 'Woredas in Zone'}</div>
-            <div className="card-value">{woredas.length}</div>
+        <>
+          <div className="grid-cards">
+            <div className="card">
+              <div className="card-title">{isAm ? 'በዞኑ ያሉ ወረዳዎች' : 'Woredas in Zone'}</div>
+              <div className="card-value">{woredas.length}</div>
+            </div>
+            {(metrics.ordersByStatus?.pending || 0) > 0 && (
+              <div className="card">
+                <div className="card-title">{isAm ? 'በመጠባበቅ ላይ ያሉ ትዕዛዞች' : 'Pending Supply Orders'}</div>
+                <div className="card-value">{metrics.ordersByStatus?.pending || 0}</div>
+              </div>
+            )}
+            <div className="card">
+              <div className="card-title">{isAm ? 'እጥረት ያጋጠማቸው ትዕዛዞች' : 'Shortage Orders'}</div>
+              <div className="card-value" style={{ color: 'var(--danger)' }}>{metrics.shortagesCount || 0}</div>
+            </div>
+            <div className="card">
+              <div className="card-title">{isAm ? 'ጊዜው የሚያበቃ (≤ 30 ቀናት)' : 'Expiring (≤ 30 Days)'}</div>
+              <div className="card-value" style={{ color: '#d97706' }}>{metrics.expiringSoonCount || 0}</div>
+            </div>
           </div>
-          <div className="card">
-            <div className="card-title">{isAm ? 'በመጠባበቅ ላይ ያሉ ትዕዛዞች' : 'Pending Supply Orders'}</div>
-            <div className="card-value">{metrics.ordersByStatus?.pending || 0}</div>
+
+          <div className="table-container" style={{ marginTop: '1rem' }}>
+            <div style={{ padding: '0.85rem 1rem', borderBottom: '1px solid var(--border)', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+              <Package size={16} color="var(--primary)" />
+              {isAm ? 'የዞን ክምችት በእቃ (ያለው ብዛት)' : 'Zone Stock by Item (Available Quantity)'}
+            </div>
+            <table>
+              <thead>
+                <tr>
+                  <th>{isAm ? 'እቃ' : 'Item'}</th>
+                  <th>{isAm ? 'መለኪያ' : 'Unit'}</th>
+                  <th>{isAm ? 'ያለው ብዛት' : 'Available Quantity'}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {goods.length === 0 ? (
+                  <tr>
+                    <td colSpan="3" style={{ textAlign: 'center', color: 'var(--text-muted)' }}>
+                      {isAm ? 'እስካሁን የተመዘገበ እቃ የለም።' : 'No items registered yet.'}
+                    </td>
+                  </tr>
+                ) : (
+                  goods.map((g) => {
+                    const avail = getZoneStockForGood(g._id);
+                    return (
+                      <tr key={g._id}>
+                        <td><strong>{isAm ? g.nameAm || g.name : g.name}</strong></td>
+                        <td>{g.unit}</td>
+                        <td>
+                          <strong style={{ color: avail > 0 ? '#15803d' : '#64748b' }}>
+                            {Number(avail || 0).toLocaleString()} {g.unit}
+                          </strong>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
           </div>
-          <div className="card">
-            <div className="card-title">{isAm ? 'እጥረት ያጋጠማቸው ትዕዛዞች' : 'Shortage Orders'}</div>
-            <div className="card-value" style={{ color: 'var(--danger)' }}>{metrics.shortagesCount || 0}</div>
-          </div>
-          <div className="card">
-            <div className="card-title">{isAm ? 'ጊዜው የሚያበቃ (≤ 30 ቀናት)' : 'Expiring (≤ 30 Days)'}</div>
-            <div className="card-value" style={{ color: '#d97706' }}>{metrics.expiringSoonCount || 0}</div>
-          </div>
-        </div>
-      ) : activeTab === 'allocations' ? (
+        </>
+      ) : activeTab === 'allocations' ? (() => {
+        const formatAllocStatus = (st) => {
+          switch (st) {
+            case 'allocated':
+              return isAm ? 'ደብዳቤ በመጠባበቅ' : 'Waiting for letter';
+            case 'letter_issued':
+              return isAm ? 'ለመላክ ዝግጁ' : 'Ready to send';
+            case 'dispatched':
+              return isAm ? 'ተልኳል' : 'Sent';
+            case 'received':
+            case 'received_with_shortage':
+              return isAm ? 'ደርሷል' : 'Received';
+            default:
+              return st ? st.replace(/_/g, ' ') : '';
+          }
+        };
+        const allocStatusBadge = (st) => {
+          if (st === 'received') return 'badge-success';
+          if (st === 'received_with_shortage') return 'badge-danger';
+          if (st === 'letter_issued' || st === 'dispatched') return 'badge-info';
+          return 'badge-warning';
+        };
+
+        return (
         <div className="card">
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem', flexWrap: 'wrap', gap: '0.5rem' }}>
             <div>
-              <h3>Monthly Woreda Allocations ({allocationsData.currentPeriodKey || 'Current Month'})</h3>
+              <h3>{isAm ? 'የዞን መጋዘን' : 'Zone Store'}</h3>
               <p style={{ fontSize: '0.83rem', color: 'var(--text-muted)', margin: 0 }}>
-                Set official price, family quota, and monthly Woreda allocations from available Zone stock. Zone Distributer and Woreda Officers are notified immediately.
+                {isAm
+                  ? `ወርሃዊ የወረዳ ድልድል (${allocationsData.currentPeriodKey || 'የአሁኑ ወር'})`
+                  : `Monthly Woreda Allocations (${allocationsData.currentPeriodKey || 'Current Month'})`}
               </p>
             </div>
             <button className="btn btn-primary btn-sm" onClick={() => openAllocModal()}>
-              <Package size={15} /> Allocate Goods to Woredas
+              <Package size={15} /> {isAm ? 'ለወረዳዎች መድብ' : 'Allocate'}
             </button>
           </div>
 
-          <div style={{ marginBottom: '1.1rem' }}>
-            <div style={{ fontSize: '0.82rem', fontWeight: 700, color: 'var(--text-main)', marginBottom: '0.5rem' }}>
-              {isAm ? 'በዞን መጋዘን (ዞን አከፋፋይ) ያለ ዝግጁ ክምችት' : 'Available Total Goods in Zone Store (Zone Distributer)'}
-            </div>
-            <div className="grid-cards" style={{ marginBottom: 0 }}>
-              {goods.map(g => {
-                const avail = getZoneStockForGood(g._id);
-                const summaryRow = (allocationsData.outgoingSummaryByGoods || []).find(
-                  s => (s.goodsId?._id || s.goodsId)?.toString() === g._id?.toString()
-                );
-                const allocated = summaryRow?.totalAllocated || 0;
-                const remaining = Math.max(0, Number((avail - (summaryRow?.totalPendingPickup || 0)).toFixed(2)));
-                return (
-                  <div
-                    key={g._id}
-                    className="card"
-                    style={{
-                      background: avail > 0 ? '#f0fdf4' : '#f8fafc',
-                      borderColor: avail > 0 ? '#bbf7d0' : 'var(--border)',
-                      padding: '0.9rem'
-                    }}
+          <div className="grid-cards" style={{ marginBottom: '1.25rem' }}>
+            {goods.map(g => {
+              const avail = getZoneStockForGood(g._id);
+              const summaryRow = (allocationsData.outgoingSummaryByGoods || []).find(
+                s => (s.goodsId?._id || s.goodsId)?.toString() === g._id?.toString()
+              );
+              const waitingToSend = summaryRow?.totalPendingPickup || 0;
+              const freeToAllocate = Math.max(0, Number((avail - waitingToSend).toFixed(2)));
+              return (
+                <div
+                  key={g._id}
+                  className="card"
+                  style={{
+                    background: avail > 0 ? '#f0fdf4' : '#f8fafc',
+                    borderColor: avail > 0 ? '#bbf7d0' : 'var(--border)',
+                    padding: '0.9rem'
+                  }}
+                >
+                  <div className="card-title" style={{ marginBottom: '0.35rem', fontWeight: 700 }}>
+                    {isAm ? (g.nameAm || g.name) : g.name} ({g.unit})
+                  </div>
+                  <div style={{ fontSize: '0.84rem', display: 'flex', flexDirection: 'column', gap: '0.2rem', marginBottom: '0.6rem' }}>
+                    <div>
+                      <span style={{ color: 'var(--text-muted)' }}>{isAm ? 'በመጋዘን ያለ' : 'In store'}:</span>{' '}
+                      <strong style={{ color: avail > 0 ? '#15803d' : 'var(--text-muted)' }}>{avail} {g.unit}</strong>
+                    </div>
+                    <div>
+                      <span style={{ color: 'var(--text-muted)' }}>{isAm ? 'ለመላክ በመጠባበቅ' : 'Waiting to send'}:</span>{' '}
+                      <strong>{waitingToSend} {g.unit}</strong>
+                    </div>
+                    <div>
+                      <span style={{ color: 'var(--text-muted)' }}>{isAm ? 'ለመመደብ ነጻ' : 'Free to allocate'}:</span>{' '}
+                      <strong style={{ color: freeToAllocate > 0 ? '#1d4ed8' : 'var(--text-muted)' }}>{freeToAllocate} {g.unit}</strong>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    style={{ width: '100%' }}
+                    disabled={avail <= 0}
+                    onClick={() => openAllocModal(g._id)}
                   >
-                    <div className="card-title" style={{ marginBottom: '0.25rem' }}>
-                      {g.name} ({g.unit})
-                    </div>
-                    <div className="card-value" style={{ fontSize: '1.35rem', color: avail > 0 ? '#15803d' : 'var(--text-muted)' }}>
-                      {avail} {g.unit}
-                    </div>
-                    <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)', marginTop: '0.25rem' }}>
-                      Allocated: {allocated} {g.unit} • Unallocated: {remaining} {g.unit}
-                    </div>
-                    {avail > 0 && (
-                      <button
-                        type="button"
-                        className="btn btn-secondary btn-sm"
-                        style={{ marginTop: '0.5rem', width: '100%' }}
-                        onClick={() => openAllocModal(g._id)}
-                      >
-                        Allocate {g.name}
-                      </button>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-
-          {allocationsData.outgoingSummaryByGoods?.length > 0 && (
-            <div className="grid-cards" style={{ marginBottom: '1rem' }}>
-              {allocationsData.outgoingSummaryByGoods.map(s => (
-                <div key={s.goodsId} className="card" style={{ background: '#f8fafc' }}>
-                  <div className="card-title">{s.goodsName} ({s.unit})</div>
-                  <div className="card-value" style={{ fontSize: '1.25rem' }}>{s.totalAllocated} {s.unit}</div>
-                  <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
-                    {s.officesCount} Woredas • Price: {s.unitPrice} ETB • Dispatched: {s.totalDispatched} {s.unit}
-                  </div>
+                    {isAm ? 'መድብ' : 'Allocate'}
+                  </button>
                 </div>
-              ))}
-            </div>
-          )}
+              );
+            })}
+          </div>
 
           <table>
             <thead>
               <tr>
-                <th>Period</th>
-                <th>Woreda</th>
-                <th>Commodity</th>
-                <th>Allocated</th>
-                <th>Price / Quota</th>
-                <th>Collection Letter</th>
-                <th>Authorized Distributer</th>
-                <th>Status</th>
+                <th>{isAm ? 'ወረዳ' : 'Woreda'}</th>
+                <th>{isAm ? 'እቃ' : 'Item'}</th>
+                <th>{isAm ? 'ብዛት' : 'Quantity'}</th>
+                <th>{isAm ? 'ሁኔታ' : 'Status'}</th>
+                <th>{isAm ? 'ዝርዝር' : 'Details'}</th>
               </tr>
             </thead>
             <tbody>
               {(allocationsData.outgoing || []).length === 0 ? (
                 <tr>
-                  <td colSpan="8" style={{ textAlign: 'center', color: 'var(--text-muted)' }}>
-                    No monthly Woreda allocations published yet. Click &ldquo;Allocate Goods to Woredas&rdquo; after receiving Zone stock.
+                  <td colSpan="5" style={{ textAlign: 'center', color: 'var(--text-muted)' }}>
+                    {isAm
+                      ? 'እስካሁን የተመደበ ወርሃዊ ድልድል የለም።'
+                      : 'No monthly Woreda allocations published yet.'}
                   </td>
                 </tr>
               ) : (
                 (allocationsData.outgoing || []).map(a => (
                   <tr key={a._id}>
-                    <td><code>{a.periodKey}</code></td>
-                    <td><strong>{a.toLocationId?.name}</strong></td>
-                    <td>{a.goodsId?.name}</td>
+                    <td><strong>{a.toLocationId?.name || '—'}</strong></td>
+                    <td>{isAm ? (a.goodsId?.nameAm || a.goodsId?.name) : a.goodsId?.name}</td>
                     <td><strong>{a.allocatedQuantity}</strong> {a.goodsId?.unit}</td>
-                    <td style={{ fontSize: '0.8rem' }}>
-                      {a.unitPrice} ETB • {a.quotaPerPerson}/person (max {a.maxPerHousehold})
+                    <td>
+                      <span className={`badge ${allocStatusBadge(a.status)}`}>
+                        {formatAllocStatus(a.status)}
+                      </span>
                     </td>
                     <td>
-                      {a.letterNo ? (
-                        <button type="button" className="btn btn-secondary btn-sm" onClick={() => setSelectedLetter(a)}>
-                          <FileText size={13} /> {a.letterNo}
-                        </button>
-                      ) : (
-                        <span style={{ color: 'var(--text-muted)', fontSize: '0.8rem' }}>Pending Woreda Letter</span>
-                      )}
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        onClick={() => setAllocDetailItem(a)}
+                      >
+                        {isAm ? 'ዝርዝር' : 'Details'}
+                      </button>
                     </td>
-                    <td style={{ fontSize: '0.82rem' }}>{a.assignedDistributerId?.fullName || '—'}</td>
-                    <td><span className="badge badge-info">{a.status.replace(/_/g, ' ')}</span></td>
                   </tr>
                 ))
               )}
             </tbody>
           </table>
         </div>
-      ) : activeTab === 'woredas' ? (
+        );
+      })() : activeTab === 'woredas' ? (
         <div className="card">
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem', flexWrap: 'wrap', gap: '0.5rem' }}>
             <h3>North Shewa Woredas / City Administrations</h3>
@@ -1187,11 +1244,11 @@ export const ZoneExpertPage = () => {
               </div>
               <div className="form-group"><label>Officer Full Name</label><input className="form-control" required value={woredaForm.officerFullName} onChange={e => setWoredaForm({ ...woredaForm, officerFullName: e.target.value })} /></div>
               <div className="form-group"><label>Officer Username</label><input className="form-control" required value={woredaForm.officerUsername} onChange={e => setWoredaForm({ ...woredaForm, officerUsername: e.target.value })} /></div>
-              <div className="form-group"><label>Officer Phone (Optional)</label><input className="form-control" value={woredaForm.officerPhone} onChange={e => setWoredaForm({ ...woredaForm, officerPhone: e.target.value })} placeholder="0911223344" /></div>
+              <div className="form-group"><label>Officer Phone (Optional)</label><input type="text" inputMode="numeric" maxLength={10} className="form-control" value={woredaForm.officerPhone} onChange={e => setWoredaForm({ ...woredaForm, officerPhone: sanitizeDigitsOnly(e.target.value, 10) })} placeholder="0911223344" /></div>
               <div className="form-group"><label>Officer Email (Optional)</label><input type="email" className="form-control" value={woredaForm.officerEmail} onChange={e => setWoredaForm({ ...woredaForm, officerEmail: e.target.value })} placeholder="officer@gmail.com" /></div>
               <div className="form-group">
                 <label>Officer Password</label>
-                <input type="password" className="form-control" required value={woredaForm.officerPassword} onChange={e => setWoredaForm({ ...woredaForm, officerPassword: e.target.value })} />
+                <PasswordInput required value={woredaForm.officerPassword} onChange={e => setWoredaForm({ ...woredaForm, officerPassword: e.target.value })} />
                 <PasswordRequirements password={woredaForm.officerPassword} username={woredaForm.officerUsername} />
               </div>
 
@@ -1204,11 +1261,11 @@ export const ZoneExpertPage = () => {
                   <div style={{ marginTop: '0.65rem' }}>
                     <div className="form-group"><label>Distributer Full Name</label><input className="form-control" required value={woredaForm.distFullName} onChange={e => setWoredaForm({ ...woredaForm, distFullName: e.target.value })} /></div>
                     <div className="form-group"><label>Distributer Username</label><input className="form-control" required value={woredaForm.distUsername} onChange={e => setWoredaForm({ ...woredaForm, distUsername: e.target.value })} /></div>
-                    <div className="form-group"><label>Distributer Phone (Optional)</label><input className="form-control" value={woredaForm.distPhone} onChange={e => setWoredaForm({ ...woredaForm, distPhone: e.target.value })} placeholder="0911223344" /></div>
+                    <div className="form-group"><label>Distributer Phone (Optional)</label><input type="text" inputMode="numeric" maxLength={10} className="form-control" value={woredaForm.distPhone} onChange={e => setWoredaForm({ ...woredaForm, distPhone: sanitizeDigitsOnly(e.target.value, 10) })} placeholder="0911223344" /></div>
                     <div className="form-group"><label>Distributer Email (Optional)</label><input type="email" className="form-control" value={woredaForm.distEmail} onChange={e => setWoredaForm({ ...woredaForm, distEmail: e.target.value })} placeholder="distributer@gmail.com" /></div>
                     <div className="form-group">
                       <label>Distributer Password</label>
-                      <input type="password" className="form-control" required value={woredaForm.distPassword} onChange={e => setWoredaForm({ ...woredaForm, distPassword: e.target.value })} />
+                      <PasswordInput required value={woredaForm.distPassword} onChange={e => setWoredaForm({ ...woredaForm, distPassword: e.target.value })} />
                       <PasswordRequirements password={woredaForm.distPassword} username={woredaForm.distUsername} />
                     </div>
                   </div>
@@ -1267,11 +1324,11 @@ export const ZoneExpertPage = () => {
               )}
               <div className="form-group"><label>Full Name</label><input className="form-control" required value={distForm.fullName} onChange={e => setDistForm({ ...distForm, fullName: e.target.value })} /></div>
               <div className="form-group"><label>Username</label><input className="form-control" required value={distForm.username} onChange={e => setDistForm({ ...distForm, username: e.target.value })} /></div>
-              <div className="form-group"><label>Phone (Optional)</label><input className="form-control" value={distForm.phone} onChange={e => setDistForm({ ...distForm, phone: e.target.value })} placeholder="0911223344" /></div>
+              <div className="form-group"><label>Phone (Optional)</label><input type="text" inputMode="numeric" maxLength={10} className="form-control" value={distForm.phone} onChange={e => setDistForm({ ...distForm, phone: sanitizeDigitsOnly(e.target.value, 10) })} placeholder="0911223344" /></div>
               <div className="form-group"><label>Email (Optional)</label><input type="email" className="form-control" value={distForm.email} onChange={e => setDistForm({ ...distForm, email: e.target.value })} placeholder="user@gmail.com" /></div>
               <div className="form-group">
                 <label>Password</label>
-                <input type="password" className="form-control" required value={distForm.password} onChange={e => setDistForm({ ...distForm, password: e.target.value })} />
+                <PasswordInput required value={distForm.password} onChange={e => setDistForm({ ...distForm, password: e.target.value })} />
                 <PasswordRequirements password={distForm.password} username={distForm.username} />
               </div>
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '1rem' }}>
@@ -1414,7 +1471,7 @@ export const ZoneExpertPage = () => {
         <div className="modal-overlay">
           <div className="modal-card" style={{ maxWidth: '640px' }}>
             <div className="modal-header">
-              <h3>Allocate Monthly Goods to Woredas</h3>
+              <h3>{isAm ? 'ለወረዳዎች ወርሃዊ እቃ መድብ' : 'Allocate Monthly Goods to Woredas'}</h3>
               <button className="btn btn-secondary btn-sm" onClick={() => setShowAllocModal(false)}><X size={16} /></button>
             </div>
             {modalError && (
@@ -1424,57 +1481,32 @@ export const ZoneExpertPage = () => {
             )}
             <form onSubmit={handlePublishAllocations}>
               <div className="form-group">
-                <label>Commodity (Zone Available Stock: {getZoneStockForGood(allocForm.goodsId)})</label>
+                <label>
+                  {isAm
+                    ? `እቃ (በዞን መጋዘን ያለ: ${getZoneStockForGood(allocForm.goodsId)})`
+                    : `Item (In Zone Store: ${getZoneStockForGood(allocForm.goodsId)})`}
+                </label>
                 <select className="form-control" required value={allocForm.goodsId} onChange={e => handleAllocGoodChange(e.target.value)}>
-                  <option value="">Select Commodity...</option>
+                  <option value="">{isAm ? 'እቃ ይምረጡ...' : 'Select Item...'}</option>
                   {goods.map(g => (
                     <option key={g._id} value={g._id}>
-                      {g.name} ({g.unit}) — Available: {getZoneStockForGood(g._id)}
+                      {isAm ? (g.nameAm || g.name) : g.name} ({g.unit}) — {isAm ? 'ያለ' : 'In store'}: {getZoneStockForGood(g._id)}
                     </option>
                   ))}
                 </select>
               </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr 1fr', gap: '0.5rem' }}>
-                <div className="form-group">
-                  <label>Official Price (ETB)</label>
-                  <input type="number" min="0" step="0.01" className="form-control" required value={allocForm.unitPrice} onChange={e => setAllocForm({ ...allocForm, unitPrice: e.target.value })} />
-                </div>
-                <div className="form-group">
-                  <label>Quota / Person</label>
-                  <input type="number" min="0.1" step="0.1" className="form-control" required value={allocForm.quotaPerPerson} onChange={e => setAllocForm({ ...allocForm, quotaPerPerson: e.target.value })} />
-                </div>
-                <div className="form-group">
-                  <label>Min / Household</label>
-                  <input type="number" min="0" step="0.1" className="form-control" value={allocForm.minPerHousehold} onChange={e => setAllocForm({ ...allocForm, minPerHousehold: e.target.value })} />
-                </div>
-                <div className="form-group">
-                  <label>Max / Household</label>
-                  <input type="number" min="0.1" step="0.1" className="form-control" required value={allocForm.maxPerHousehold} onChange={e => setAllocForm({ ...allocForm, maxPerHousehold: e.target.value })} />
-                </div>
-              </div>
-              <div style={{ padding: '0.45rem 0.7rem', background: '#f8fafc', borderRadius: '6px', fontSize: '0.76rem', color: '#334155', marginBottom: '0.65rem' }}>
-                <strong>Family Quota Preview:</strong>{' '}
-                {[1, 2, 3, 4, 5].map(sz => {
-                  const qpp = Number(allocForm.quotaPerPerson || 0);
-                  const minH = Number(allocForm.minPerHousehold || 0);
-                  const maxH = Number(allocForm.maxPerHousehold || 0);
-                  const val = Math.min(minH > 0 ? Math.max(minH, qpp * sz) : qpp * sz, maxH || Infinity);
-                  return `${sz}${sz === 5 ? '+' : ''} mem: ${val}`;
-                }).join(' • ')}
-              </div>
-
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
                 <span style={{ fontSize: '0.82rem', fontWeight: 600 }}>
-                  Woreda Allocations (Total Entered:{' '}
+                  {isAm ? 'የወረዳ መጠኖች' : 'Woreda Quantities'} ({isAm ? 'ጠቅላላ' : 'Total'}:{' '}
                   {Object.values(allocForm.quantities).reduce((s, v) => s + (Number(v) || 0), 0)} / {getZoneStockForGood(allocForm.goodsId)})
                 </span>
                 <button type="button" className="btn btn-secondary btn-sm" onClick={handleAutoDistributeEqual}>
-                  Split Equally
+                  {isAm ? 'እኩል አከፋፍል' : 'Split Equally'}
                 </button>
               </div>
 
-              <div style={{ maxHeight: '220px', overflowY: 'auto', border: '1px solid #e2e8f0', borderRadius: '8px', padding: '0.5rem', marginBottom: '0.75rem' }}>
+              <div style={{ maxHeight: '200px', overflowY: 'auto', border: '1px solid #e2e8f0', borderRadius: '8px', padding: '0.5rem', marginBottom: '0.85rem' }}>
                 {woredas.map(w => (
                   <div key={w._id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.35rem 0.25rem', borderBottom: '1px solid #f1f5f9' }}>
                     <span><strong>{w.name}</strong> <code style={{ fontSize: '0.75rem' }}>{w.code}</code></span>
@@ -1484,7 +1516,7 @@ export const ZoneExpertPage = () => {
                       step="0.01"
                       className="form-control"
                       style={{ width: '120px' }}
-                      placeholder="Qty"
+                      placeholder={isAm ? 'መጠን' : 'Qty'}
                       value={allocForm.quantities[w._id] ?? ''}
                       onChange={e => setAllocForm(prev => ({
                         ...prev,
@@ -1495,16 +1527,99 @@ export const ZoneExpertPage = () => {
                 ))}
               </div>
 
+              <div style={{ padding: '0.75rem', background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px', marginBottom: '0.75rem' }}>
+                <div style={{ fontWeight: 700, fontSize: '0.84rem', marginBottom: '0.5rem', color: '#0f172a' }}>
+                  {isAm ? 'ዋጋ እና ኮታ' : 'Price and quota'}
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))', gap: '0.5rem' }}>
+                  <div className="form-group" style={{ marginBottom: 0 }}>
+                    <label>{isAm ? 'ዋጋ (ብር)' : 'Price (ETB)'}</label>
+                    <input type="number" min="0" step="0.01" className="form-control" required value={allocForm.unitPrice} onChange={e => setAllocForm({ ...allocForm, unitPrice: e.target.value })} />
+                  </div>
+                  <div className="form-group" style={{ marginBottom: 0 }}>
+                    <label>{isAm ? 'ለ1 ሰው' : 'Quota / Person'}</label>
+                    <input type="number" min="0.1" step="0.1" className="form-control" required value={allocForm.quotaPerPerson} onChange={e => setAllocForm({ ...allocForm, quotaPerPerson: e.target.value })} />
+                  </div>
+                  <div className="form-group" style={{ marginBottom: 0 }}>
+                    <label>{isAm ? 'ዝቅተኛ / ቤተሰብ' : 'Min / Household'}</label>
+                    <input type="number" min="0" step="0.1" className="form-control" value={allocForm.minPerHousehold} onChange={e => setAllocForm({ ...allocForm, minPerHousehold: e.target.value })} />
+                  </div>
+                  <div className="form-group" style={{ marginBottom: 0 }}>
+                    <label>{isAm ? 'ከፍተኛ / ቤተሰብ' : 'Max / Household'}</label>
+                    <input type="number" min="0.1" step="0.1" className="form-control" required value={allocForm.maxPerHousehold} onChange={e => setAllocForm({ ...allocForm, maxPerHousehold: e.target.value })} />
+                  </div>
+                </div>
+                <div style={{ marginTop: '0.5rem', fontSize: '0.76rem', color: '#334155' }}>
+                  <strong>{isAm ? 'የቤተሰብ ኮታ' : 'Family Quota Preview'}:</strong>{' '}
+                  {[1, 2, 3, 4, 5].map(sz => {
+                    const qpp = Number(allocForm.quotaPerPerson || 0);
+                    const minH = Number(allocForm.minPerHousehold || 0);
+                    const maxH = Number(allocForm.maxPerHousehold || 0);
+                    const val = Math.min(minH > 0 ? Math.max(minH, qpp * sz) : qpp * sz, maxH || Infinity);
+                    return `${sz}${sz === 5 ? '+' : ''} ${isAm ? 'ሰው' : 'mem'}: ${val}`;
+                  }).join(' • ')}
+                </div>
+              </div>
+
               <div className="form-group">
-                <label>Allocation Note (Optional)</label>
-                <input className="form-control" value={allocForm.note} onChange={e => setAllocForm({ ...allocForm, note: e.target.value })} placeholder="Monthly allocation directive..." />
+                <label>{isAm ? 'ማስታወሻ (አማራጭ)' : 'Note (Optional)'}</label>
+                <input className="form-control" value={allocForm.note} onChange={e => setAllocForm({ ...allocForm, note: e.target.value })} placeholder={isAm ? 'ወርሃዊ መመሪያ...' : 'Monthly allocation directive...'} />
               </div>
 
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem' }}>
-                <button type="button" className="btn btn-secondary" onClick={() => setShowAllocModal(false)}>Cancel</button>
-                <button type="submit" className="btn btn-primary">Publish Monthly Allocations</button>
+                <button type="button" className="btn btn-secondary" onClick={() => setShowAllocModal(false)}>{isAm ? 'ሰርዝ' : 'Cancel'}</button>
+                <button type="submit" className="btn btn-primary">{isAm ? 'ድልድል አትም' : 'Publish Allocations'}</button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Allocation Details */}
+      {allocDetailItem && (
+        <div className="modal-overlay">
+          <div className="modal-card" style={{ maxWidth: '480px' }}>
+            <div className="modal-header">
+              <h3>{isAm ? 'የድልድል ዝርዝር' : 'Allocation Details'}</h3>
+              <button className="btn btn-secondary btn-sm" onClick={() => setAllocDetailItem(null)}><X size={16} /></button>
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem', fontSize: '0.88rem' }}>
+              <div><strong>{isAm ? 'ወረዳ' : 'Woreda'}:</strong> {allocDetailItem.toLocationId?.name || '—'}</div>
+              <div>
+                <strong>{isAm ? 'እቃ' : 'Item'}:</strong>{' '}
+                {isAm ? (allocDetailItem.goodsId?.nameAm || allocDetailItem.goodsId?.name) : allocDetailItem.goodsId?.name} ({allocDetailItem.allocatedQuantity} {allocDetailItem.goodsId?.unit})
+              </div>
+              <div><strong>{isAm ? 'ወር / ጊዜ' : 'Period'}:</strong> <code>{allocDetailItem.periodKey}</code></div>
+              <div><strong>{isAm ? 'ዋጋ' : 'Price'}:</strong> {allocDetailItem.unitPrice} ETB</div>
+              <div>
+                <strong>{isAm ? 'ኮታ' : 'Quota'}:</strong> {allocDetailItem.quotaPerPerson}/{isAm ? 'ሰው' : 'person'} ({isAm ? 'ዝቅተኛ' : 'min'} {allocDetailItem.minPerHousehold || 0}, {isAm ? 'ከፍተኛ' : 'max'} {allocDetailItem.maxPerHousehold})
+              </div>
+              <div>
+                <strong>{isAm ? 'አከፋፋይ' : 'Distributer'}:</strong> {allocDetailItem.assignedDistributerId?.fullName || '—'}
+              </div>
+              <div>
+                <strong>{isAm ? 'ደብዳቤ' : 'Collection Letter'}:</strong>{' '}
+                {allocDetailItem.letterNo ? (
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    style={{ marginLeft: '0.35rem' }}
+                    onClick={() => {
+                      const target = allocDetailItem;
+                      setAllocDetailItem(null);
+                      setSelectedLetter(target);
+                    }}
+                  >
+                    <FileText size={13} /> {allocDetailItem.letterNo}
+                  </button>
+                ) : (
+                  <span style={{ color: 'var(--text-muted)' }}>{isAm ? 'ደብዳቤ በመጠባበቅ ላይ' : 'Waiting for letter'}</span>
+                )}
+              </div>
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '1rem' }}>
+              <button type="button" className="btn btn-secondary" onClick={() => setAllocDetailItem(null)}>{isAm ? 'ዝጋ' : 'Close'}</button>
+            </div>
           </div>
         </div>
       )}

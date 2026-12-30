@@ -521,8 +521,155 @@ const setStockLevel = async (req, res) => {
   }
 };
 
+/**
+ * Read-only store summary scoped to the user's own office (or authorized child office if requested).
+ * Returns overall totals (received, givenOut, availableNow), per-commodity summary + batches,
+ * and the last 5 stock movements.
+ */
+const getStoreSummary = async (req, res) => {
+  try {
+    const userLocId = getUserLocationId(req.user);
+    if (!userLocId) {
+      return errorResponse(res, 'Office location is required to view store summary', 403);
+    }
+
+    const requestedLocId = req.query.locationId || userLocId;
+    const scope = await resolveScopedLocationFilter(req.user, requestedLocId);
+    if (!scope.authorized) {
+      return errorResponse(res, 'Access denied for this office store summary', 403);
+    }
+
+    const targetLocId = scope.filterValue || userLocId;
+    const now = new Date();
+
+    const [batches, movementTotals, recentMovements] = await Promise.all([
+      Inventory.find({ locationId: targetLocId, quantity: { $gt: 0 } })
+        .populate('goodsId', 'name nameAm unit category')
+        .populate('locationId', 'name nameAm code type')
+        .sort({ expiryDate: 1 })
+        .lean(),
+      StockMovement.aggregate([
+        { $match: { locationId: new (require('mongoose').Types.ObjectId)(targetLocId) } },
+        {
+          $group: {
+            _id: { goodsId: '$goodsId', type: '$type' },
+            total: { $sum: '$quantityChange' }
+          }
+        }
+      ]),
+      StockMovement.find({ locationId: targetLocId })
+        .populate('goodsId', 'name nameAm unit')
+        .populate('createdBy', 'fullName username')
+        .sort({ createdAt: -1 })
+        .limit(5)
+        .lean()
+    ]);
+
+    const itemMap = new Map();
+
+    const ensureItem = (goodsDoc) => {
+      if (!goodsDoc) return null;
+      const gId = (goodsDoc._id || goodsDoc).toString();
+      if (!itemMap.has(gId)) {
+        itemMap.set(gId, {
+          goodsId: gId,
+          name: goodsDoc.name || 'Unknown Item',
+          nameAm: goodsDoc.nameAm || goodsDoc.name || 'Unknown Item',
+          unit: goodsDoc.unit || '',
+          received: 0,
+          givenOut: 0,
+          available: 0,
+          nearestExpiry: null,
+          batches: []
+        });
+      }
+      return itemMap.get(gId);
+    };
+
+    // Populate from batches (usable available stock = non-expired, status === 'available')
+    for (const b of batches) {
+      const entry = ensureItem(b.goodsId);
+      if (!entry) continue;
+      const exp = b.expiryDate ? new Date(b.expiryDate) : null;
+      const isExpired = exp ? exp <= now || b.status === 'expired' : b.status === 'expired';
+      if (!isExpired && b.status === 'available') {
+        entry.available += Number(b.quantity || 0);
+      }
+      if (exp && (!entry.nearestExpiry || exp < new Date(entry.nearestExpiry))) {
+        entry.nearestExpiry = exp;
+      }
+      entry.batches.push({
+        _id: b._id,
+        batchNumber: b.batchNumber,
+        quantity: b.quantity,
+        expiryDate: b.expiryDate,
+        receivedDate: b.receivedDate,
+        status: isExpired ? 'expired' : b.status
+      });
+    }
+
+    // Fetch missing Goods metadata for items that had movements but 0 current batches
+    const missingGoodsIds = [];
+    for (const m of movementTotals) {
+      const gId = m._id?.goodsId?.toString();
+      if (gId && !itemMap.has(gId)) {
+        missingGoodsIds.push(gId);
+      }
+    }
+    if (missingGoodsIds.length > 0) {
+      const extraGoods = await Goods.find({ _id: { $in: missingGoodsIds } })
+        .select('name nameAm unit category')
+        .lean();
+      for (const g of extraGoods) {
+        ensureItem(g);
+      }
+    }
+
+    // Apply movement totals
+    for (const m of movementTotals) {
+      const gId = m._id?.goodsId?.toString();
+      const type = m._id?.type;
+      const total = Number(m.total || 0);
+      const entry = itemMap.get(gId);
+      if (!entry) continue;
+      if (type === 'receipt' || type === 'transfer_in') {
+        entry.received += Math.abs(total);
+      } else if (type === 'transfer_out' || type === 'distribution') {
+        entry.givenOut += Math.abs(total);
+      } else if (type === 'reversal') {
+        entry.givenOut = Math.max(0, entry.givenOut - Math.abs(total));
+      }
+    }
+
+    const items = Array.from(itemMap.values()).sort((a, b) => a.name.localeCompare(b.name));
+    const totals = items.reduce(
+      (acc, item) => {
+        acc.received += item.received;
+        acc.givenOut += item.givenOut;
+        acc.availableNow += item.available;
+        return acc;
+      },
+      { received: 0, givenOut: 0, availableNow: 0 }
+    );
+
+    return successResponse(
+      res,
+      {
+        locationId: targetLocId,
+        totals,
+        items,
+        recentMovements
+      },
+      'Store summary retrieved successfully'
+    );
+  } catch (err) {
+    return errorResponse(res, 'Failed to fetch store summary', 500);
+  }
+};
+
 module.exports = {
   getInventory,
+  getStoreSummary,
   receiveSupplierStock,
   adjustStock,
   writeOffStock,

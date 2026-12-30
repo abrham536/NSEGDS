@@ -20,6 +20,7 @@ router.use(authenticate);
 
 // Operational inventory read endpoints (Admin excluded per Section 4.1)
 router.get('/', requireRoles('zone_officer', 'woreda_officer', 'kebele_officer', 'distributer'), validate(listInventorySchema), inventoryController.getInventory);
+router.get('/store-summary', requireRoles('zone_officer', 'woreda_officer', 'kebele_officer', 'distributer'), inventoryController.getStoreSummary);
 router.get('/expiring', requireRoles('zone_officer', 'woreda_officer', 'kebele_officer', 'distributer'), validate(expiringQuerySchema), inventoryController.getExpiringBatches);
 router.get('/movements', requireRoles('zone_officer', 'woreda_officer', 'kebele_officer', 'distributer'), validate(movementsQuerySchema), inventoryController.getStockMovements);
 router.get('/levels', requireRoles('zone_officer', 'woreda_officer', 'kebele_officer', 'distributer'), inventoryController.getStockLevels);

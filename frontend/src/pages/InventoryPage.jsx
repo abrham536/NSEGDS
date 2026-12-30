@@ -1,7 +1,9 @@
 import React, { useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import api from '../api/client';
 import { validateFutureDate, extractApiErrorMessage } from '../utils/formValidators';
+import { StoreSummaryTable } from '../components/StoreSummaryTable';
 import {
   Package,
   PlusCircle,
@@ -15,7 +17,9 @@ import {
 } from 'lucide-react';
 
 export const InventoryPage = () => {
-  const { user, hasRole } = useAuth();
+  const { user, hasRole, currentLanguage } = useAuth();
+  const isAm = currentLanguage === 'am';
+  const [searchParams, setSearchParams] = useSearchParams();
   const userLocationId = user?.location?._id || user?.locationId?._id || user?.locationId || '';
   const userLocationType = user?.location?.type || user?.locationId?.type || '';
 
@@ -25,6 +29,7 @@ export const InventoryPage = () => {
 
   const [activeTab, setActiveTab] = useState('batches'); // 'batches' | 'counts' | 'movements' | 'approvals'
   const [inventory, setInventory] = useState([]);
+  const [storeSummary, setStoreSummary] = useState({ items: [], totals: { received: 0, givenOut: 0, availableNow: 0 } });
   const [stockCounts, setStockCounts] = useState([]);
   const [adjustmentRequests, setAdjustmentRequests] = useState([]);
   const [movements, setMovements] = useState([]);
@@ -70,8 +75,12 @@ export const InventoryPage = () => {
       const movParams = { ...params };
       if (movementType) movParams.type = movementType;
 
-      const [invRes, cntRes, movRes, lvlRes, goodsRes, locRes, adjReqRes] = await Promise.all([
+      const summaryParams = {};
+      if (selectedLocation) summaryParams.locationId = selectedLocation;
+
+      const [invRes, sumRes, cntRes, movRes, lvlRes, goodsRes, locRes, adjReqRes] = await Promise.all([
         api.get('/inventory', { params }),
+        api.get('/inventory/store-summary', { params: summaryParams }).catch(() => ({ data: { success: false } })),
         api.get('/inventory/stock-counts', { params }),
         api.get('/inventory/movements', { params: movParams }),
         api.get('/inventory/levels'),
@@ -81,6 +90,7 @@ export const InventoryPage = () => {
       ]);
 
       if (invRes.data.success) setInventory(invRes.data.data || []);
+      if (sumRes.data.success) setStoreSummary(sumRes.data.data || { items: [], totals: { received: 0, givenOut: 0, availableNow: 0 } });
       if (cntRes.data.success) setStockCounts(cntRes.data.data || []);
       if (movRes.data.success) setMovements(movRes.data.data || []);
       if (lvlRes.data.success) setStockLevels(lvlRes.data.data || []);
@@ -88,7 +98,7 @@ export const InventoryPage = () => {
       if (locRes.data.success) setLocations(locRes.data.data || []);
       if (adjReqRes.data.success) setAdjustmentRequests(adjReqRes.data.data || []);
     } catch (err) {
-      setErrorMsg(extractApiErrorMessage(err, 'Failed to load inventory data'));
+      setErrorMsg(extractApiErrorMessage(err, isAm ? 'የመጋዘን መረጃ መጫን አልተቻለም' : 'Failed to load store management data'));
     } finally {
       setLoading(false);
     }
@@ -97,6 +107,17 @@ export const InventoryPage = () => {
   useEffect(() => {
     fetchData();
   }, [selectedGood, selectedLocation, movementType]);
+
+  useEffect(() => {
+    const action = searchParams.get('action');
+    if (action === 'receive' && isZoneDistributer) {
+      setShowReceiveModal(true);
+      setSearchParams({}, { replace: true });
+    } else if (action === 'count' && isDistributer) {
+      setShowCountModal(true);
+      setSearchParams({}, { replace: true });
+    }
+  }, [searchParams, isZoneDistributer, isDistributer]);
 
   const handleReceiveStock = async (e) => {
     e.preventDefault();
@@ -332,27 +353,29 @@ export const InventoryPage = () => {
         <div>
           <h2 style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
             <Package size={22} color="var(--primary)" />
-            Inventory, FEFO Batches &amp; Physical Stock Counts
+            {isAm ? 'የመጋዘን አስተዳደር' : 'Store Management'}
           </h2>
           <p style={{ color: 'var(--text-muted)', fontSize: '0.88rem' }}>
-            Single permanent ledger (BR-05–BR-07, BR-19): Supplier stock enters only at Zone; adjustments require a reason; counts reconcile shelf vs. book balance.
+            {isAm
+              ? 'በመጋዘን ውስጥ ያሉ እቃዎችን፣ የተቀበሉትን፣ የወጡትን እና የማብቂያ ቀኖችን ይመልከቱ። ባቾችን ለማየት እቃውን ይጫኑ።'
+              : 'View items in store, received totals, given out totals, usable available stock, and expiry dates. Click any item to view its batches.'}
           </p>
         </div>
 
         <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
           {isZoneDistributer && (
             <button className="btn btn-primary" onClick={() => setShowReceiveModal(true)}>
-              <PlusCircle size={16} /> Receive Supplier Stock (Zone)
+              <PlusCircle size={16} /> {isAm ? 'ከአቅራቢ ይቀበሉ' : 'Receive from Supplier'}
             </button>
           )}
           {isDistributer && (
             <button className="btn btn-secondary" onClick={() => setShowCountModal(true)}>
-              <ClipboardCheck size={16} /> Record Physical Count
+              <ClipboardCheck size={16} /> {isAm ? 'ክምችት ይቁጠሩ' : 'Count Stock'}
             </button>
           )}
           {isOfficer && (
             <button className="btn btn-secondary" onClick={() => setShowLevelModal(true)}>
-              <Sliders size={16} /> Set Office Min Stock
+              <Sliders size={16} /> {isAm ? 'ዝቅተኛ የክምችት ገደብ' : 'Low Stock Limit'}
             </button>
           )}
         </div>
@@ -361,50 +384,67 @@ export const InventoryPage = () => {
       {successMsg && <div className="alert-banner alert-success" style={{ marginBottom: '1rem' }}><CheckCircle size={16} /> {successMsg}</div>}
       {errorMsg && <div className="alert-banner alert-danger" style={{ marginBottom: '1rem' }}><AlertTriangle size={16} /> {errorMsg}</div>}
 
-      {/* Tabs */}
-      <div className="tabs" style={{ marginBottom: '1rem' }}>
-        <button className={`tab-btn ${activeTab === 'batches' ? 'active' : ''}`} onClick={() => setActiveTab('batches')}>
-          <Package size={15} /> Batch Inventory ({inventory.length})
-        </button>
-        <button className={`tab-btn ${activeTab === 'counts' ? 'active' : ''}`} onClick={() => setActiveTab('counts')}>
-          <ClipboardCheck size={15} /> Physical Stock Counts ({stockCounts.length})
-        </button>
-        <button className={`tab-btn ${activeTab === 'movements' ? 'active' : ''}`} onClick={() => setActiveTab('movements')}>
-          <History size={15} /> Permanent Stock Ledger ({movements.length})
-        </button>
-        <button className={`tab-btn ${activeTab === 'approvals' ? 'active' : ''}`} onClick={() => setActiveTab('approvals')}>
-          <CheckCircle size={15} /> Adjustment Approvals ({adjustmentRequests.filter(r => r.status === 'pending').length} pending)
-        </button>
-      </div>
+      {/* Tabs (hidden for Distributers to keep Store Management simple) */}
+      {!isDistributer && (() => {
+        const pendingAdjustmentsCount = adjustmentRequests.filter(r => r.status === 'pending').length;
+        return (
+          <div className="tabs" style={{ marginBottom: '1rem' }}>
+            <button className={`tab-btn ${activeTab === 'batches' ? 'active' : ''}`} onClick={() => setActiveTab('batches')}>
+              <Package size={15} /> {isAm ? 'ክምችት' : 'Stock'} ({storeSummary.items?.length || 0})
+            </button>
+            {pendingAdjustmentsCount > 0 && (
+              <button className={`tab-btn ${activeTab === 'approvals' ? 'active' : ''}`} onClick={() => setActiveTab('approvals')}>
+                <CheckCircle size={15} /> {isAm ? 'የማስተካከያ ማጽደቂያዎች' : 'Adjustment Approvals'} ({pendingAdjustmentsCount} {isAm ? 'በመጠባበቅ' : 'pending'})
+              </button>
+            )}
+          </div>
+        );
+      })()}
 
-      {/* Filters */}
-      <div className="card" style={{ marginBottom: '1rem', display: 'flex', gap: '0.75rem', flexWrap: 'wrap' }}>
-        <select className="form-control" style={{ maxWidth: '220px' }} value={selectedGood} onChange={e => setSelectedGood(e.target.value)}>
-          <option value="">All Commodities</option>
-          {goodsList.map(g => <option key={g._id} value={g._id}>{g.name}</option>)}
-        </select>
-        <select className="form-control" style={{ maxWidth: '240px' }} value={selectedLocation} onChange={e => setSelectedLocation(e.target.value)}>
-          <option value="">All Accessible Offices</option>
-          {locations.map(l => <option key={l._id} value={l._id}>{l.name} ({l.type})</option>)}
-        </select>
-        {activeTab === 'movements' && (
-          <select className="form-control" style={{ maxWidth: '200px' }} value={movementType} onChange={e => setMovementType(e.target.value)}>
-            <option value="">All Movement Types</option>
-            <option value="receipt">Supplier Receipt</option>
-            <option value="transfer_out">Transfer Out</option>
-            <option value="transfer_in">Transfer In</option>
-            <option value="distribution">Distribution</option>
-            <option value="reversal">Reversal</option>
-            <option value="adjustment">Adjustment</option>
-            <option value="write_off">Write-Off</option>
+      {/* Filters (only for Officers or non-summary tabs) */}
+      {!isDistributer && (
+        <div className="card" style={{ marginBottom: '1rem', display: 'flex', gap: '0.75rem', flexWrap: 'wrap' }}>
+          <select className="form-control" style={{ maxWidth: '220px' }} value={selectedGood} onChange={e => setSelectedGood(e.target.value)}>
+            <option value="">{isAm ? 'ሁሉም እቃዎች' : 'All Commodities'}</option>
+            {goodsList.map(g => <option key={g._id} value={g._id}>{isAm ? g.nameAm || g.name : g.name}</option>)}
           </select>
-        )}
-      </div>
+          <select className="form-control" style={{ maxWidth: '240px' }} value={selectedLocation} onChange={e => setSelectedLocation(e.target.value)}>
+            <option value="">{isAm ? 'ሁሉም ተደራሽ ቢሮዎች' : 'All Accessible Offices'}</option>
+            {locations.map(l => <option key={l._id} value={l._id}>{l.name} ({l.type})</option>)}
+          </select>
+          {activeTab === 'movements' && (
+            <select className="form-control" style={{ maxWidth: '200px' }} value={movementType} onChange={e => setMovementType(e.target.value)}>
+              <option value="">All Movement Types</option>
+              <option value="receipt">Supplier Receipt</option>
+              <option value="transfer_out">Transfer Out</option>
+              <option value="transfer_in">Transfer In</option>
+              <option value="distribution">Distribution</option>
+              <option value="reversal">Reversal</option>
+              <option value="adjustment">Adjustment</option>
+              <option value="write_off">Write-Off</option>
+            </select>
+          )}
+        </div>
+      )}
 
-      {activeTab === 'batches' && (
+      {(isDistributer || activeTab === 'batches') && (
         <>
-          <div className="table-container" style={{ marginBottom: '1.25rem' }}>
-            <table>
+          <StoreSummaryTable
+            items={(storeSummary.items || []).filter(it => !selectedGood || it.goodsId === selectedGood)}
+            loading={loading}
+            isAm={isAm}
+            canManageBatches={isDistributer}
+            onAdjustBatch={(b) => {
+              setSelectedBatch({ ...b, locationId: userLocationId });
+              setLinkedStockCountId(null);
+              setAdjustForm({ newQuantity: String(b.quantity), reason: '' });
+              setShowAdjustModal(true);
+            }}
+            onWriteOffBatch={(b) => handleWriteOff({ ...b, locationId: userLocationId })}
+          />
+          {!isDistributer && (
+            <div className="table-container" style={{ marginBottom: '1.25rem' }}>
+              <table>
               <thead>
                 <tr>
                   <th>Office</th>
@@ -470,6 +510,7 @@ export const InventoryPage = () => {
               </tbody>
             </table>
           </div>
+          )}
 
           {stockLevels.length > 0 && (
             <div className="card">

@@ -84,18 +84,13 @@ describe('Centralized Zod Validation Middleware & Revised Business Rules', () =>
       expect(ethiopianPhoneSchema().safeParse('0811223344').success).toBe(false);
     });
 
-    test('householdPhoneSchema normalizes and validates 10-digit and +251 Ethiopian phones', () => {
+    test('householdPhoneSchema enforces strict 10-digit numeric Ethiopian phones (09 or 07)', () => {
       expect(householdPhoneSchema().safeParse('0911223344').success).toBe(true);
       expect(householdPhoneSchema().safeParse('0711223344').success).toBe(true);
 
-      const intlRes = householdPhoneSchema().safeParse('+251911223344');
-      expect(intlRes.success).toBe(true);
-      expect(intlRes.data).toBe('0911223344');
-
-      const hyphenRes = householdPhoneSchema().safeParse('0911-22-33-44');
-      expect(hyphenRes.success).toBe(true);
-      expect(hyphenRes.data).toBe('0911223344');
-
+      expect(householdPhoneSchema().safeParse('+251911223344').success).toBe(false);
+      expect(householdPhoneSchema().safeParse('09112233445').success).toBe(false);
+      expect(householdPhoneSchema().safeParse('0911-22-33-44').success).toBe(false);
       expect(householdPhoneSchema().safeParse('091122334').success).toBe(false);
       expect(householdPhoneSchema().safeParse('091122334a').success).toBe(false);
       expect(householdPhoneSchema().safeParse('0811223344').success).toBe(false);
@@ -216,15 +211,25 @@ describe('Centralized Zod Validation Middleware & Revised Business Rules', () =>
       expect(valid.success).toBe(true);
       expect(valid.data.familyMembers.length).toBe(2);
 
-      const hyphenPhoneParsed = registerBeneficiarySchema.body.safeParse({
-        headName: 'Abebe Kebede',
-        gender: 'male',
-        faydaId: '1234567890123456',
-        phone: '0911-223344',
-        kebeleId: VALID_ID_1
-      });
-      expect(hyphenPhoneParsed.success).toBe(true);
-      expect(hyphenPhoneParsed.data.phone).toBe('0911223344');
+      expect(
+        registerBeneficiarySchema.body.safeParse({
+          headName: 'Abebe Kebede',
+          gender: 'male',
+          faydaId: '1234567890123456',
+          phone: '0911-223344',
+          kebeleId: VALID_ID_1
+        }).success
+      ).toBe(false);
+
+      expect(
+        registerBeneficiarySchema.body.safeParse({
+          headName: 'Abebe Kebede',
+          gender: 'male',
+          faydaId: '1234567890123456',
+          phone: '09112233445',
+          kebeleId: VALID_ID_1
+        }).success
+      ).toBe(false);
 
       expect(
         registerBeneficiarySchema.body.safeParse({

@@ -56,7 +56,7 @@ export const validatePassword = (password, username = '') => {
   const uppercaseOk = /[A-Z]/.test(password);
   const lowercaseOk = /[a-z]/.test(password);
   const numberOk = /[0-9]/.test(password);
-  const specialOk = /[^A-Za-z0-9\s]/.test(password);
+  const specialOk = /[^A-Za-z0-9\s.]/.test(password);
   const notNumbersOnly = !/^\d+$/.test(password);
   const notLettersOnly = !/^[a-zA-Z]+$/.test(password);
   const notOnlyNumbersOrLetters = notNumbersOnly && notLettersOnly;

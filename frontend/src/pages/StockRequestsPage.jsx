@@ -16,7 +16,8 @@ import {
 } from 'lucide-react';
 
 export const StockRequestsPage = () => {
-  const { user, hasRole } = useAuth();
+  const { user, hasRole, currentLanguage } = useAuth();
+  const isAm = currentLanguage === 'am';
   const [searchParams, setSearchParams] = useSearchParams();
   const currentUserId = (user?.id || user?._id || '').toString();
   const userLocationId = user?.location?._id || user?.locationId?._id || user?.locationId || '';
@@ -58,7 +59,10 @@ export const StockRequestsPage = () => {
   const fetchData = async (silent = false) => {
     try {
       if (!silent) setLoading(true);
-      const params = statusFilter ? { status: statusFilter } : {};
+      const apiStatus = ['dispatched', 'received', 'received_with_shortage'].includes(statusFilter)
+        ? statusFilter
+        : '';
+      const params = apiStatus ? { status: apiStatus } : {};
       const [ordRes, gRes] = await Promise.all([
         api.get('/supply-orders', { params }),
         api.get('/goods')
@@ -66,7 +70,7 @@ export const StockRequestsPage = () => {
       if (ordRes.data.success) setOrders(ordRes.data.data || []);
       if (gRes.data.success) setGoodsList(gRes.data.data || []);
     } catch (err) {
-      if (!silent) setErrorMsg(extractApiErrorMessage(err, 'Failed to load supply orders'));
+      if (!silent) setErrorMsg(extractApiErrorMessage(err, isAm ? 'መላኪያዎችን መጫን አልተቻለም' : 'Failed to load deliveries'));
     } finally {
       if (!silent) setLoading(false);
     }
@@ -431,22 +435,30 @@ export const StockRequestsPage = () => {
     ? orders.filter(o => (o.fromLocationId?._id || o.fromLocationId)?.toString() === userLocationId?.toString() && o.status === 'approved').length
     : 0;
 
+  const displayedOrders = orders.filter((o) => {
+    if (statusFilter === 'waiting') return o.status === 'pending' || o.status === 'approved';
+    if (statusFilter === 'pending' || statusFilter === 'approved') return o.status === statusFilter;
+    return true;
+  });
+
   return (
     <div>
       <div className="page-header">
         <div>
           <h2 style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
             <ArrowRightLeft size={22} color="var(--primary)" />
-            Goods Requests &amp; Transfers
+            {isAm ? 'መላኪያዎች' : 'Deliveries'}
           </h2>
           <p style={{ color: 'var(--text-muted)', fontSize: '0.88rem' }}>
-            Pending &rarr; Approved (Print Pickup Authorization) &rarr; Sent (FEFO) &rarr; Received. Auto-refreshes every 15 seconds.
+            {isAm
+              ? 'ጸድቋል → ተልኳል → ደርሷል።'
+              : 'Approved → Sent → Received.'}
           </p>
         </div>
 
         {canSubmitOrder && (
           <button className="btn btn-primary" onClick={() => setShowCreateModal(true)}>
-            <PlusCircle size={16} /> Request Goods
+            <PlusCircle size={16} /> {isAm ? 'እቃ ይጠይቁ' : 'Request Goods'}
           </button>
         )}
       </div>
@@ -482,45 +494,47 @@ export const StockRequestsPage = () => {
 
       <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginBottom: '1rem' }}>
         {[
-          { key: '', label: 'All' },
-          { key: 'pending', label: 'Pending' },
-          { key: 'approved', label: 'Approved' },
-          { key: 'dispatched', label: 'Sent' },
-          { key: 'received', label: 'Received' },
-          { key: 'received_with_shortage', label: 'Shortage' },
-          { key: 'rejected', label: 'Rejected' },
-          { key: 'cancelled', label: 'Cancelled' }
-        ].map(tab => (
-          <button
-            key={tab.key || 'all'}
-            className={`btn btn-sm ${statusFilter === tab.key ? 'btn-primary' : 'btn-secondary'}`}
-            onClick={() => handleFilterChange(tab.key)}
-          >
-            {tab.label}
-          </button>
-        ))}
+          { key: '', label: isAm ? 'ሁሉም' : 'All' },
+          { key: 'waiting', label: isAm ? 'በመጠባበቅ' : 'Waiting' },
+          { key: 'dispatched', label: isAm ? 'ተልኳል' : 'Sent' },
+          { key: 'received', label: isAm ? 'ደርሷል' : 'Received' },
+          { key: 'received_with_shortage', label: isAm ? 'እጥረት' : 'Shortage' }
+        ].map(tab => {
+          const isActiveTab =
+            statusFilter === tab.key ||
+            (tab.key === 'waiting' && (statusFilter === 'pending' || statusFilter === 'approved'));
+          return (
+            <button
+              key={tab.key || 'all'}
+              className={`btn btn-sm ${isActiveTab ? 'btn-primary' : 'btn-secondary'}`}
+              onClick={() => handleFilterChange(tab.key)}
+            >
+              {tab.label}
+            </button>
+          );
+        })}
       </div>
 
       <div className="table-container">
         <table>
           <thead>
             <tr>
-              <th>Order No / Transfer Note</th>
-              <th>From (Requester)</th>
-              <th>To (Supplier)</th>
-              <th>Items</th>
-              <th>Status</th>
-              <th>Updated</th>
-              <th>Actions</th>
+              <th>{isAm ? 'የትዕዛዝ ቁጥር' : 'Order No'}</th>
+              <th>{isAm ? 'ከ' : 'From'}</th>
+              <th>{isAm ? 'ወደ' : 'To'}</th>
+              <th>{isAm ? 'እቃዎች' : 'Items'}</th>
+              <th>{isAm ? 'ሁኔታ' : 'Status'}</th>
+              <th>{isAm ? 'የተሻሻለበት' : 'Updated'}</th>
+              <th>{isAm ? 'ድርጊቶች' : 'Actions'}</th>
             </tr>
           </thead>
           <tbody>
             {loading ? (
-              <tr><td colSpan="7" style={{ textAlign: 'center' }}>Loading supply orders...</td></tr>
-            ) : orders.length === 0 ? (
-              <tr><td colSpan="7" style={{ textAlign: 'center', color: 'var(--text-muted)' }}>No supply orders found.</td></tr>
+              <tr><td colSpan="7" style={{ textAlign: 'center' }}>{isAm ? 'መላኪያዎችን በመጫን ላይ...' : 'Loading deliveries...'}</td></tr>
+            ) : displayedOrders.length === 0 ? (
+              <tr><td colSpan="7" style={{ textAlign: 'center', color: 'var(--text-muted)' }}>{isAm ? 'ምንም መላኪያ አልተገኘም።' : 'No deliveries found.'}</td></tr>
             ) : (
-              orders.map(order => {
+              displayedOrders.map(order => {
                 const fromId = order.fromLocationId?._id || order.fromLocationId;
                 const toId = order.toLocationId?._id || order.toLocationId;
                 const isRequesterOffice = userLocationId && fromId?.toString() === userLocationId.toString();
@@ -536,35 +550,32 @@ export const StockRequestsPage = () => {
 
                 return (
                   <tr key={order._id}>
-                    <td>
+                    <td style={{ whiteSpace: 'nowrap' }}>
                       <strong>{order.orderNo}</strong>
-                      {order.collectionLetterNo && (
-                        <div style={{ fontSize: '0.75rem', marginTop: '0.2rem', color: '#166534' }}>
-                          Letter: <code>{order.collectionLetterNo}</code>
-                        </div>
-                      )}
-                      {order.transfer_note_number && (
-                        <div style={{ fontSize: '0.75rem', marginTop: '0.2rem' }}>
-                          <code>{order.transfer_note_number}</code>
-                        </div>
-                      )}
-                      {order.assignedDistributerId && (
-                        <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)', marginTop: '0.15rem' }}>
-                          Collector: {order.assignedDistributerId.fullName}
-                        </div>
-                      )}
                     </td>
-                    <td>{order.fromLocationId?.name || '—'}</td>
                     <td>{order.toLocationId?.name || '—'}</td>
+                    <td>{order.fromLocationId?.name || '—'}</td>
                     <td style={{ fontSize: '0.82rem' }}>
-                      {order.items.map((it, idx) => (
-                        <div key={idx}>
-                          {it.goodsId?.name}: Req {it.quantityRequested}
-                          {it.quantityApproved > 0 ? ` / Appr ${it.quantityApproved}` : ''}
-                          {it.quantitySent > 0 ? ` / Sent ${it.quantitySent}` : ''}
-                          {it.shortageQuantity > 0 ? <span style={{ color: 'var(--danger)', fontWeight: 700 }}> (Short {it.shortageQuantity})</span> : ''}
-                        </div>
-                      ))}
+                      {order.items.map((it, idx) => {
+                        const itemName = isAm ? (it.goodsId?.nameAm || it.goodsId?.name) : it.goodsId?.name;
+                        const unit = it.goodsId?.unit || '';
+                        const mainQty = it.quantitySent || it.quantityApproved || it.quantityRequested || 0;
+                        const shortQty = it.shortageQuantity > 0
+                          ? it.shortageQuantity
+                          : (it.quantitySent > 0 && it.quantityReceived != null && it.quantityReceived < it.quantitySent
+                            ? it.quantitySent - it.quantityReceived
+                            : 0);
+                        return (
+                          <div key={idx}>
+                            <strong>{itemName} {mainQty} {unit}</strong>
+                            {shortQty > 0 && (
+                              <span style={{ color: 'var(--danger)', fontWeight: 700, marginLeft: '0.35rem' }}>
+                                ({isAm ? 'የደረሰ' : 'Received'}: {it.quantityReceived ?? 0} {unit}, {isAm ? 'እጥረት' : 'Short'}: {shortQty} {unit})
+                              </span>
+                            )}
+                          </div>
+                        );
+                      })}
                     </td>
                     <td>
                       <div>
@@ -973,8 +984,8 @@ export const StockRequestsPage = () => {
               )}
 
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem', marginBottom: '0.85rem', padding: '0.75rem', background: '#f8fafc', borderRadius: '8px', border: '1px solid #e2e8f0' }}>
-                <div><strong>Requesting Office (Receiver):</strong> {selectedOrder.fromLocationId?.name}</div>
-                <div><strong>Supplying Office (Issuer):</strong> {selectedOrder.toLocationId?.name}</div>
+                <div><strong>From (Supplying Office):</strong> {selectedOrder.toLocationId?.name || '—'}</div>
+                <div><strong>To (Receiving Office):</strong> {selectedOrder.fromLocationId?.name || '—'}</div>
                 <div><strong>Requested By:</strong> {selectedOrder.requestedBy?.fullName || '—'}</div>
                 <div>
                   <strong>Status:</strong>{' '}

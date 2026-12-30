@@ -66,20 +66,12 @@ const optionalEmailSchema = z.preprocess(
 
 /**
  * Ethiopian household phone number:
- * - 10 digits starting with 09 or 07 (e.g. 0911223344)
- * - OR +251 followed by 9 or 7 and 8 digits (e.g. +251911223344)
- * Normalized to canonical 10-digit 09/07XXXXXXXX form so duplicates are caught across formats.
+ * Strictly 10 digits only starting with 09 or 07 (e.g. 0911223344).
  */
 const STRICT_10_DIGIT_PHONE_REGEX = /^0[79]\d{8}$/;
-const HOUSEHOLD_PHONE_REGEX = /^(?:0[79]\d{8}|\+251[79]\d{8})$/;
+const HOUSEHOLD_PHONE_REGEX = STRICT_10_DIGIT_PHONE_REGEX;
 
-const normalizeHouseholdPhone = val => {
-  const clean = String(val || '').replace(/[\s-]+/g, '').trim();
-  if (/^\+251[79]\d{8}$/.test(clean)) {
-    return '0' + clean.slice(4);
-  }
-  return clean;
-};
+const normalizeHouseholdPhone = val => String(val || '').trim();
 
 const householdPhoneSchema = (label = 'Phone number') =>
   z
@@ -87,11 +79,10 @@ const householdPhoneSchema = (label = 'Phone number') =>
       required_error: `${label} is required`,
       invalid_type_error: `${label} must be a string`
     })
-    .transform(val => String(val || '').replace(/[\s-]+/g, '').trim())
+    .transform(val => String(val || '').trim())
     .refine(val => HOUSEHOLD_PHONE_REGEX.test(val), {
-      message: `${label} must be 10 digits starting with 09 or 07, or +2519/+2517 (e.g. 0911223344 or +251911223344)`
-    })
-    .transform(normalizeHouseholdPhone);
+      message: `${label} must be exactly 10 digits starting with 09 or 07 (e.g. 0911223344)`
+    });
 
 const optionalHouseholdPhoneSchema = (label = 'Phone number') =>
   z.preprocess(

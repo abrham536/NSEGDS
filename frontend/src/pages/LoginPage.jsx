@@ -180,8 +180,10 @@ export const LoginPage = () => {
           >
             {loginMode === 'admin' ? <ShieldCheck size={24} /> : 'NS'}
           </div>
-          <h2 style={{ fontSize: '1.2rem', fontWeight: 800, color: '#0f172a', lineHeight: 1.3 }}>
-            {currentLanguage === 'am' ? 'የመሰረታዊ ሸቀጦች ስርጭትና አስተዳደር ስርዓት' : 'Essential Goods Distribution System'}
+          <h2 style={{ fontSize: '1.15rem', fontWeight: 800, color: '#0f172a', lineHeight: 1.3 }}>
+            {currentLanguage === 'am'
+              ? 'በድረ-ገጽ ላይ የተመሰረተ የመሰረታዊ ሸቀጦች ስርጭትና የመጋዘን አስተዳደር ሥርዓት'
+              : 'Web-Based Essential Goods Distribution and Store Management System'}
           </h2>
           <p style={{ fontSize: '0.78rem', color: '#64748b', marginTop: '0.25rem' }}>
             <strong>{currentLanguage === 'am' ? 'የሰሜን ሸዋ ዞን አስተዳደር' : 'North Shewa Zone Administration'}</strong>

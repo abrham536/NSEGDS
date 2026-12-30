@@ -1,11 +1,14 @@
 import React, { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useAuth } from '../context/AuthContext';
 import api from '../api/client';
-import { Printer, Filter, Download, RotateCcw, Package, Send, Users, ArrowRightLeft, FileText, AlertTriangle } from 'lucide-react';
+import { Printer, Filter, Download, RotateCcw, Package, Send, Users, FileText, AlertTriangle } from 'lucide-react';
 import { HorizontalBarChart, DonutStatusChart } from '../components/AnalyticsCharts';
 
 export const ReportsPage = () => {
   const { t } = useTranslation();
+  const { currentLanguage } = useAuth();
+  const isAm = currentLanguage === 'am';
 
   const [reportType, setReportType] = useState('inventory'); // 'inventory' | 'distribution' | 'beneficiaries' | 'movements' | 'allocations' | 'reconciliation'
   const [data, setData] = useState(null);
@@ -248,10 +251,10 @@ export const ReportsPage = () => {
       <div className="page-header-banner no-print">
         <div>
           <h2 style={{ fontSize: '1.35rem', fontWeight: 700 }}>
-            {t('reports.title', 'Administrative Reports & Transparency Analytics')}
+            {t('reports.title', isAm ? 'ሪፖርቶች' : 'Reports')}
           </h2>
           <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>
-            {t('reports.subtitle', 'Filterable reports and Excel/CSV or PDF exports for North Shewa Zone, Woredas, and Kebeles')}
+            {t('reports.subtitle', isAm ? 'ይመልከቱ፣ ያውርዱ እና ያትሙ' : 'View, export and print')}
           </p>
         </div>
 
@@ -272,42 +275,35 @@ export const ReportsPage = () => {
           onClick={() => handleSwitchReportType('inventory')}
           className={`tab-pill ${reportType === 'inventory' ? 'active' : ''}`}
         >
-          <Package size={15} /> {t('reports.inventoryTab', 'Inventory & Warehouse')}
+          <Package size={15} /> {t('reports.inventoryTab', isAm ? 'ክምችት' : 'Stock')}
         </button>
         <button
           type="button"
           onClick={() => handleSwitchReportType('distribution')}
           className={`tab-pill ${reportType === 'distribution' ? 'active' : ''}`}
         >
-          <Send size={15} /> {t('reports.distributionTab', 'Distribution Volume')}
+          <Send size={15} /> {t('reports.distributionTab', isAm ? 'ስርጭት' : 'Distribution')}
         </button>
         <button
           type="button"
           onClick={() => handleSwitchReportType('allocations')}
           className={`tab-pill ${reportType === 'allocations' ? 'active' : ''}`}
         >
-          <FileText size={15} /> {t('reports.allocationsTab', 'Allocations & Letters')}
+          <FileText size={15} /> {t('reports.allocationsTab', isAm ? 'ድልድሎች' : 'Allocations')}
         </button>
         <button
           type="button"
           onClick={() => handleSwitchReportType('reconciliation')}
           className={`tab-pill ${reportType === 'reconciliation' ? 'active' : ''}`}
         >
-          <AlertTriangle size={15} /> {t('reports.reconciliationTab', 'Transfers & Shortages')}
+          <AlertTriangle size={15} /> {t('reports.reconciliationTab', isAm ? 'መላኪያዎች' : 'Deliveries')}
         </button>
         <button
           type="button"
           onClick={() => handleSwitchReportType('beneficiaries')}
           className={`tab-pill ${reportType === 'beneficiaries' ? 'active' : ''}`}
         >
-          <Users size={15} /> {t('reports.beneficiariesTab', 'Beneficiaries Demographics')}
-        </button>
-        <button
-          type="button"
-          onClick={() => handleSwitchReportType('movements')}
-          className={`tab-pill ${reportType === 'movements' ? 'active' : ''}`}
-        >
-          <ArrowRightLeft size={15} /> {t('reports.movementsTab', 'Stock Movements Ledger')}
+          <Users size={15} /> {t('reports.beneficiariesTab', isAm ? 'አባወራዎች' : 'Households')}
         </button>
       </div>
 
@@ -477,22 +473,29 @@ export const ReportsPage = () => {
           <div style={{ textAlign: 'center', padding: '3rem' }}>Generating report...</div>
         ) : (
           <div>
-            {/* 1. Inventory Report */}
-            {reportType === 'inventory' && Array.isArray(data) && (
+            {/* 1. Inventory / Stock Report */}
+            {reportType === 'inventory' && Array.isArray(data) && (() => {
+              const itemsInStockCount = new Set(
+                data
+                  .filter(r => Number(r.quantity || 0) > 0)
+                  .map(r => (r.goodsId?._id || r.goodsId)?.toString())
+                  .filter(Boolean)
+              ).size;
+              return (
               <div>
                 <div className="grid-cards">
                   <div className="card">
-                    <div className="card-title">Active Stock Batches</div>
+                    <div className="card-title">{isAm ? 'ንቁ የክምችት ባቾች' : 'Active Stock Batches'}</div>
                     <div className="card-value">{data.length}</div>
                   </div>
                   <div className="card">
-                    <div className="card-title">Total Units in Stock</div>
+                    <div className="card-title">{isAm ? 'በመጋዘን ያሉ እቃዎች' : 'Items in Stock'}</div>
                     <div className="card-value" style={{ color: 'var(--primary)' }}>
-                      {data.reduce((s, r) => s + Number(r.quantity || 0), 0).toLocaleString()}
+                      {itemsInStockCount}
                     </div>
                   </div>
                   <div className="card">
-                    <div className="card-title">Estimated Stock Value</div>
+                    <div className="card-title">{isAm ? 'የተገመተ የክምችት ዋጋ' : 'Estimated Stock Value'}</div>
                     <div className="card-value" style={{ color: 'var(--success)' }}>
                       {data
                         .reduce((s, r) => s + Number(r.quantity || 0) * Number(r.goodsId?.priceCeiling || 0), 0)
@@ -501,7 +504,7 @@ export const ReportsPage = () => {
                     </div>
                   </div>
                   <div className="card">
-                    <div className="card-title">Expiring (&le; 30 Days)</div>
+                    <div className="card-title">{isAm ? 'ጊዜው የሚያበቃ (≤ 30 ቀናት)' : 'Expiring (≤ 30 Days)'}</div>
                     <div className="card-value" style={{ color: '#d97706' }}>
                       {
                         data.filter(r => {
@@ -517,32 +520,44 @@ export const ReportsPage = () => {
                   <table>
                     <thead>
                       <tr>
-                        <th>Office</th>
-                        <th>Office Type</th>
-                        <th>Commodity</th>
-                        <th>Batch</th>
-                        <th>Quantity</th>
-                        <th>Value (ETB)</th>
-                        <th>Expiry Date</th>
-                        <th>Status</th>
+                        <th>{isAm ? 'ቢሮ' : 'Office'}</th>
+                        <th>{isAm ? 'እቃ' : 'Item'}</th>
+                        <th>{isAm ? 'ብዛት' : 'Quantity'}</th>
+                        <th>{isAm ? 'ዋጋ (ብር)' : 'Value (ETB)'}</th>
+                        <th>{isAm ? 'የማብቂያ ቀን' : 'Expiry Date'}</th>
+                        <th>{isAm ? 'ሁኔታ' : 'Status'}</th>
                       </tr>
                     </thead>
                     <tbody>
                       {data.length === 0 ? (
-                        <tr><td colSpan="8" style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-muted)' }}>No inventory records match these filters.</td></tr>
+                        <tr><td colSpan="6" style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-muted)' }}>{isAm ? 'ምንም መረጃ አልተገኘም።' : 'No stock records match these filters.'}</td></tr>
                       ) : (
                         data.map((row) => {
-                          const valEtb = Number(row.quantity || 0) * Number(row.goodsId?.priceCeiling || 0);
+                          const qty = Number(row.quantity || 0);
+                          const isExpired = row.expiryDate && new Date(row.expiryDate) <= new Date();
+                          const valEtb = qty * Number(row.goodsId?.priceCeiling || 0);
+                          const statusBadgeClass = qty <= 0
+                            ? 'badge-secondary'
+                            : isExpired
+                              ? 'badge-danger'
+                              : row.status === 'available'
+                                ? 'badge-success'
+                                : 'badge-warning';
+                          const statusText = qty <= 0
+                            ? (isAm ? 'አልቋል' : 'Finished')
+                            : isExpired
+                              ? (isAm ? 'ጊዜው ያለፈበት' : 'Expired')
+                              : (isAm ? 'ዝግጁ' : row.status);
                           return (
                             <tr key={row._id}>
                               <td><strong>{row.locationId?.name}</strong></td>
-                              <td><span className="badge badge-info">{row.locationId?.type?.toUpperCase()}</span></td>
-                              <td>{row.goodsId?.name} {row.goodsId?.nameAm ? `(${row.goodsId?.nameAm})` : ''}</td>
-                              <td><code>{row.batchNumber}</code></td>
-                              <td><strong>{row.quantity.toLocaleString()} {row.goodsId?.unit}</strong></td>
+                              <td>{isAm ? (row.goodsId?.nameAm || row.goodsId?.name) : row.goodsId?.name}</td>
+                              <td><strong>{qty.toLocaleString()} {row.goodsId?.unit}</strong></td>
                               <td>{valEtb.toLocaleString(undefined, { maximumFractionDigits: 2 })} ETB</td>
-                              <td>{new Date(row.expiryDate).toLocaleDateString()}</td>
-                              <td><span className="badge badge-success">{row.status}</span></td>
+                              <td style={{ color: isExpired ? '#b91c1c' : undefined, fontWeight: isExpired ? 700 : 400 }}>
+                                {row.expiryDate ? new Date(row.expiryDate).toLocaleDateString() : '—'}
+                              </td>
+                              <td><span className={`badge ${statusBadgeClass}`}>{statusText}</span></td>
                             </tr>
                           );
                         })
@@ -551,7 +566,8 @@ export const ReportsPage = () => {
                   </table>
                 </div>
               </div>
-            )}
+              );
+            })()}
 
             {/* 2. Distribution Report */}
             {reportType === 'distribution' && data && (

@@ -167,7 +167,7 @@ export const Navbar = ({ onToggleSidebar = () => {} }) => {
             NS
           </div>
           <div className="header-title-box">
-            <h1>{t('systemTitle', 'Essential Goods Distribution System')}</h1>
+            <h1>{t('systemTitle', 'Web-Based Essential Goods Distribution and Store Management System')}</h1>
             <span className="header-subtitle">
               {t('zoneName', 'North Shewa Zone')} • {t('amharaRegion', 'Amhara Region')}
             </span>

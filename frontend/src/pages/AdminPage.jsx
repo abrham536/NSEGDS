@@ -15,8 +15,9 @@ import {
   Trash2
 } from 'lucide-react';
 import { PasswordRequirements } from '../components/PasswordRequirements';
+import { PasswordInput } from '../components/PasswordInput';
 import { validatePassword } from '../utils/passwordValidator';
-import { extractApiErrorMessage } from '../utils/formValidators';
+import { extractApiErrorMessage, sanitizeDigitsOnly } from '../utils/formValidators';
 
 export const AdminPage = () => {
   const { user: currentUser, currentLanguage } = useAuth();
@@ -496,7 +497,7 @@ export const AdminPage = () => {
               </div>
               <div className="form-group">
                 <label>{isAm ? 'የይለፍ ቃል' : 'Password'}</label>
-                <input type="password" className="form-control" required value={zoneForm.officerPassword} onChange={e => setZoneForm({ ...zoneForm, officerPassword: e.target.value })} />
+                <PasswordInput required value={zoneForm.officerPassword} onChange={e => setZoneForm({ ...zoneForm, officerPassword: e.target.value })} />
                 <PasswordRequirements password={zoneForm.officerPassword} username={zoneForm.officerUsername} />
               </div>
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '1rem' }}>
@@ -542,7 +543,7 @@ export const AdminPage = () => {
               </div>
               <div className="form-group">
                 <label>{isAm ? 'ስልክ (ኢትዮጵያ፣ አማራጭ)' : 'Phone (Ethiopian, Optional)'}</label>
-                <input className="form-control" value={userForm.phone} onChange={e => setUserForm({ ...userForm, phone: e.target.value })} placeholder="0911223344" />
+                <input type="text" inputMode="numeric" maxLength={10} className="form-control" value={userForm.phone} onChange={e => setUserForm({ ...userForm, phone: sanitizeDigitsOnly(e.target.value, 10) })} placeholder="0911223344" />
               </div>
               <div className="form-group">
                 <label>{isAm ? 'ኢሜይል (አማራጭ)' : 'Email (Optional)'}</label>
@@ -550,7 +551,7 @@ export const AdminPage = () => {
               </div>
               <div className="form-group">
                 <label>{isAm ? 'የይለፍ ቃል' : 'Password'}</label>
-                <input type="password" className="form-control" required value={userForm.password} onChange={e => setUserForm({ ...userForm, password: e.target.value })} />
+                <PasswordInput required value={userForm.password} onChange={e => setUserForm({ ...userForm, password: e.target.value })} />
                 <PasswordRequirements password={userForm.password} username={userForm.username} />
               </div>
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '1rem' }}>
@@ -578,9 +579,7 @@ export const AdminPage = () => {
             <form onSubmit={handleResetPasswordSubmit}>
               <div className="form-group">
                 <label>{isAm ? 'አዲስ የይለፍ ቃል' : 'New Password'}</label>
-                <input
-                  type="password"
-                  className="form-control"
+                <PasswordInput
                   required
                   value={resetPasswordValue}
                   onChange={e => setResetPasswordValue(e.target.value)}

@@ -49,8 +49,8 @@ const COMMON_PASSWORDS = new Set([
   'pass@1234'
 ]);
 
-// Special character matcher: non-alphanumeric, non-whitespace characters
-const SPECIAL_CHAR_REGEX = /[^A-Za-z0-9\s]/;
+// Special character matcher: non-alphanumeric, non-whitespace characters (excluding '.')
+const SPECIAL_CHAR_REGEX = /[^A-Za-z0-9\s.]/;
 
 /**
  * Validates a password against strong security rules.

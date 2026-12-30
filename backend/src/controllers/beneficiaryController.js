@@ -301,11 +301,11 @@ const registerBeneficiary = async (req, res) => {
       );
     }
 
-    const rawPhone = String(phone || '').replace(/[\s-]+/g, '').trim();
+    const rawPhone = String(phone || '').trim();
     if (!HOUSEHOLD_PHONE_REGEX.test(rawPhone)) {
       return errorResponse(
         res,
-        'Household phone number must be 10 digits starting with 09 or 07, or +2519/+2517 (e.g. 0911223344 or +251911223344).',
+        'Household phone number must be exactly 10 digits starting with 09 or 07 (e.g. 0911223344).',
         400
       );
     }
@@ -558,11 +558,11 @@ const resubmitBeneficiary = async (req, res) => {
     const { headName, phone, got, houseNumber, address, maritalStatus } = req.body;
     if (headName) beneficiary.headName = headName.trim();
     if (phone) {
-      const rawPhone = String(phone || '').replace(/[\s-]+/g, '').trim();
+      const rawPhone = String(phone || '').trim();
       if (!HOUSEHOLD_PHONE_REGEX.test(rawPhone)) {
         return errorResponse(
           res,
-          'Household phone number must be 10 digits starting with 09 or 07, or +2519/+2517 (e.g. 0911223344 or +251911223344).',
+          'Household phone number must be exactly 10 digits starting with 09 or 07 (e.g. 0911223344).',
           400
         );
       }
@@ -733,11 +733,11 @@ const updateFamilyMembers = async (req, res) => {
     beneficiary.familySize = newFamilySize;
     if (maritalStatus) beneficiary.maritalStatus = maritalStatus;
     if (phone) {
-      const rawPhone = String(phone || '').replace(/[\s-]+/g, '').trim();
+      const rawPhone = String(phone || '').trim();
       if (!HOUSEHOLD_PHONE_REGEX.test(rawPhone)) {
         return errorResponse(
           res,
-          'Household phone number must be 10 digits starting with 09 or 07, or +2519/+2517 (e.g. 0911223344 or +251911223344).',
+          'Household phone number must be exactly 10 digits starting with 09 or 07 (e.g. 0911223344).',
           400
         );
       }
@@ -1510,13 +1510,13 @@ const bulkImportBeneficiaries = async (req, res) => {
         continue;
       }
 
-      const rawPhone = String(phone || '').replace(/[\s-]+/g, '').trim();
+      const rawPhone = String(phone || '').trim();
       if (!HOUSEHOLD_PHONE_REGEX.test(rawPhone)) {
         skipped.push({
           row: rowNum,
           headName,
           idNumber: primaryId,
-          reason: 'Household phone number must be 10 digits starting with 09 or 07, or +2519/+2517 (e.g. 0911223344 or +251911223344)'
+          reason: 'Household phone number must be exactly 10 digits starting with 09 or 07 (e.g. 0911223344)'
         });
         continue;
       }
