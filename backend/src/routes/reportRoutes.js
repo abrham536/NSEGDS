@@ -17,6 +17,7 @@ router.use(authenticate);
 // Operational staff only (Admin excluded per Section 4.1)
 const operationalRoles = requireRoles('zone_officer', 'woreda_officer', 'kebele_officer', 'distributer');
 
+router.get('/store-items', operationalRoles, validate(inventoryReportSchema), reportController.getStoreItemsReport);
 router.get('/inventory', operationalRoles, validate(inventoryReportSchema), reportController.getInventoryReport);
 router.get('/distribution', operationalRoles, validate(distributionReportSchema), reportController.getDistributionReport);
 router.get('/beneficiaries', operationalRoles, validate(beneficiariesReportSchema), reportController.getBeneficiariesReport);

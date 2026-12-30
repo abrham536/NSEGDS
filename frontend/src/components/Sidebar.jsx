@@ -140,12 +140,10 @@ export const Sidebar = ({ isOpen = false, onClose = () => {} }) => {
           </NavLink>
         )}
 
-        {!hasRole('distributer') && (
-          <NavLink to="/reports" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`} onClick={handleLinkClick}>
-            <FileText size={18} />
-            <span>{t('nav.reports', 'Reports')}</span>
-          </NavLink>
-        )}
+        <NavLink to="/reports" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`} onClick={handleLinkClick}>
+          <FileText size={18} />
+          <span>{t('nav.reports', isAm ? 'ሪፖርቶች' : 'Reports')}</span>
+        </NavLink>
 
         <NavLink to="/alerts" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`} onClick={handleLinkClick}>
           <Bell size={18} />

@@ -7,10 +7,14 @@ import { HorizontalBarChart, DonutStatusChart } from '../components/AnalyticsCha
 
 export const ReportsPage = () => {
   const { t } = useTranslation();
-  const { currentLanguage } = useAuth();
+  const { user, currentLanguage } = useAuth();
   const isAm = currentLanguage === 'am';
+  const isDistributer = ['distributer', 'DISTRIBUTER', 'STOREKEEPER', 'store_manager'].includes(user?.role);
+  const userOfficeId = (user?.location?._id || user?.locationId?._id || user?.locationId || '').toString();
+  const userOfficeName = user?.location?.name || user?.locationId?.name || 'North Shewa Zone';
+  const userOfficeNameAm = user?.location?.nameAm || userOfficeName;
 
-  const [reportType, setReportType] = useState('inventory'); // 'inventory' | 'distribution' | 'beneficiaries' | 'movements' | 'allocations' | 'reconciliation'
+  const [reportType, setReportType] = useState('items'); // 'items' | 'inventory' | 'distribution' | 'beneficiaries' | 'movements' | 'allocations' | 'reconciliation'
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
@@ -51,7 +55,10 @@ export const ReportsPage = () => {
       setErrorMsg('');
 
       const params = {};
-      if (reportType === 'inventory') {
+      if (reportType === 'items') {
+        if (activeFilters.locationId) params.locationId = activeFilters.locationId;
+        if (activeFilters.goodsId) params.goodsId = activeFilters.goodsId;
+      } else if (reportType === 'inventory') {
         if (activeFilters.locationId) params.locationId = activeFilters.locationId;
         if (activeFilters.goodsId) params.goodsId = activeFilters.goodsId;
       } else if (reportType === 'distribution') {
@@ -87,6 +94,7 @@ export const ReportsPage = () => {
       }
 
       const endpointMap = {
+        items: '/reports/store-items',
         inventory: '/reports/inventory',
         distribution: '/reports/distribution',
         beneficiaries: '/reports/beneficiaries',
@@ -136,7 +144,22 @@ export const ReportsPage = () => {
     let headers = [];
     let rows = [];
 
-    if (reportType === 'inventory' && Array.isArray(data)) {
+    if (reportType === 'items' && data.items) {
+      headers = [
+        isAm ? 'እቃ' : 'Item',
+        isAm ? 'መለኪያ' : 'Unit',
+        isAm ? 'የተቀበለው' : 'Received',
+        isAm ? 'የወጣው' : 'Given Out',
+        isAm ? 'የቀረው' : 'Left'
+      ];
+      rows = data.items.map(r => [
+        isAm ? (r.goodsNameAm || r.goodsName) : r.goodsName,
+        r.unit || '',
+        r.received ?? 0,
+        r.givenOut ?? 0,
+        r.left ?? 0
+      ]);
+    } else if (reportType === 'inventory' && Array.isArray(data)) {
       headers = ['Office', 'Office Type', 'Commodity', 'Batch Number', 'Quantity', 'Unit', 'Official Price (ETB)', 'Total Value (ETB)', 'Expiry Date', 'Status'];
       rows = data.map(r => {
         const price = Number(r.goodsId?.priceCeiling || 0);
@@ -272,6 +295,13 @@ export const ReportsPage = () => {
       <div className="tab-bar no-print">
         <button
           type="button"
+          onClick={() => handleSwitchReportType('items')}
+          className={`tab-pill ${reportType === 'items' ? 'active' : ''}`}
+        >
+          <Package size={15} /> {isAm ? 'በእቃ (ቀላል)' : 'By Item'}
+        </button>
+        <button
+          type="button"
           onClick={() => handleSwitchReportType('inventory')}
           className={`tab-pill ${reportType === 'inventory' ? 'active' : ''}`}
         >
@@ -317,14 +347,15 @@ export const ReportsPage = () => {
           className="form-control"
           style={{ width: 'auto', minWidth: '190px' }}
           value={filters.locationId}
+          disabled={isDistributer}
           onChange={(e) => setFilters({ ...filters, locationId: e.target.value })}
         >
-          <option value="">All Accessible Offices</option>
-          {locations
+          <option value="">{isDistributer ? (isAm ? userOfficeNameAm : userOfficeName) : (isAm ? 'ሁሉም ቢሮዎች' : 'All Accessible Offices')}</option>
+          {!isDistributer && locations
             .filter(l => reportType === 'distribution' ? l.type === 'kebele' : true)
             .map(loc => (
               <option key={loc._id} value={loc._id}>
-                {loc.type.toUpperCase()}: {loc.name}
+                {loc.type.toUpperCase()}: {isAm ? (loc.nameAm || loc.name) : loc.name}
               </option>
             ))}
         </select>
@@ -463,16 +494,90 @@ export const ReportsPage = () => {
       {/* Printable Report Content */}
       <div className="printable-document">
         <div style={{ display: 'none' }} className="print-header">
-          <h2 style={{ textAlign: 'center' }}>North Shewa Zone Administration — Official Report</h2>
-          <p style={{ textAlign: 'center', fontSize: '0.85rem', marginBottom: '1rem' }}>
-            Report Type: {reportType.toUpperCase()} • Generated on {new Date().toLocaleString()}
-          </p>
+          {(() => {
+            const selectedLoc = filters.locationId
+              ? locations.find(l => l._id === filters.locationId)
+              : null;
+            const printOffice = selectedLoc
+              ? (isAm ? (selectedLoc.nameAm || selectedLoc.name) : selectedLoc.name)
+              : (isAm ? userOfficeNameAm : userOfficeName);
+            const reportNameMap = {
+              items: isAm ? 'በእቃ የመጋዘን ሪፖርት' : 'Item Stock Report (Received / Given Out / Left)',
+              inventory: isAm ? 'የክምችት ሪፖርት' : 'Stock / Inventory Report',
+              distribution: isAm ? 'የስርጭት ሪፖርት' : 'Distribution Report',
+              allocations: isAm ? 'የወርሃዊ ድልድል ሪፖርት' : 'Monthly Allocations Report',
+              reconciliation: isAm ? 'የመላኪያና እጥረት ሪፖርት' : 'Deliveries & Shortage Report',
+              beneficiaries: isAm ? 'የአባወራዎች ሪፖርት' : 'Households Report',
+              movements: isAm ? 'የመጋዘን እንቅስቃሴ ሪፖርት' : 'Stock Movements Report'
+            };
+            return (
+              <div style={{ borderBottom: '2px solid #0f172a', paddingBottom: '0.75rem', marginBottom: '1rem' }}>
+                <div style={{ textAlign: 'center', fontSize: '0.78rem', fontWeight: 700, letterSpacing: '0.05em', color: '#475569' }}>
+                  {isAm ? 'የሰሜን ሸዋ ዞን አስተዳደር • የመሠረታዊ ሸቀጦች ስርጭት ስርዓት' : 'NORTH SHEWA ZONE ADMINISTRATION • ESSENTIAL GOODS DISTRIBUTION SYSTEM'}
+                </div>
+                <h2 style={{ textAlign: 'center', margin: '0.25rem 0', fontSize: '1.15rem' }}>
+                  {reportNameMap[reportType] || reportType.toUpperCase()}
+                </h2>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.35rem', fontSize: '0.84rem', marginTop: '0.5rem' }}>
+                  <div><strong>{isAm ? 'ቢሮ፡' : 'Office:'}</strong> {printOffice}</div>
+                  <div><strong>{isAm ? 'ቀን፡' : 'Date:'}</strong> {new Date().toLocaleDateString()}</div>
+                  <div><strong>{isAm ? 'ያዘጋጀው፡' : 'Prepared By:'}</strong> {user?.fullName || '—'}</div>
+                  <div><strong>{isAm ? 'የሪፖርት ስም፡' : 'Report Name:'}</strong> {reportNameMap[reportType] || reportType}</div>
+                </div>
+              </div>
+            );
+          })()}
         </div>
 
         {loading ? (
-          <div style={{ textAlign: 'center', padding: '3rem' }}>Generating report...</div>
+          <div style={{ textAlign: 'center', padding: '3rem' }}>{isAm ? 'ሪፖርት በማመንጨት ላይ...' : 'Generating report...'}</div>
         ) : (
           <div>
+            {/* 0. Simple By-Item Report (Received / Given Out / Left — never mixes units) */}
+            {reportType === 'items' && data && Array.isArray(data.items) && (
+              <div>
+                <div style={{ fontSize: '0.84rem', color: 'var(--text-muted)', marginBottom: '0.75rem' }}>
+                  {isAm
+                    ? '«የወጣው» ማለት ወደ ታችኛው ቢሮ የተላከ ወይም በቀበሌ ለአባወራዎች የተሰጠ ማለት ነው። የተለያዩ መለኪያዎች (ኪ.ግ እና ሊትር) አይደመሩም።'
+                    : '"Given Out" means sent to the lower office, or given to households at the Kebele. Different units (e.g. kg and liters) are never added together.'}
+                </div>
+                <div className="table-container">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>{isAm ? 'እቃ' : 'Item'}</th>
+                        <th>{isAm ? 'መለኪያ' : 'Unit'}</th>
+                        <th>{isAm ? 'የተቀበለው' : 'Received'}</th>
+                        <th>{isAm ? 'የወጣው' : 'Given Out'}</th>
+                        <th>{isAm ? 'የቀረው' : 'Left'}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {data.items.length === 0 ? (
+                        <tr>
+                          <td colSpan="5" style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-muted)' }}>
+                            {isAm ? 'ምንም የእቃ መረጃ አልተገኘም።' : 'No item records found for this office.'}
+                          </td>
+                        </tr>
+                      ) : (
+                        data.items.map(item => (
+                          <tr key={item.goodsId}>
+                            <td><strong>{isAm ? (item.goodsNameAm || item.goodsName) : item.goodsName}</strong></td>
+                            <td>{item.unit}</td>
+                            <td><strong>{Number(item.received || 0).toLocaleString()} {item.unit}</strong></td>
+                            <td><strong>{Number(item.givenOut || 0).toLocaleString()} {item.unit}</strong></td>
+                            <td style={{ color: Number(item.left || 0) > 0 ? '#15803d' : '#64748b' }}>
+                              <strong>{Number(item.left || 0).toLocaleString()} {item.unit}</strong>
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+
             {/* 1. Inventory / Stock Report */}
             {reportType === 'inventory' && Array.isArray(data) && (() => {
               const itemsInStockCount = new Set(
@@ -574,14 +679,20 @@ export const ReportsPage = () => {
               <div>
                 <div className="grid-cards">
                   <div className="card">
-                    <div className="card-title">Total Distributions</div>
+                    <div className="card-title">{isAm ? 'ጠቅላላ ስርጭቶች' : 'Total Distributions'}</div>
                     <div className="card-value">{data.totalDistributions}</div>
                   </div>
                   <div className="card">
-                    <div className="card-title">Total Official Value</div>
+                    <div className="card-title">{isAm ? 'የተሰበሰበ ጥሬ ገንዘብ' : 'Cash Collected'}</div>
                     <div className="card-value" style={{ color: 'var(--success)' }}>
-                      {(data.totalEstimatedValueEtb || 0).toLocaleString(undefined, { maximumFractionDigits: 2 })}{' '}
+                      {(data.totalCashCollected || 0).toLocaleString(undefined, { maximumFractionDigits: 2 })}{' '}
                       <span style={{ fontSize: '0.85rem' }}>ETB</span>
+                    </div>
+                  </div>
+                  <div className="card">
+                    <div className="card-title">{isAm ? 'የተሰረዙ (Reversals)' : 'Reversals'}</div>
+                    <div className="card-value" style={{ color: 'var(--danger)' }}>
+                      {data.reversedCount || 0}
                     </div>
                   </div>
                   {data.totalsByGoods?.map((g, idx) => (
@@ -729,15 +840,31 @@ export const ReportsPage = () => {
                     <div className="card-title">Total Ledger Entries</div>
                     <div className="card-value">{data.summary?.totalMovements || 0}</div>
                   </div>
-                  <div className="card">
-                    <div className="card-title">Total Inbound Volume</div>
-                    <div className="card-value" style={{ color: 'var(--success)' }}>+{(data.summary?.totalIn || 0).toLocaleString()}</div>
-                  </div>
-                  <div className="card">
-                    <div className="card-title">Total Outbound Volume</div>
-                    <div className="card-value" style={{ color: 'var(--danger)' }}>-{(data.summary?.totalOut || 0).toLocaleString()}</div>
-                  </div>
                 </div>
+                {Array.isArray(data.totalsByGoods) && data.totalsByGoods.length > 0 && (
+                  <div className="table-container" style={{ marginBottom: '1rem' }}>
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>{isAm ? 'እቃ' : 'Item'}</th>
+                          <th>{isAm ? 'መለኪያ' : 'Unit'}</th>
+                          <th>{isAm ? 'የገባ' : 'Inbound'}</th>
+                          <th>{isAm ? 'የወጣ' : 'Outbound'}</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {data.totalsByGoods.map(g => (
+                          <tr key={g.goodsId}>
+                            <td><strong>{isAm ? (g.goodsNameAm || g.goodsName) : g.goodsName}</strong></td>
+                            <td>{g.unit}</td>
+                            <td style={{ color: 'var(--success)', fontWeight: 700 }}>+{Number(g.totalIn || 0).toLocaleString()} {g.unit}</td>
+                            <td style={{ color: 'var(--danger)', fontWeight: 700 }}>-{Number(g.totalOut || 0).toLocaleString()} {g.unit}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
 
                 <div className="table-container">
                   <table>
@@ -863,31 +990,62 @@ export const ReportsPage = () => {
               <div>
                 <div className="grid-cards">
                   <div className="card">
-                    <div className="card-title">Total Transfers</div>
+                    <div className="card-title">{isAm ? 'ጠቅላላ ዝውውሮች' : 'Total Transfers'}</div>
                     <div className="card-value">{data.summary?.totalTransfers || 0}</div>
                   </div>
                   <div className="card">
-                    <div className="card-title">Dispatched / Received</div>
-                    <div className="card-value" style={{ color: 'var(--primary)' }}>
-                      {(data.summary?.totalDispatchedQty || 0).toLocaleString()} / {(data.summary?.totalReceivedQty || 0).toLocaleString()}
+                    <div className="card-title">{isAm ? 'በሙሉ የደረሱ' : 'Received in Full'}</div>
+                    <div className="card-value" style={{ color: 'var(--success)' }}>
+                      {data.summary?.receivedInFull || 0}
                     </div>
                   </div>
                   <div className="card">
-                    <div className="card-title">Total Shortage Qty</div>
+                    <div className="card-title">{isAm ? 'እጥረት ያጋጠማቸው' : 'With Shortage'}</div>
                     <div className="card-value" style={{ color: 'var(--danger)' }}>
-                      {(data.summary?.totalShortageQty || 0).toLocaleString()}
+                      {data.summary?.withShortage || 0}
                     </div>
                     <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
-                      Est. Loss: {(data.summary?.totalShortageValueEtb || 0).toLocaleString()} ETB
+                      {isAm ? 'የተገመተ ኪሳራ፡' : 'Est. Loss:'} {(data.summary?.totalShortageValueEtb || 0).toLocaleString()} ETB
                     </div>
                   </div>
                   <div className="card">
-                    <div className="card-title">Write-Off Losses</div>
-                    <div className="card-value" style={{ color: '#d97706' }}>
-                      {(data.summary?.totalWriteOffQty || 0).toLocaleString()}
+                    <div className="card-title">{isAm ? 'በመንገድ ላይ' : 'In Transit'}</div>
+                    <div className="card-value" style={{ color: '#0284c7' }}>
+                      {data.summary?.inTransit || 0}
                     </div>
                   </div>
                 </div>
+
+                {Array.isArray(data.totalsByGoods) && data.totalsByGoods.length > 0 && (
+                  <div className="table-container" style={{ marginBottom: '1rem' }}>
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>{isAm ? 'እቃ' : 'Item'}</th>
+                          <th>{isAm ? 'መለኪያ' : 'Unit'}</th>
+                          <th>{isAm ? 'የተላከ' : 'Sent'}</th>
+                          <th>{isAm ? 'የደረሰ' : 'Received'}</th>
+                          <th>{isAm ? 'እጥረት' : 'Shortage'}</th>
+                          <th>{isAm ? 'የተሰረዘ' : 'Write-Off'}</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {data.totalsByGoods.map(g => (
+                          <tr key={g.goodsId}>
+                            <td><strong>{isAm ? (g.goodsNameAm || g.goodsName) : g.goodsName}</strong></td>
+                            <td>{g.unit}</td>
+                            <td>{Number(g.dispatchedQty || 0).toLocaleString()} {g.unit}</td>
+                            <td>{Number(g.receivedQty || 0).toLocaleString()} {g.unit}</td>
+                            <td style={{ color: Number(g.shortageQty || 0) > 0 ? 'var(--danger)' : undefined, fontWeight: Number(g.shortageQty || 0) > 0 ? 700 : 400 }}>
+                              {Number(g.shortageQty || 0).toLocaleString()} {g.unit}
+                            </td>
+                            <td>{Number(g.writeOffQty || 0).toLocaleString()} {g.unit}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
 
                 <div className="table-container">
                   <table>
@@ -935,6 +1093,37 @@ export const ReportsPage = () => {
             )}
           </div>
         )}
+        <div
+          style={{
+            display: 'none',
+            gridTemplateColumns: '1fr 1fr 1fr',
+            gap: '1.5rem',
+            marginTop: '2rem',
+            paddingTop: '1rem',
+            borderTop: '1px dashed #cbd5e1',
+            fontSize: '0.8rem'
+          }}
+          className="print-footer"
+        >
+          <div>
+            <div style={{ fontWeight: 700, marginBottom: '1.75rem' }}>{isAm ? '1. ያዘጋጀው' : '1. Prepared By'}</div>
+            <div style={{ borderTop: '1px solid #64748b', paddingTop: '0.25rem' }}>
+              {user?.fullName || (isAm ? 'ስም እና ፊርማ' : 'Name & Signature')}
+            </div>
+          </div>
+          <div>
+            <div style={{ fontWeight: 700, marginBottom: '1.75rem' }}>{isAm ? '2. ያረጋገጠው' : '2. Reviewed By'}</div>
+            <div style={{ borderTop: '1px solid #64748b', paddingTop: '0.25rem' }}>
+              {isAm ? 'ስም፣ ፊርማ እና ቀን' : 'Name, Signature & Date'}
+            </div>
+          </div>
+          <div>
+            <div style={{ fontWeight: 700, marginBottom: '1.75rem' }}>{isAm ? '3. ያጸደቀው' : '3. Approved By'}</div>
+            <div style={{ borderTop: '1px solid #64748b', paddingTop: '0.25rem' }}>
+              {isAm ? 'ስም፣ ፊርማ እና ቀን' : 'Name, Signature & Date'}
+            </div>
+          </div>
+        </div>
       </div>
     </div>
   );

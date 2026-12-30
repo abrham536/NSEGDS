@@ -419,8 +419,9 @@ describe('Monthly Allocations, Collection Letters, Verified Directories & Dual-L
     expect(allocRepRes.body.data.summary.totalAllocations).toBe(2);
     expect(allocRepRes.body.data.summary.lettersIssued).toBe(2);
     expect(allocRepRes.body.data.summary.received).toBe(2);
-    expect(allocRepRes.body.data.summary.totalAllocatedQuantity).toBe(450);
     expect(allocRepRes.body.data.summary.totalEstimatedValueEtb).toBe(450 * 135);
+    const oilAllocTotal = allocRepRes.body.data.totalsByGoods.find(g => g.goodsName === 'Cooking Oil');
+    expect(oilAllocTotal).toMatchObject({ unit: 'liter', totalQuantity: 450, estimatedValueEtb: 450 * 135 });
 
     const reconRepRes = await request(app)
       .get('/api/v1/reports/reconciliation')
@@ -428,9 +429,8 @@ describe('Monthly Allocations, Collection Letters, Verified Directories & Dual-L
     expect(reconRepRes.status).toBe(200);
     expect(reconRepRes.body.data.summary.totalTransfers).toBe(2);
     expect(reconRepRes.body.data.summary.receivedInFull).toBe(2);
-    expect(reconRepRes.body.data.summary.totalDispatchedQty).toBe(450);
-    expect(reconRepRes.body.data.summary.totalReceivedQty).toBe(450);
-    expect(reconRepRes.body.data.summary.totalShortageQty).toBe(0);
+    const oilReconTotal = reconRepRes.body.data.totalsByGoods.find(g => g.goodsName === 'Cooking Oil');
+    expect(oilReconTotal).toMatchObject({ unit: 'liter', dispatchedQty: 450, receivedQty: 450, shortageQty: 0 });
   });
 
   test('Enforces Woreda Distributer directory visibility, wrong Woreda, inactive Distributer on send, and Reject Collection flow', async () => {

@@ -920,7 +920,13 @@ tr:hover td {
     visibility: visible !important;
     margin-bottom: 1rem;
   }
+  .print-footer {
+    display: grid !important;
+    visibility: visible !important;
+    margin-top: 2rem;
+  }
   .print-header *,
+  .print-footer *,
   .printable-document,
   .printable-document *,
   .receipt-paper,
