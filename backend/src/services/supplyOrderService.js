@@ -286,6 +286,25 @@ const dispatchSupplyOrder = async ({ orderId, items = null, userId }) => {
       throw new Error(`Order must be 'approved' before dispatch. Current status: '${order.status}'`);
     }
 
+    if (order.assignedDistributerId || order.collectionLetterNo) {
+      const assignedUser = order.assignedDistributerId
+        ? await User.findById(order.assignedDistributerId).session(session).lean()
+        : null;
+      if (
+        !assignedUser ||
+        assignedUser.status !== 'active' ||
+        normalizeRole(assignedUser.role) !== 'distributer' ||
+        !assignedUser.locationId ||
+        assignedUser.locationId.toString() !== order.fromLocationId.toString()
+      ) {
+        const err = new Error(
+          'Cannot dispatch: assigned collector must be an active registered Distributer of the receiving office'
+        );
+        err.statusCode = 400;
+        throw err;
+      }
+    }
+
     for (const orderItem of order.items) {
       if (orderItem.quantityApproved <= 0) continue;
 
@@ -380,6 +399,99 @@ const dispatchSupplyOrder = async ({ orderId, items = null, userId }) => {
         message: `${senderName} Distributer dispatched supply order ${order.orderNo}${letterPart} (Transfer Note: ${transferNoteNumber}) to ${receiverName}.`
       })
     ]);
+
+    return order;
+  } catch (err) {
+    await session.abortTransaction();
+    throw err;
+  } finally {
+    session.endSession();
+  }
+};
+
+/**
+ * Parent Distributer rejects collection when the person arriving is not the named Distributer
+ * or fails verification. Resets MonthlyAllocation back to 'allocated' with the reason so the
+ * receiving Officer can issue a new Collection Letter. No stock changes occur.
+ */
+const rejectCollection = async ({ orderId, reason, userId }) => {
+  const cleanReason = String(reason || '').trim();
+  if (cleanReason.length < 5) {
+    const err = new Error('Rejection reason must be at least 5 characters');
+    err.statusCode = 400;
+    throw err;
+  }
+
+  const session = await mongoose.startSession();
+  session.startTransaction();
+
+  try {
+    const order = await SupplyOrder.findById(orderId).session(session);
+    if (!order) {
+      const err = new Error('Supply order not found');
+      err.statusCode = 404;
+      throw err;
+    }
+    if (order.status !== 'approved') {
+      const err = new Error(`Only approved orders awaiting pickup can be rejected (current: ${order.status})`);
+      err.statusCode = 400;
+      throw err;
+    }
+    if (!order.allocationId && !order.collectionLetterNo) {
+      const err = new Error('Only collection-letter orders can be rejected for collector mismatch');
+      err.statusCode = 400;
+      throw err;
+    }
+
+    const now = new Date();
+    order.status = 'rejected';
+    order.collectionRejectionReason = cleanReason;
+    order.collectionRejectedBy = userId;
+    order.collectionRejectedAt = now;
+    await order.save({ session });
+
+    if (order.allocationId) {
+      await MonthlyAllocation.findByIdAndUpdate(
+        order.allocationId,
+        {
+          $set: {
+            status: 'allocated',
+            letterVerificationCode: '',
+            letterIssuedBy: null,
+            letterIssuedAt: null,
+            assignedDistributerId: null,
+            supplyOrderId: null,
+            collectionRejectionReason: cleanReason,
+            collectionRejectedBy: userId,
+            collectionRejectedAt: now
+          },
+          $unset: { letterNo: 1 }
+        },
+        { session }
+      );
+    }
+
+    await session.commitTransaction();
+
+    await resolveNotificationsForRef({ refType: 'SupplyOrder', refId: order._id });
+
+    const [senderLocation, receiverLocation] = await Promise.all([
+      Location.findById(order.toLocationId).lean(),
+      Location.findById(order.fromLocationId).lean()
+    ]);
+    const targetOfficerRole = receiverLocation?.type === 'kebele' ? 'kebele_officer' : 'woreda_officer';
+    const letterPart = order.collectionLetterNo ? ` (${order.collectionLetterNo})` : '';
+
+    await notifyUsers({
+      userIds: [order.requestedBy, order.letterIssuedBy].filter(Boolean),
+      locationId: order.fromLocationId,
+      roles: [targetOfficerRole],
+      category: 'workflow',
+      type: 'collection_rejected',
+      refType: 'MonthlyAllocation',
+      refId: order.allocationId || order._id,
+      message: `${senderLocation?.name || 'Parent'} Distributer rejected collection for order ${order.orderNo}${letterPart}: "${cleanReason}". Please issue a new Collection Letter.`
+    });
 
     return order;
   } catch (err) {
@@ -959,6 +1071,7 @@ module.exports = {
   cancelSupplyOrder,
   previewDispatch,
   dispatchSupplyOrder,
+  rejectCollection,
   confirmReceipt,
   acknowledgeShortage
 };

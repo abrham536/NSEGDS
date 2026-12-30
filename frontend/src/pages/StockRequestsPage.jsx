@@ -36,6 +36,7 @@ export const StockRequestsPage = () => {
   const [showNoteModal, setShowNoteModal] = useState(false);
   const [showAcknowledgeModal, setShowAcknowledgeModal] = useState(false);
   const [cancelModal, setCancelModal] = useState({ open: false, order: null, error: '' });
+  const [rejectModal, setRejectModal] = useState({ open: false, order: null, reason: '', error: '' });
 
   const [selectedOrder, setSelectedOrder] = useState(null);
   const [parentAvailableStock, setParentAvailableStock] = useState({});
@@ -247,6 +248,39 @@ export const StockRequestsPage = () => {
       }
     } catch (err) {
       setErrorMsg(extractApiErrorMessage(err, 'Failed to dispatch supply order'));
+    }
+  };
+
+  const handleRejectCollection = async (e) => {
+    e.preventDefault();
+    if (!rejectModal.order) return;
+    const cleanReason = rejectModal.reason.trim();
+    if (cleanReason.length < 5) {
+      setRejectModal(prev => ({
+        ...prev,
+        error: isAm ? 'ምክንያቱ ቢያንስ 5 ፊደላት መሆን አለበት።' : 'Rejection reason must be at least 5 characters.'
+      }));
+      return;
+    }
+
+    try {
+      const res = await api.post(`/supply-orders/${rejectModal.order._id}/reject-collection`, {
+        reason: cleanReason
+      });
+      if (res.data.success) {
+        setSuccessMsg(
+          isAm
+            ? `የትዕዛዝ ${rejectModal.order.orderNo} መሰብሰብ ውድቅ ተደርጓል፤ የወረዳው ኃላፊ ተነግሮታል።`
+            : `Collection rejected for order ${rejectModal.order.orderNo}; receiving officer notified.`
+        );
+        setRejectModal({ open: false, order: null, reason: '', error: '' });
+        fetchData();
+      }
+    } catch (err) {
+      setRejectModal(prev => ({
+        ...prev,
+        error: extractApiErrorMessage(err, isAm ? 'መሰብሰብን ውድቅ ማድረግ አልተቻለም' : 'Failed to reject collection')
+      }));
     }
   };
 
@@ -590,6 +624,11 @@ export const StockRequestsPage = () => {
                           </span>
                         </div>
                       )}
+                      {order.status === 'rejected' && order.collectionRejectionReason && (
+                        <div style={{ marginTop: '0.25rem', fontSize: '0.74rem', color: 'var(--danger)' }}>
+                          {isAm ? 'ምክንያት፡' : 'Reason:'} {order.collectionRejectionReason}
+                        </div>
+                      )}
                     </td>
                     <td style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
                       {new Date(order.updatedAt || order.createdAt).toLocaleDateString()}
@@ -607,9 +646,19 @@ export const StockRequestsPage = () => {
                           </button>
                         )}
                         {canDispatch && (
-                          <button className="btn btn-primary btn-sm" onClick={() => openDispatchModal(order)}>
-                            <Truck size={13} /> FEFO Dispatch
-                          </button>
+                          <>
+                            <button className="btn btn-primary btn-sm" onClick={() => openDispatchModal(order)}>
+                              <Truck size={13} /> FEFO Dispatch
+                            </button>
+                            {(order.collectionLetterNo || order.allocationId) && (
+                              <button
+                                className="btn btn-danger btn-sm"
+                                onClick={() => setRejectModal({ open: true, order, reason: '', error: '' })}
+                              >
+                                <XCircle size={13} /> {isAm ? 'መሰብሰብን ውድቅ አድርግ' : 'Reject Collection'}
+                              </button>
+                            )}
+                          </>
                         )}
                         {canReceive && (
                           <button className="btn btn-primary btn-sm" onClick={() => openReceiveModal(order)}>
@@ -1016,6 +1065,11 @@ export const StockRequestsPage = () => {
               </div>
 
               {selectedOrder.decisionNote && <div><strong>Decision Note:</strong> {selectedOrder.decisionNote}</div>}
+              {selectedOrder.collectionRejectionReason && (
+                <div style={{ color: 'var(--danger)' }}>
+                  <strong>{isAm ? 'የመሰብሰብ ውድቅ ምክንያት፡' : 'Collection Rejection Reason:'}</strong> {selectedOrder.collectionRejectionReason}
+                </div>
+              )}
               {(selectedOrder.receipt_remark || selectedOrder.shortageNote) && (
                 <div style={{ color: selectedOrder.status === 'received_with_shortage' ? 'var(--danger)' : 'inherit' }}>
                   <strong>Receipt Remark:</strong> {selectedOrder.receipt_remark || selectedOrder.shortageNote}
@@ -1168,6 +1222,58 @@ export const StockRequestsPage = () => {
                 <button type="button" className="btn btn-secondary" onClick={() => setShowAcknowledgeModal(false)}>Cancel</button>
                 <button type="submit" className="btn btn-primary" disabled={ackShortageReason.trim().length < 10}>
                   Submit Shortage Acknowledgement
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Reject Collection (Collector Mismatch) */}
+      {rejectModal.open && rejectModal.order && (
+        <div className="modal-overlay">
+          <div className="modal-card" style={{ maxWidth: '460px' }}>
+            <div className="modal-header">
+              <h3>{isAm ? `መሰብሰብን ውድቅ አድርግ — ${rejectModal.order.orderNo}` : `Reject Collection — ${rejectModal.order.orderNo}`}</h3>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => setRejectModal({ open: false, order: null, reason: '', error: '' })}
+              >
+                <X size={16} />
+              </button>
+            </div>
+            {rejectModal.error && (
+              <div className="alert-banner alert-danger" style={{ marginBottom: '1rem' }}>{rejectModal.error}</div>
+            )}
+            <form onSubmit={handleRejectCollection}>
+              <p style={{ fontSize: '0.86rem', color: 'var(--text-muted)', marginBottom: '0.85rem' }}>
+                {isAm
+                  ? 'የመጣው ሰው በደብዳቤው ላይ ከተጠቀሰው አከፋፋይ ጋር ካልተመሳሰለ ምክንያቱን ይጻፉ። ክምችት አይቀየርም።'
+                  : 'Enter a reason if the person arriving is not the named Distributer. No stock will change and the Woreda Officer can issue a new letter.'}
+              </p>
+              <div className="form-group">
+                <label>{isAm ? 'ምክንያት *' : 'Reason *'}</label>
+                <textarea
+                  className="form-control"
+                  rows={3}
+                  required
+                  minLength={5}
+                  placeholder={isAm ? 'የመጣው ሰው በደብዳቤው ላይ ከተጠቀሰው አከፋፋይ የተለየ ነው...' : 'Collector arriving does not match named Distributer...'}
+                  value={rejectModal.reason}
+                  onChange={e => setRejectModal(prev => ({ ...prev, reason: e.target.value }))}
+                />
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem' }}>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => setRejectModal({ open: false, order: null, reason: '', error: '' })}
+                >
+                  {isAm ? 'ተመለስ' : 'Cancel'}
+                </button>
+                <button type="submit" className="btn btn-danger">
+                  {isAm ? 'መሰብሰብን ውድቅ አድርግ' : 'Reject Collection'}
                 </button>
               </div>
             </form>

@@ -27,6 +27,7 @@ export const Sidebar = ({ isOpen = false, onClose = () => {} }) => {
   };
 
   const officeType = user?.location?.type || user?.locationId?.type || '';
+  const isZoneDistributer = hasRole('distributer') && officeType === 'zone';
   const isKebeleDistributer = hasRole('distributer') && officeType === 'kebele';
 
   return (
@@ -117,6 +118,13 @@ export const Sidebar = ({ isOpen = false, onClose = () => {} }) => {
           <ArrowRightLeft size={18} />
           <span>{t('nav.supplyOrders', isAm ? 'መላኪያዎች' : 'Deliveries')}</span>
         </NavLink>
+
+        {isZoneDistributer && (
+          <NavLink to="/staff" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`} onClick={handleLinkClick}>
+            <Users size={18} />
+            <span>{t('nav.staff', isAm ? 'ሰራተኞች' : 'Staff')}</span>
+          </NavLink>
+        )}
 
         {!hasRole('distributer', 'zone_officer') && (
           <NavLink to="/beneficiaries" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`} onClick={handleLinkClick}>

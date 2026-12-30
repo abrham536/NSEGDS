@@ -657,9 +657,16 @@ export const WoredaOfficerPage = () => {
                       <td><span className="badge badge-info">{a.status.replace(/_/g, ' ')}</span></td>
                       <td>
                         {a.status === 'allocated' ? (
-                          <button type="button" className="btn btn-primary btn-sm" onClick={() => openIssueLetterModal(a)}>
-                            <FileText size={13} /> Issue Letter
-                          </button>
+                          <div>
+                            {a.collectionRejectionReason && (
+                              <div style={{ fontSize: '0.75rem', color: 'var(--danger)', marginBottom: '0.3rem', fontWeight: 600 }}>
+                                {isAm ? 'የተመለሰ ምክንያት፡' : 'Rejected:'} {a.collectionRejectionReason}
+                              </div>
+                            )}
+                            <button type="button" className="btn btn-primary btn-sm" onClick={() => openIssueLetterModal(a)}>
+                              <FileText size={13} /> {isAm ? 'አዲስ ደብዳቤ ስጥ' : 'Issue Letter'}
+                            </button>
+                          </div>
                         ) : (
                           <button type="button" className="btn btn-success btn-sm" onClick={() => setSelectedLetter(a)}>
                             <FileText size={13} /> Print {a.letterNo}

@@ -25,6 +25,7 @@ const ZoneExpertPage = lazyPage(() => import('./pages/ZoneExpertPage'), 'ZoneExp
 const WoredaOfficerPage = lazyPage(() => import('./pages/WoredaOfficerPage'), 'WoredaOfficerPage');
 const KebeleOfficerPage = lazyPage(() => import('./pages/KebeleOfficerPage'), 'KebeleOfficerPage');
 const StorekeeperPage = lazyPage(() => import('./pages/StorekeeperPage'), 'StorekeeperPage');
+const StaffDirectoryPage = lazyPage(() => import('./pages/StaffDirectoryPage'), 'StaffDirectoryPage');
 
 const RouteFallback = () => (
   <div style={{ padding: '3rem', textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.95rem' }}>
@@ -103,6 +104,15 @@ export function App() {
                 element={
                   <ProtectedRoute allowedRoles={['distributer']}>
                     <StorekeeperPage />
+                  </ProtectedRoute>
+                }
+              />
+
+              <Route
+                path="staff"
+                element={
+                  <ProtectedRoute allowedRoles={['distributer']}>
+                    <StaffDirectoryPage />
                   </ProtectedRoute>
                 }
               />

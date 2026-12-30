@@ -224,7 +224,42 @@ const dispatchSupplyOrder = async (req, res) => {
       `Supply order dispatched via FEFO successfully (Transfer Note: ${order.transfer_note_number})`
     );
   } catch (err) {
-    return errorResponse(res, err.message || 'Failed to dispatch supply order', 400);
+    return errorResponse(res, err.message || 'Failed to dispatch supply order', err.statusCode || 400);
+  }
+};
+
+const rejectCollection = async (req, res) => {
+  try {
+    if (normalizeRole(req.user?.role) !== 'distributer') {
+      return errorResponse(res, 'Only a Distributer can reject collection', 403);
+    }
+
+    const existing = await SupplyOrder.findById(req.params.id);
+    if (!existing) {
+      return errorResponse(res, 'Supply order not found', 404);
+    }
+
+    const userLocId = getUserLocationId(req.user);
+    if (!userLocId || existing.toLocationId.toString() !== userLocId) {
+      return errorResponse(res, 'Only the supplying office Distributer can reject collection for this order', 403);
+    }
+
+    const order = await supplyOrderService.rejectCollection({
+      orderId: req.params.id,
+      reason: req.body.reason,
+      userId: req.user._id
+    });
+
+    await logAudit(req, 'SUPPLY_ORDER_COLLECTION_REJECTED', 'SupplyOrder', order._id, {
+      orderNo: order.orderNo,
+      collectionLetterNo: order.collectionLetterNo || null,
+      reason: order.collectionRejectionReason
+    });
+
+    const populated = await populateOrder(SupplyOrder.findById(order._id));
+    return successResponse(res, populated, 'Collection rejected and receiving officer notified');
+  } catch (err) {
+    return errorResponse(res, err.message || 'Failed to reject collection', err.statusCode || 400);
   }
 };
 
@@ -349,6 +384,7 @@ module.exports = {
   cancelSupplyOrder,
   previewDispatch,
   dispatchSupplyOrder,
+  rejectCollection,
   confirmSupplyOrderReceipt,
   acknowledgeSupplyOrderShortage
 };

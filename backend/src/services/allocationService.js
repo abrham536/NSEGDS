@@ -475,6 +475,9 @@ const issueCollectionLetter = async ({ allocationId, assignedDistributerId, lett
     freshAlloc.assignedDistributerId = dist._id;
     freshAlloc.letterNote = (letterNote || '').trim();
     freshAlloc.supplyOrderId = createdOrder._id;
+    freshAlloc.collectionRejectionReason = '';
+    freshAlloc.collectionRejectedBy = null;
+    freshAlloc.collectionRejectedAt = null;
     await freshAlloc.save({ session });
 
     await session.commitTransaction();

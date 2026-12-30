@@ -108,6 +108,20 @@ const monthlyAllocationSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: 'SupplyOrder',
       default: null
+    },
+    collectionRejectionReason: {
+      type: String,
+      trim: true,
+      default: ''
+    },
+    collectionRejectedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null
+    },
+    collectionRejectedAt: {
+      type: Date,
+      default: null
     }
   },
   {

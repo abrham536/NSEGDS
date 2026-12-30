@@ -432,4 +432,172 @@ describe('Monthly Allocations, Collection Letters, Verified Directories & Dual-L
     expect(reconRepRes.body.data.summary.totalReceivedQty).toBe(450);
     expect(reconRepRes.body.data.summary.totalShortageQty).toBe(0);
   });
+
+  test('Enforces Woreda Distributer directory visibility, wrong Woreda, inactive Distributer on send, and Reject Collection flow', async () => {
+    // 1. Zone stock intake (500 L)
+    const expFuture = new Date(Date.now() + 180 * 24 * 60 * 60 * 1000).toISOString();
+    const receiveRes = await request(app)
+      .post('/api/v1/inventory/receive')
+      .set('Authorization', `Bearer ${zoneDistToken}`)
+      .send({
+        goodsId: oil._id,
+        batchNumber: 'OIL-GUARD-01',
+        quantity: 500,
+        expiryDate: expFuture
+      });
+    expect(receiveRes.status).toBe(201);
+
+    // 2. Create Woreda A & Woreda B with Officers and Distributers
+    const wARes = await request(app)
+      .post('/api/v1/locations/woreda-with-officer')
+      .set('Authorization', `Bearer ${zoneOfficerToken}`)
+      .send({
+        name: 'Woreda Alpha',
+        code: 'NSZ-W21',
+        officer: { fullName: 'Alpha Officer', username: 'alpha_off', password: 'Strong#Pass2026!', phone: '0911111111' },
+        distributer: { fullName: 'Alpha Dist', username: 'alpha_dist', password: 'Strong#Pass2026!', phone: '0911222222' }
+      });
+    expect(wARes.status).toBe(201);
+    const woredaA = wARes.body.data.woreda;
+    const alphaDistId = wARes.body.data.distributer._id;
+    const alphaOffToken = await loginAs('alpha_off');
+
+    const wBRes = await request(app)
+      .post('/api/v1/locations/woreda-with-officer')
+      .set('Authorization', `Bearer ${zoneOfficerToken}`)
+      .send({
+        name: 'Woreda Beta',
+        code: 'NSZ-W22',
+        officer: { fullName: 'Beta Officer', username: 'beta_off', password: 'Strong#Pass2026!', phone: '0911333333' },
+        distributer: { fullName: 'Beta Dist', username: 'beta_dist', password: 'Strong#Pass2026!', phone: '0911444444' }
+      });
+    expect(wBRes.status).toBe(201);
+    const betaDistId = wBRes.body.data.distributer._id;
+
+    // Create a second active Distributer in Woreda Alpha for re-issuance after rejection
+    const alphaDist2Res = await request(app)
+      .post('/api/v1/users')
+      .set('Authorization', `Bearer ${alphaOffToken}`)
+      .send({
+        fullName: 'Alpha Dist Two',
+        username: 'alpha_dist_2',
+        password: 'Strong#Pass2026!',
+        phone: '0911555555',
+        role: 'distributer',
+        locationId: woredaA._id,
+        mustChangePassword: false
+      });
+    expect(alphaDist2Res.status).toBe(201);
+    const alphaDist2Id = alphaDist2Res.body.data._id;
+
+    // Deactivate Alpha Dist Two temporarily to verify directory shows inactive + blocks letter
+    await request(app)
+      .patch(`/api/v1/users/${alphaDist2Id}/status`)
+      .set('Authorization', `Bearer ${alphaOffToken}`)
+      .send({ status: 'inactive' });
+
+    // Zone Officer & Zone Distributer both see Woreda Distributers (name, Woreda, phone, active/inactive status, no password)
+    for (const token of [zoneOfficerToken, zoneDistToken]) {
+      const dirRes = await request(app)
+        .get('/api/v1/users/receiving-directory')
+        .set('Authorization', `Bearer ${token}`);
+      expect(dirRes.status).toBe(200);
+      const alphaOffice = dirRes.body.data.offices.find(o => o._id.toString() === woredaA._id.toString());
+      expect(alphaOffice).toBeTruthy();
+      expect(alphaOffice.distributers.length).toBe(2);
+      alphaOffice.distributers.forEach(d => {
+        expect(d.passwordHash).toBeUndefined();
+        expect(d.fullName).toBeDefined();
+        expect(d.phone).toBeDefined();
+        expect(['active', 'inactive']).toContain(d.status);
+      });
+    }
+
+    // 3. Zone Officer publishes allocation to Woreda Alpha
+    const pubRes = await request(app)
+      .post('/api/v1/allocations/publish')
+      .set('Authorization', `Bearer ${zoneOfficerToken}`)
+      .send({
+        goodsId: oil._id,
+        allocations: [{ toLocationId: woredaA._id, allocatedQuantity: 200 }]
+      });
+    expect(pubRes.status).toBe(201);
+    const allocId = pubRes.body.data.allocations[0]._id;
+
+    // Wrong Woreda Distributer -> blocked (400)
+    const wrongWoredaRes = await request(app)
+      .post(`/api/v1/allocations/${allocId}/issue-letter`)
+      .set('Authorization', `Bearer ${zoneOfficerToken}`); // wrong role first? No, test with alphaOffToken & betaDistId
+    expect(wrongWoredaRes.status).toBe(403);
+
+    const wrongDistRes = await request(app)
+      .post(`/api/v1/allocations/${allocId}/issue-letter`)
+      .set('Authorization', `Bearer ${alphaOffToken}`)
+      .send({ assignedDistributerId: betaDistId });
+    expect(wrongDistRes.status).toBe(400);
+
+    // Inactive Distributer -> blocked (400)
+    const inactiveDistRes = await request(app)
+      .post(`/api/v1/allocations/${allocId}/issue-letter`)
+      .set('Authorization', `Bearer ${alphaOffToken}`)
+      .send({ assignedDistributerId: alphaDist2Id });
+    expect(inactiveDistRes.status).toBe(400);
+
+    // Reactivate Alpha Dist Two and issue valid letter to Alpha Dist
+    await request(app)
+      .patch(`/api/v1/users/${alphaDist2Id}/status`)
+      .set('Authorization', `Bearer ${alphaOffToken}`)
+      .send({ status: 'active' });
+
+    const letterRes = await request(app)
+      .post(`/api/v1/allocations/${allocId}/issue-letter`)
+      .set('Authorization', `Bearer ${alphaOffToken}`)
+      .send({ assignedDistributerId: alphaDistId });
+    expect(letterRes.status).toBe(200);
+    const orderId = letterRes.body.data.supplyOrderId._id;
+
+    // 4. Deactivate Alpha Dist AFTER letter issuance -> Send/Dispatch must block & NOT change stock
+    await request(app)
+      .patch(`/api/v1/users/${alphaDistId}/status`)
+      .set('Authorization', `Bearer ${alphaOffToken}`)
+      .send({ status: 'inactive' });
+
+    const blockedDispatchRes = await request(app)
+      .post(`/api/v1/supply-orders/${orderId}/dispatch`)
+      .set('Authorization', `Bearer ${zoneDistToken}`)
+      .send({});
+    expect(blockedDispatchRes.status).toBe(400);
+    expect(blockedDispatchRes.body.message).toMatch(/active registered Distributer/i);
+
+    const invAfterBlockedSend = await Inventory.findOne({ locationId: zone._id, goodsId: oil._id });
+    expect(invAfterBlockedSend.quantity).toBe(500);
+
+    // 5. Zone Distributer rejects collection with reason -> stock unchanged, Woreda Officer sees reason & issues new letter
+    const rejectRes = await request(app)
+      .post(`/api/v1/supply-orders/${orderId}/reject-collection`)
+      .set('Authorization', `Bearer ${zoneDistToken}`)
+      .send({ reason: 'Person arriving is not Alpha Dist' });
+    expect(rejectRes.status).toBe(200);
+    expect(rejectRes.body.data.status).toBe('rejected');
+
+    const invAfterReject = await Inventory.findOne({ locationId: zone._id, goodsId: oil._id });
+    expect(invAfterReject.quantity).toBe(500);
+
+    const woredaAllocRes = await request(app)
+      .get('/api/v1/allocations')
+      .set('Authorization', `Bearer ${alphaOffToken}`);
+    expect(woredaAllocRes.status).toBe(200);
+    const rejectedAlloc = woredaAllocRes.body.data.incoming.find(a => a._id.toString() === allocId.toString());
+    expect(rejectedAlloc.status).toBe('allocated');
+    expect(rejectedAlloc.collectionRejectionReason).toBe('Person arriving is not Alpha Dist');
+
+    // Woreda Officer issues a new Collection Letter to active Alpha Dist Two
+    const reissueRes = await request(app)
+      .post(`/api/v1/allocations/${allocId}/issue-letter`)
+      .set('Authorization', `Bearer ${alphaOffToken}`)
+      .send({ assignedDistributerId: alphaDist2Id });
+    expect(reissueRes.status).toBe(200);
+    expect(reissueRes.body.data.status).toBe('letter_issued');
+    expect(reissueRes.body.data.assignedDistributerId._id.toString()).toBe(alphaDist2Id.toString());
+  });
 });

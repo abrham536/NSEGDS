@@ -129,6 +129,17 @@ const acknowledgeShortageSchema = {
   })
 };
 
+const rejectCollectionSchema = {
+  params: idParamSchema,
+  body: z.object({
+    reason: z
+      .string({ required_error: 'Rejection reason is required' })
+      .trim()
+      .min(5, 'Rejection reason must be at least 5 characters')
+      .max(500, 'Rejection reason cannot exceed 500 characters')
+  })
+};
+
 module.exports = {
   SUPPLY_ORDER_STATUSES,
   listSupplyOrdersSchema,
@@ -137,6 +148,7 @@ module.exports = {
   decideSupplyOrderSchema,
   cancelSupplyOrderSchema: { params: idParamSchema },
   dispatchSupplyOrderSchema,
+  rejectCollectionSchema,
   receiveSupplyOrderSchema,
   acknowledgeShortageSchema
 };

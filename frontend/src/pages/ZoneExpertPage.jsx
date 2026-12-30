@@ -36,6 +36,10 @@ export const ZoneExpertPage = () => {
   const [goods, setGoods] = useState([]);
   const [quotaRules, setQuotaRules] = useState([]);
   const [users, setUsers] = useState([]);
+  const [woredaDistributors, setWoredaDistributors] = useState([]);
+  const [staffRoleFilter, setStaffRoleFilter] = useState('all');
+  const [staffWoredaFilter, setStaffWoredaFilter] = useState('');
+  const [staffSearch, setStaffSearch] = useState('');
   const [pendingOrders, setPendingOrders] = useState([]);
   const [zoneInventory, setZoneInventory] = useState([]);
   const [allocationsData, setAllocationsData] = useState({ currentPeriodKey: '', outgoing: [], outgoingSummaryByGoods: [] });
@@ -95,12 +99,13 @@ export const ZoneExpertPage = () => {
   const fetchData = async () => {
     try {
       setLoading(true);
-      const [sumRes, worRes, gRes, qRes, uRes, ordRes, invRes, allocRes] = await Promise.all([
+      const [sumRes, worRes, gRes, qRes, uRes, dirRes, ordRes, invRes, allocRes] = await Promise.all([
         api.get('/dashboard/summary'),
         api.get('/locations?type=woreda'),
         api.get('/goods'),
         api.get('/quota-rules'),
         api.get('/users'),
+        api.get('/users/receiving-directory').catch(() => ({ data: { success: false } })),
         api.get('/supply-orders?status=pending'),
         api.get('/inventory?status=available'),
         api.get('/allocations').catch(() => ({ data: { success: false } }))
@@ -111,6 +116,16 @@ export const ZoneExpertPage = () => {
       if (gRes.data.success) setGoods(gRes.data.data || []);
       if (qRes.data.success) setQuotaRules(qRes.data.data || []);
       if (uRes.data.success) setUsers(uRes.data.data || []);
+      if (dirRes.data.success) {
+        const list = (dirRes.data.data?.offices || []).flatMap(office =>
+          (office.distributers || []).map(d => ({
+            ...d,
+            woredaName: office.name,
+            woredaNameAm: office.nameAm || office.name
+          }))
+        );
+        setWoredaDistributors(list);
+      }
       if (ordRes.data.success) setPendingOrders(ordRes.data.data || []);
       if (invRes.data.success) setZoneInventory((invRes.data.data || []).filter(b => b.locationId?.type === 'zone' && b.quantity > 0));
       if (allocRes.data.success) setAllocationsData(allocRes.data.data || { currentPeriodKey: '', outgoing: [], outgoingSummaryByGoods: [] });
@@ -689,6 +704,48 @@ export const ZoneExpertPage = () => {
     return isWoredaDistributer;
   });
 
+  const getStaffCategory = (u) => {
+    if (['woreda_officer', 'WOREDA_OFFICER'].includes(u.role)) return 'woreda_officer';
+    if (['distributer', 'DISTRIBUTER', 'STOREKEEPER', 'store_manager'].includes(u.role)) {
+      const targetLocId = (u.locationId?._id || u.locationId)?.toString() || '';
+      if (u.locationId?.type === 'zone' || targetLocId === zoneId?.toString()) {
+        return 'zone_distributer';
+      }
+      return 'woreda_distributer';
+    }
+    return 'other';
+  };
+
+  const formatStaffRoleLabel = (u) => {
+    const cat = getStaffCategory(u);
+    if (cat === 'woreda_officer') return isAm ? 'የወረዳ ኃላፊ' : 'Woreda Officer';
+    if (cat === 'woreda_distributer') return isAm ? 'የወረዳ አከፋፋይ' : 'Woreda Distributor';
+    if (cat === 'zone_distributer') return isAm ? 'የዞን አከፋፋይ' : 'Zone Distributor';
+    return u.role;
+  };
+
+  const staffCounts = {
+    all: visibleZoneStaff.length,
+    woreda_officer: visibleZoneStaff.filter(u => getStaffCategory(u) === 'woreda_officer').length,
+    woreda_distributer: visibleZoneStaff.filter(u => getStaffCategory(u) === 'woreda_distributer').length,
+    zone_distributer: visibleZoneStaff.filter(u => getStaffCategory(u) === 'zone_distributer').length
+  };
+
+  const filteredZoneStaff = visibleZoneStaff.filter(u => {
+    if (staffRoleFilter !== 'all' && getStaffCategory(u) !== staffRoleFilter) return false;
+    if (staffWoredaFilter) {
+      const targetLocId = (u.locationId?._id || u.locationId)?.toString() || '';
+      if (targetLocId !== staffWoredaFilter) return false;
+    }
+    if (staffSearch.trim()) {
+      const q = staffSearch.trim().toLowerCase();
+      const nameMatch = (u.fullName || '').toLowerCase().includes(q);
+      const userMatch = (u.username || '').toLowerCase().includes(q);
+      if (!nameMatch && !userMatch) return false;
+    }
+    return true;
+  });
+
   return (
     <div>
       <div className="page-header">
@@ -731,6 +788,9 @@ export const ZoneExpertPage = () => {
         </button>
         <button className={`tab-btn ${activeTab === 'staff' ? 'active' : ''}`} onClick={() => setActiveTab('staff')}>
           {isAm ? `ሰራተኞች (${visibleZoneStaff.length})` : `Staff (${visibleZoneStaff.length})`}
+        </button>
+        <button className={`tab-btn ${activeTab === 'woredaDistributors' ? 'active' : ''}`} onClick={() => setActiveTab('woredaDistributors')}>
+          {isAm ? `የወረዳ አከፋፋዮች (${woredaDistributors.length})` : `Woreda Distributors (${woredaDistributors.length})`}
         </button>
       </div>
 
@@ -1063,29 +1123,59 @@ export const ZoneExpertPage = () => {
             </div>
           </div>
         </div>
+      ) : activeTab === 'woredaDistributors' ? (
+        <div className="card">
+          <div style={{ marginBottom: '1rem' }}>
+            <h3>{isAm ? 'የወረዳ አከፋፋዮች (ለንባብ ብቻ)' : 'Woreda Distributors (Read Only)'}</h3>
+            <p style={{ fontSize: '0.83rem', color: 'var(--text-muted)', margin: 0 }}>
+              {isAm
+                ? 'በዞንዎ ውስጥ ያሉ የተመዘገቡ የወረዳ አከፋፋዮች ዝርዝር።'
+                : 'Registered Woreda Distributors in your zone.'}
+            </p>
+          </div>
+          <table>
+            <thead>
+              <tr>
+                <th>{isAm ? 'ሙሉ ስም' : 'Full Name'}</th>
+                <th>{isAm ? 'ወረዳ' : 'Woreda'}</th>
+                <th>{isAm ? 'ስልክ' : 'Phone'}</th>
+                <th>{isAm ? 'ሁኔታ' : 'Status'}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {woredaDistributors.length === 0 ? (
+                <tr>
+                  <td colSpan="4" style={{ textAlign: 'center', color: 'var(--text-muted)' }}>
+                    {isAm ? 'ምንም የወረዳ አከፋፋይ አልተገኘም።' : 'No Woreda Distributors found.'}
+                  </td>
+                </tr>
+              ) : (
+                woredaDistributors.map(d => (
+                  <tr key={d._id}>
+                    <td><strong>{d.fullName}</strong></td>
+                    <td>{isAm ? (d.woredaNameAm || d.woredaName) : d.woredaName}</td>
+                    <td>{d.phone || '—'}</td>
+                    <td>
+                      <span className={`badge ${d.status === 'active' ? 'badge-success' : 'badge-danger'}`}>
+                        {isAm ? (d.status === 'active' ? 'ንቁ' : 'ቦዘኔ') : d.status}
+                      </span>
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
       ) : (
         <div className="card">
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem', flexWrap: 'wrap', gap: '0.5rem' }}>
-            <h3>Hierarchical Staff Under Zone</h3>
+            <h3>{isAm ? 'በዞን ስር ያሉ ሰራተኞች' : 'Hierarchical Staff Under Zone'}</h3>
             <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
-              {(() => {
-                const myAddedCount = myAddedStaff.length;
-                return (
-                  <button
-                    className="btn btn-danger btn-sm"
-                    disabled={myAddedCount === 0}
-                    title={myAddedCount > 0 ? 'Remove all accounts you added' : 'No accounts added by you'}
-                    onClick={() => handleDeleteAllAdded(myAddedCount)}
-                  >
-                    <Trash2 size={15} /> Remove All ({myAddedCount})
-                  </button>
-                );
-              })()}
               <button
                 className="btn btn-secondary btn-sm"
                 onClick={openAddWoredaOnlyModal}
               >
-                <MapPin size={15} /> Add Woreda / City Administration
+                <MapPin size={15} /> {isAm ? 'ወረዳ / ከተማ አስተዳደር ጨምር' : 'Add Woreda / City Administration'}
               </button>
               <button
                 className="btn btn-secondary btn-sm"
@@ -1095,7 +1185,7 @@ export const ZoneExpertPage = () => {
                   setShowDistModal(true);
                 }}
               >
-                <UserPlus size={15} /> Add Woreda Officer
+                <UserPlus size={15} /> {isAm ? 'የወረዳ ኃላፊ ጨምር' : 'Add Woreda Officer'}
               </button>
               <button
                 className="btn btn-secondary btn-sm"
@@ -1105,7 +1195,7 @@ export const ZoneExpertPage = () => {
                   setShowDistModal(true);
                 }}
               >
-                <UserPlus size={15} /> Add Woreda Distributer
+                <UserPlus size={15} /> {isAm ? 'የወረዳ አከፋፋይ ጨምር' : 'Add Woreda Distributor'}
               </button>
               <button
                 className="btn btn-primary btn-sm"
@@ -1115,64 +1205,119 @@ export const ZoneExpertPage = () => {
                   setShowDistModal(true);
                 }}
               >
-                <UserPlus size={15} /> Add Zone Distributer
+                <UserPlus size={15} /> {isAm ? 'የዞን አከፋፋይ ጨምር' : 'Add Zone Distributor'}
               </button>
             </div>
           </div>
+
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap', marginBottom: '1rem' }}>
+            <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+              {[
+                { key: 'all', label: isAm ? `ሁሉም (${staffCounts.all})` : `All (${staffCounts.all})` },
+                { key: 'woreda_officer', label: isAm ? `የወረዳ ኃላፊዎች (${staffCounts.woreda_officer})` : `Woreda Officers (${staffCounts.woreda_officer})` },
+                { key: 'woreda_distributer', label: isAm ? `የወረዳ አከፋፋዮች (${staffCounts.woreda_distributer})` : `Woreda Distributors (${staffCounts.woreda_distributer})` },
+                { key: 'zone_distributer', label: isAm ? `የዞን አከፋፋዮች (${staffCounts.zone_distributer})` : `Zone Distributors (${staffCounts.zone_distributer})` }
+              ].map(btn => (
+                <button
+                  key={btn.key}
+                  type="button"
+                  className={`btn btn-sm ${staffRoleFilter === btn.key ? 'btn-primary' : 'btn-secondary'}`}
+                  onClick={() => setStaffRoleFilter(btn.key)}
+                >
+                  {btn.label}
+                </button>
+              ))}
+            </div>
+
+            <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center' }}>
+              <select
+                className="form-control"
+                style={{ width: 'auto', minWidth: '170px' }}
+                value={staffWoredaFilter}
+                onChange={e => setStaffWoredaFilter(e.target.value)}
+              >
+                <option value="">{isAm ? 'ሁሉም ወረዳዎች' : 'All Woredas'}</option>
+                {woredas.map(w => (
+                  <option key={w._id} value={w._id}>
+                    {isAm ? (w.nameAm || w.name) : w.name}
+                  </option>
+                ))}
+              </select>
+              <input
+                type="text"
+                className="form-control"
+                style={{ width: 'auto', minWidth: '210px' }}
+                placeholder={isAm ? 'በስም ወይም በተጠቃሚ ስም ይፈልጉ...' : 'Search name or username...'}
+                value={staffSearch}
+                onChange={e => setStaffSearch(e.target.value)}
+              />
+            </div>
+          </div>
+
           <table>
             <thead>
-              <tr><th>Full Name</th><th>Username</th><th>Role</th><th>Office</th><th>Status</th><th>Action</th></tr>
+              <tr>
+                <th>{isAm ? 'ሙሉ ስም' : 'Full Name'}</th>
+                <th>{isAm ? 'የተጠቃሚ ስም' : 'Username'}</th>
+                <th>{isAm ? 'ሚና' : 'Role'}</th>
+                <th>{isAm ? 'ቢሮ' : 'Office'}</th>
+                <th>{isAm ? 'ሁኔታ' : 'Status'}</th>
+                {staffRoleFilter !== 'woreda_distributer' && (
+                  <th>{isAm ? 'ተግባር' : 'Action'}</th>
+                )}
+              </tr>
             </thead>
             <tbody>
-              {visibleZoneStaff.length === 0 ? (
+              {filteredZoneStaff.length === 0 ? (
                 <tr>
-                  <td colSpan="6" style={{ textAlign: 'center', color: 'var(--text-muted)' }}>
-                    No staff accounts found yet.
+                  <td colSpan={staffRoleFilter !== 'woreda_distributer' ? 6 : 5} style={{ textAlign: 'center', color: 'var(--text-muted)' }}>
+                    {isAm ? 'ምንም ሰራተኛ አልተገኘም' : 'No staff found'}
                   </td>
                 </tr>
               ) : (
-              visibleZoneStaff.map(u => (
+              filteredZoneStaff.map(u => (
                 <tr key={u._id}>
                   <td><strong>{u.fullName}</strong></td>
                   <td><code>{u.username}</code></td>
-                  <td><span className="badge badge-info">{u.role}</span></td>
+                  <td><span className="badge badge-info">{formatStaffRoleLabel(u)}</span></td>
                   <td>{u.locationId?.name || '—'}</td>
-                  <td><span className={`badge ${u.status === 'active' ? 'badge-success' : 'badge-danger'}`}>{u.status}</span></td>
                   <td>
-                    <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
-                      {(() => {
-                        const targetLocId = (u.locationId?._id || u.locationId)?.toString() || '';
-                        const canReset =
-                          ['woreda_officer', 'WOREDA_OFFICER'].includes(u.role) ||
-                          (['distributer', 'DISTRIBUTER', 'STOREKEEPER', 'store_manager'].includes(u.role) &&
-                            targetLocId === zoneId?.toString());
-                        return canReset ? (
-                          <button
-                            className="btn btn-secondary btn-sm"
-                            onClick={() => setResetTargetUser(u)}
-                          >
-                            <Key size={13} /> Reset Password
-                          </button>
-                        ) : null;
-                      })()}
-                      <button className="btn btn-secondary btn-sm" onClick={() => handleToggleUserStatus(u)}>
-                        {u.status === 'active' ? 'Deactivate' : 'Activate'}
-                      </button>
-                      {(() => {
-                        const canDelete = (u.createdBy?._id || u.createdBy)?.toString() === currentUserId;
-                        return (
-                          <button
-                            className="btn btn-danger btn-sm"
-                            disabled={!canDelete}
-                            title={canDelete ? 'Remove account you added' : 'Only the officer who added this account can remove it'}
-                            onClick={() => handleDeleteUser(u)}
-                          >
-                            <Trash2 size={13} /> Remove
-                          </button>
-                        );
-                      })()}
-                    </div>
+                    <span className={`badge ${u.status === 'active' ? 'badge-success' : 'badge-danger'}`}>
+                      {isAm ? (u.status === 'active' ? 'ንቁ' : 'ቦዘኔ') : u.status}
+                    </span>
                   </td>
+                  {staffRoleFilter !== 'woreda_distributer' && (
+                  <td>
+                    {getStaffCategory(u) === 'woreda_distributer' ? (
+                      <span style={{ color: 'var(--text-muted)', fontSize: '0.82rem' }}>—</span>
+                    ) : (
+                      <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+                        <button
+                          className="btn btn-secondary btn-sm"
+                          onClick={() => setResetTargetUser(u)}
+                        >
+                          <Key size={13} /> {isAm ? 'የይለፍ ቃል ቀይር' : 'Reset Password'}
+                        </button>
+                        <button className="btn btn-secondary btn-sm" onClick={() => handleToggleUserStatus(u)}>
+                          {u.status === 'active' ? (isAm ? 'አቦዝን' : 'Deactivate') : (isAm ? 'አንቃ' : 'Activate')}
+                        </button>
+                        {(() => {
+                          const canDelete = (u.createdBy?._id || u.createdBy)?.toString() === currentUserId;
+                          return (
+                            <button
+                              className="btn btn-danger btn-sm"
+                              disabled={!canDelete}
+                              title={canDelete ? (isAm ? 'እርስዎ የጨመሩትን መለያ አስወግድ' : 'Remove account you added') : (isAm ? 'መለያውን የጨመረው ኃላፊ ብቻ ማስወገድ ይችላል' : 'Only the officer who added this account can remove it')}
+                              onClick={() => handleDeleteUser(u)}
+                            >
+                              <Trash2 size={13} /> {isAm ? 'አስወግድ' : 'Remove'}
+                            </button>
+                          );
+                        })()}
+                      </div>
+                    )}
+                  </td>
+                  )}
                 </tr>
               ))
               )}

@@ -736,8 +736,13 @@ const getReceivingDirectory = async (req, res) => {
       officeIds.length > 0
         ? await User.find({
             locationId: { $in: officeIds },
-            status: 'active',
-            role: { $in: staffRoles }
+            $or: [
+              { role: { $in: ROLE_RAW_VALUES.distributer } },
+              {
+                status: 'active',
+                role: { $in: [...ROLE_RAW_VALUES.woreda_officer, ...ROLE_RAW_VALUES.kebele_officer] }
+              }
+            ]
           })
             .select('_id fullName username phone role status locationId assignedGots createdAt')
             .sort({ fullName: 1 })

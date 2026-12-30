@@ -10,6 +10,7 @@ const {
   decideSupplyOrderSchema,
   cancelSupplyOrderSchema,
   dispatchSupplyOrderSchema,
+  rejectCollectionSchema,
   receiveSupplyOrderSchema,
   acknowledgeShortageSchema
 } = require('../validators/supplyOrderValidators');
@@ -33,6 +34,7 @@ router.post('/:id/cancel', requireRoles('woreda_officer', 'kebele_officer'), val
 // W2 Step 3: Parent Distributer previews FEFO batches and confirms dispatch
 router.get('/:id/dispatch-preview', requireRoles('distributer'), validate(getSupplyOrderByIdSchema), supplyOrderController.previewDispatch);
 router.post('/:id/dispatch', requireRoles('distributer'), validate(dispatchSupplyOrderSchema), supplyOrderController.dispatchSupplyOrder);
+router.post('/:id/reject-collection', requireRoles('distributer'), validate(rejectCollectionSchema), supplyOrderController.rejectCollection);
 
 // W2 Step 4: Child Distributer confirms receipt (or records shortage)
 router.post('/:id/receive', requireRoles('distributer'), validate(receiveSupplyOrderSchema), supplyOrderController.confirmSupplyOrderReceipt);
