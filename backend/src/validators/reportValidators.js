@@ -64,11 +64,19 @@ const reconciliationReportSchema = {
   })
 };
 
+const collectionStatusReportSchema = {
+  query: z.object({
+    kebeleId: optionalObjectIdSchema('Kebele ID'),
+    periodKey: z.string().trim().max(16).optional()
+  })
+};
+
 module.exports = {
   inventoryReportSchema,
   distributionReportSchema,
   beneficiariesReportSchema,
   movementsReportSchema,
   allocationsReportSchema,
-  reconciliationReportSchema
+  reconciliationReportSchema,
+  collectionStatusReportSchema
 };

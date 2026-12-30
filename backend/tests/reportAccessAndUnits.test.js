@@ -8,6 +8,9 @@ const Inventory = require('../src/models/Inventory');
 const StockMovement = require('../src/models/StockMovement');
 const Beneficiary = require('../src/models/Beneficiary');
 const Distribution = require('../src/models/Distribution');
+const MonthlyAllocation = require('../src/models/MonthlyAllocation');
+const SupplyOrder = require('../src/models/SupplyOrder');
+const { getEthiopianPeriodKey } = require('../src/utils/ethiopianDate');
 
 jest.setTimeout(60000);
 
@@ -215,5 +218,118 @@ describe('Step 1 Reports: Distributor Own-Office Scope, No Mixed Units, By-Item 
       .get('/api/v1/audit-logs')
       .set('Authorization', `Bearer ${adminToken}`);
     expect(auditRes.status).toBe(200);
+  });
+
+  test('Part A: Office Summary scopes Zone Officer (Woredas+Kebeles) and Woreda Officer (own Kebeles only)', async () => {
+    const pwd = await User.hashPassword('Strong#Pass2026!');
+    const woredaB = await Location.create({ name: 'Woreda B', code: 'NSZ-W02', type: 'woreda', parentId: zone._id });
+    const kebeleC = await Location.create({ name: 'Kebele C', code: 'NSZ-W02-K01', type: 'kebele', parentId: woredaB._id });
+    const zo = await User.create({ fullName: 'Zone Officer', username: 'zone_off_p2', passwordHash: pwd, role: 'zone_officer', locationId: zone._id });
+    const wo = await User.create({ fullName: 'Woreda A Officer', username: 'woreda_off_a_p2', passwordHash: pwd, role: 'woreda_officer', locationId: woredaA._id });
+    const zoToken = await loginAs('zone_off_p2');
+    const woToken = await loginAs('woreda_off_a_p2');
+
+    const periodKey = getEthiopianPeriodKey(new Date());
+    await MonthlyAllocation.create({
+      allocationNo: 'ALLOC-TEST-001',
+      periodKey,
+      level: 'woreda_to_kebele',
+      fromLocationId: woredaA._id,
+      toLocationId: kebeleA._id,
+      goodsId: sugar._id,
+      allocatedQuantity: 20,
+      allocatedBy: wo._id,
+      status: 'allocated'
+    });
+    await SupplyOrder.create({
+      orderNo: 'ORD-SHORT-001',
+      fromLocationId: kebeleA._id,
+      toLocationId: woredaA._id,
+      status: 'received_with_shortage',
+      requestedBy: zo._id,
+      items: [{ goodsId: sugar._id, quantityRequested: 20, quantityApproved: 20, quantitySent: 18, quantityReceived: 15, shortageQuantity: 3 }]
+    });
+
+    // Zone Officer sees Woreda A, Kebele A, Kebele B (and not blocked)
+    const zoRes = await request(app)
+      .get('/api/v1/reports/office-summary')
+      .set('Authorization', `Bearer ${zoToken}`);
+    expect(zoRes.status).toBe(200);
+    const kaSugar = zoRes.body.data.rows.find(r => r.officeName === 'Kebele A' && r.goodsName === 'Sugar');
+    expect(kaSugar).toMatchObject({ unit: 'kg', allocated: 20, received: 15, givenOut: 5, left: 10, shortage: 3 });
+
+    // Woreda A Officer sees ONLY Kebele A & Kebele B; 403 for Kebele C (other Woreda)
+    const woRes = await request(app)
+      .get('/api/v1/reports/office-summary')
+      .set('Authorization', `Bearer ${woToken}`);
+    expect(woRes.status).toBe(200);
+    woRes.body.data.rows.forEach(r => {
+      expect(['Kebele A', 'Kebele B']).toContain(r.officeName);
+    });
+    const woForbidden = await request(app)
+      .get(`/api/v1/reports/office-summary?locationId=${kebeleC._id}`)
+      .set('Authorization', `Bearer ${woToken}`);
+    expect(woForbidden.status).toBe(403);
+
+    // Distributers, Kebele Officer, Admin get 403
+    for (const tok of [zoneDistToken, woredaDistToken, kebeleDistAToken, kebeleOfficerAToken, adminToken]) {
+      const denied = await request(app)
+        .get('/api/v1/reports/office-summary')
+        .set('Authorization', `Bearer ${tok}`);
+      expect(denied.status).toBe(403);
+    }
+  });
+
+  test('Part B: Collection Status shows received vs not-received verified households for Kebele Officer only', async () => {
+    const ko = await User.findOne({ username: 'kebele_off_a' });
+    const currentPeriod = getEthiopianPeriodKey(new Date());
+
+    // Create a second verified household that has NOT collected in currentPeriod
+    await Beneficiary.create({
+      rationCardId: 'RC-KA-0002',
+      headName: 'Almaz Bekele',
+      gender: 'female',
+      idNumber: '9876543210123456',
+      faydaId: '9876543210123456',
+      normalizedId: '9876543210123456',
+      phone: '0911556677',
+      kebeleId: kebeleA._id,
+      woredaId: woredaA._id,
+      familySize: 3,
+      status: 'verified',
+      registeredBy: ko._id
+    });
+
+    // Keep only the CASH distribution in currentPeriod (move the sample row to prior month)
+    await Distribution.updateOne({ receiptNo: 'REC-CASH-01' }, { periodKey: currentPeriod });
+    await Distribution.updateOne({ receiptNo: 'REC-SAMPLE-01' }, { periodKey: '2019-03' });
+
+    const res = await request(app)
+      .get('/api/v1/reports/collection-status')
+      .set('Authorization', `Bearer ${kebeleOfficerAToken}`);
+    expect(res.status).toBe(200);
+    expect(res.body.data.periodKey).toBe(currentPeriod);
+    expect(res.body.data.summary).toMatchObject({ totalVerified: 2, receivedCount: 1, notReceivedCount: 1 });
+
+    const abebe = res.body.data.households.find(h => h.headName === 'Abebe Kebede');
+    const almaz = res.body.data.households.find(h => h.headName === 'Almaz Bekele');
+    expect(abebe.collected).toBe(true);
+    expect(abebe.receiptNo).toBe('REC-CASH-01');
+    expect(almaz.collected).toBe(false);
+    expect(almaz.receiptNo).toBeNull();
+
+    // Another Kebele -> 403
+    const otherKebele = await request(app)
+      .get(`/api/v1/reports/collection-status?kebeleId=${kebeleB._id}`)
+      .set('Authorization', `Bearer ${kebeleOfficerAToken}`);
+    expect(otherKebele.status).toBe(403);
+
+    // Other roles -> 403
+    for (const tok of [zoneDistToken, woredaDistToken, kebeleDistAToken, adminToken]) {
+      const denied = await request(app)
+        .get('/api/v1/reports/collection-status')
+        .set('Authorization', `Bearer ${tok}`);
+      expect(denied.status).toBe(403);
+    }
   });
 });

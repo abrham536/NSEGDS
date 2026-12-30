@@ -9,7 +9,8 @@ const {
   beneficiariesReportSchema,
   movementsReportSchema,
   allocationsReportSchema,
-  reconciliationReportSchema
+  reconciliationReportSchema,
+  collectionStatusReportSchema
 } = require('../validators/reportValidators');
 
 router.use(authenticate);
@@ -18,6 +19,8 @@ router.use(authenticate);
 const operationalRoles = requireRoles('zone_officer', 'woreda_officer', 'kebele_officer', 'distributer');
 
 router.get('/store-items', operationalRoles, validate(inventoryReportSchema), reportController.getStoreItemsReport);
+router.get('/office-summary', requireRoles('zone_officer', 'woreda_officer'), validate(inventoryReportSchema), reportController.getOfficeSummaryReport);
+router.get('/collection-status', requireRoles('kebele_officer'), validate(collectionStatusReportSchema), reportController.getCollectionStatusReport);
 router.get('/inventory', operationalRoles, validate(inventoryReportSchema), reportController.getInventoryReport);
 router.get('/distribution', operationalRoles, validate(distributionReportSchema), reportController.getDistributionReport);
 router.get('/beneficiaries', operationalRoles, validate(beneficiariesReportSchema), reportController.getBeneficiariesReport);

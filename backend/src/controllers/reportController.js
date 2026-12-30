@@ -5,9 +5,11 @@ const StockMovement = require('../models/StockMovement');
 const MonthlyAllocation = require('../models/MonthlyAllocation');
 const SupplyOrder = require('../models/SupplyOrder');
 const Goods = require('../models/Goods');
+const Location = require('../models/Location');
 const { successResponse, errorResponse } = require('../utils/response');
 const { getAccessibleLocationIds, resolveScopedLocationFilter } = require('../utils/locationScope');
 const { normalizeRole } = require('../middleware/auth');
+const { getEthiopianPeriodKey } = require('../utils/ethiopianDate');
 
 const getUserLocationId = (user) => {
   if (!user || !user.locationId) return null;
@@ -568,6 +570,261 @@ const getStoreItemsReport = async (req, res) => {
   }
 };
 
+/**
+ * Part A: Office Summary (read-only, never adds different units together).
+ * - Woreda Officer: sees each of its Kebeles.
+ * - Zone Officer: sees each Woreda and Kebele in its Zone.
+ * Columns: Office, Item, Unit, Allocated, Received, Given Out, Left, Shortage.
+ */
+const getOfficeSummaryReport = async (req, res) => {
+  try {
+    const callerRole = normalizeRole(req.user?.role);
+    if (!['zone_officer', 'woreda_officer'].includes(callerRole)) {
+      return errorResponse(res, 'Only Zone and Woreda Officers can view the office summary report', 403);
+    }
+
+    const ownLocId = getUserLocationId(req.user);
+    if (!ownLocId) {
+      return errorResponse(res, 'Officer must be assigned to an office location', 400);
+    }
+
+    const { locationId, goodsId } = req.query;
+    let targetOffices = [];
+
+    if (callerRole === 'woreda_officer') {
+      targetOffices = await Location.find({ parentId: ownLocId, type: 'kebele' })
+        .select('_id name nameAm type code')
+        .sort({ name: 1 })
+        .lean();
+    } else {
+      const woredas = await Location.find({ parentId: ownLocId, type: 'woreda' })
+        .select('_id name nameAm type code')
+        .sort({ name: 1 })
+        .lean();
+      const woredaIds = woredas.map(w => w._id);
+      const kebeles = woredaIds.length > 0
+        ? await Location.find({ parentId: { $in: woredaIds }, type: 'kebele' })
+            .select('_id name nameAm type code')
+            .sort({ name: 1 })
+            .lean()
+        : [];
+      targetOffices = [...woredas, ...kebeles];
+    }
+
+    if (locationId) {
+      const match = targetOffices.find(o => o._id.toString() === locationId.toString());
+      if (!match) {
+        return errorResponse(res, 'Access denied for this office summary report', 403);
+      }
+      targetOffices = [match];
+    }
+
+    const officeIds = targetOffices.map(o => o._id);
+    if (officeIds.length === 0) {
+      return successResponse(res, { rows: [], offices: [] }, 'Office summary report generated');
+    }
+
+    const officeMap = new Map(targetOffices.map(o => [o._id.toString(), o]));
+    const goodsFilter = goodsId ? { goodsId } : {};
+    const orderFilter = {
+      fromLocationId: { $in: officeIds },
+      status: { $in: ['received', 'received_with_shortage', 'dispatched'] }
+    };
+    if (goodsId) orderFilter['items.goodsId'] = goodsId;
+
+    const now = new Date();
+    const [allocations, movements, batches, orders] = await Promise.all([
+      MonthlyAllocation.find({ toLocationId: { $in: officeIds }, ...goodsFilter })
+        .populate('goodsId', 'name nameAm unit')
+        .lean(),
+      StockMovement.find({ locationId: { $in: officeIds }, ...goodsFilter })
+        .populate('goodsId', 'name nameAm unit')
+        .lean(),
+      Inventory.find({ locationId: { $in: officeIds }, ...goodsFilter })
+        .populate('goodsId', 'name nameAm unit')
+        .lean(),
+      SupplyOrder.find(orderFilter)
+        .populate('items.goodsId', 'name nameAm unit')
+        .lean()
+    ]);
+
+    const rowMap = new Map();
+    const ensureRow = (locIdRaw, goodsDoc) => {
+      if (!locIdRaw || !goodsDoc) return null;
+      const locKey = (locIdRaw._id || locIdRaw).toString();
+      const office = officeMap.get(locKey);
+      if (!office) return null;
+      const gKey = (goodsDoc._id || goodsDoc).toString();
+      const key = `${locKey}:${gKey}`;
+      if (!rowMap.has(key)) {
+        rowMap.set(key, {
+          officeId: office._id,
+          officeName: office.name,
+          officeNameAm: office.nameAm || office.name,
+          officeType: office.type,
+          goodsId: gKey,
+          goodsName: goodsDoc.name || 'Unknown Item',
+          goodsNameAm: goodsDoc.nameAm || goodsDoc.name || 'Unknown Item',
+          unit: goodsDoc.unit || '',
+          allocated: 0,
+          received: 0,
+          givenOut: 0,
+          left: 0,
+          shortage: 0
+        });
+      }
+      return rowMap.get(key);
+    };
+
+    for (const a of allocations) {
+      const row = ensureRow(a.toLocationId, a.goodsId);
+      if (!row) continue;
+      row.allocated = Number((row.allocated + Number(a.allocatedQuantity || 0)).toFixed(2));
+    }
+
+    for (const m of movements) {
+      const row = ensureRow(m.locationId, m.goodsId);
+      if (!row) continue;
+      const qty = Math.abs(Number(m.quantityChange || 0));
+      if (m.type === 'receipt' || m.type === 'transfer_in') {
+        row.received = Number((row.received + qty).toFixed(2));
+      } else if (m.type === 'transfer_out' || m.type === 'distribution') {
+        row.givenOut = Number((row.givenOut + qty).toFixed(2));
+      } else if (m.type === 'reversal') {
+        row.givenOut = Math.max(0, Number((row.givenOut - qty).toFixed(2)));
+      }
+    }
+
+    for (const b of batches) {
+      const row = ensureRow(b.locationId, b.goodsId);
+      if (!row) continue;
+      const exp = b.expiryDate ? new Date(b.expiryDate) : null;
+      const isExpired = exp ? exp <= now || b.status === 'expired' : b.status === 'expired';
+      if (!isExpired && b.status === 'available') {
+        row.left = Number((row.left + Number(b.quantity || 0)).toFixed(2));
+      }
+    }
+
+    for (const o of orders) {
+      for (const it of o.items || []) {
+        if (!it.goodsId) continue;
+        if (goodsId && (it.goodsId._id || it.goodsId).toString() !== goodsId.toString()) continue;
+        const shortQty = Number(it.shortageQuantity || 0);
+        if (shortQty > 0) {
+          const row = ensureRow(o.fromLocationId, it.goodsId);
+          if (row) {
+            row.shortage = Number((row.shortage + shortQty).toFixed(2));
+          }
+        }
+      }
+    }
+
+    const rows = Array.from(rowMap.values()).sort((a, b) => {
+      if (a.officeType !== b.officeType) return a.officeType === 'woreda' ? -1 : 1;
+      const officeCmp = a.officeName.localeCompare(b.officeName);
+      return officeCmp !== 0 ? officeCmp : a.goodsName.localeCompare(b.goodsName);
+    });
+
+    return successResponse(
+      res,
+      { rows, offices: targetOffices },
+      'Office summary report generated'
+    );
+  } catch (err) {
+    return errorResponse(res, 'Failed to generate office summary report', 500);
+  }
+};
+
+/**
+ * Part B: Who Has Not Collected (read-only).
+ * - Kebele Officer: sees verified households in their own Kebele split into received vs not received
+ *   for the current Ethiopian month (or specified periodKey).
+ */
+const getCollectionStatusReport = async (req, res) => {
+  try {
+    const callerRole = normalizeRole(req.user?.role);
+    if (callerRole !== 'kebele_officer') {
+      return errorResponse(res, 'Only Kebele Officers can view the household collection status report', 403);
+    }
+
+    const ownKebeleId = getUserLocationId(req.user);
+    if (!ownKebeleId) {
+      return errorResponse(res, 'Kebele Officer must be assigned to a Kebele', 400);
+    }
+
+    const { kebeleId, periodKey: rawPeriodKey } = req.query;
+    if (kebeleId && kebeleId.toString() !== ownKebeleId) {
+      return errorResponse(res, 'Access denied for this Kebele collection status report', 403);
+    }
+
+    const periodKey = rawPeriodKey && rawPeriodKey.trim()
+      ? rawPeriodKey.trim()
+      : getEthiopianPeriodKey(new Date());
+
+    const [verifiedHouseholds, distributions] = await Promise.all([
+      Beneficiary.find({ kebeleId: ownKebeleId, status: 'verified' })
+        .select('_id rationCardId headName phone got familySize idNumber')
+        .sort({ headName: 1 })
+        .lean(),
+      Distribution.find({
+        kebeleId: ownKebeleId,
+        periodKey,
+        status: { $ne: 'Reversed' },
+        isReversalRecord: { $ne: true }
+      })
+        .select('beneficiaryId receiptNo distributedAt')
+        .sort({ distributedAt: -1 })
+        .lean()
+    ]);
+
+    const distByBeneficiary = new Map();
+    for (const d of distributions) {
+      const bKey = (d.beneficiaryId?._id || d.beneficiaryId || '').toString();
+      if (bKey && !distByBeneficiary.has(bKey)) {
+        distByBeneficiary.set(bKey, d);
+      }
+    }
+
+    let receivedCount = 0;
+    let notReceivedCount = 0;
+
+    const households = verifiedHouseholds.map(b => {
+      const dist = distByBeneficiary.get(b._id.toString());
+      const collected = Boolean(dist);
+      if (collected) receivedCount += 1;
+      else notReceivedCount += 1;
+      return {
+        _id: b._id,
+        rationCardId: b.rationCardId,
+        headName: b.headName,
+        phone: b.phone || '',
+        got: b.got || '',
+        familySize: b.familySize || 1,
+        idNumber: b.idNumber || '',
+        collected,
+        receiptNo: dist?.receiptNo || null,
+        distributedAt: dist?.distributedAt || null
+      };
+    });
+
+    return successResponse(
+      res,
+      {
+        periodKey,
+        summary: {
+          totalVerified: households.length,
+          receivedCount,
+          notReceivedCount
+        },
+        households
+      },
+      'Collection status report generated'
+    );
+  } catch (err) {
+    return errorResponse(res, 'Failed to generate collection status report', 500);
+  }
+};
+
 module.exports = {
   getInventoryReport,
   getDistributionReport,
@@ -575,5 +832,7 @@ module.exports = {
   getStockMovementsReport,
   getAllocationsReport,
   getReconciliationReport,
-  getStoreItemsReport
+  getStoreItemsReport,
+  getOfficeSummaryReport,
+  getCollectionStatusReport
 };

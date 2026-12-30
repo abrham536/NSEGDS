@@ -9,12 +9,19 @@ export const ReportsPage = () => {
   const { t } = useTranslation();
   const { user, currentLanguage } = useAuth();
   const isAm = currentLanguage === 'am';
-  const isDistributer = ['distributer', 'DISTRIBUTER', 'STOREKEEPER', 'store_manager'].includes(user?.role);
+  const roleStr = String(user?.role || '').toLowerCase();
+  const isDistributer = ['distributer', 'storekeeper', 'store_manager'].includes(roleStr);
+  const isZoneOfficer = ['zone_officer', 'zone_expert'].includes(roleStr);
+  const isWoredaOfficer = roleStr === 'woreda_officer';
+  const isKebeleOfficer = roleStr === 'kebele_officer';
+  const canViewOfficeSummary = isZoneOfficer || isWoredaOfficer;
   const userOfficeId = (user?.location?._id || user?.locationId?._id || user?.locationId || '').toString();
   const userOfficeName = user?.location?.name || user?.locationId?.name || 'North Shewa Zone';
   const userOfficeNameAm = user?.location?.nameAm || userOfficeName;
 
-  const [reportType, setReportType] = useState('items'); // 'items' | 'inventory' | 'distribution' | 'beneficiaries' | 'movements' | 'allocations' | 'reconciliation'
+  const [reportType, setReportType] = useState('items'); // 'items' | 'officeSummary' | 'collectionStatus' | 'inventory' | 'distribution' | 'beneficiaries' | 'movements' | 'allocations' | 'reconciliation'
+  const [collectionFilter, setCollectionFilter] = useState('not_received'); // 'all' | 'not_received' | 'received'
+  const [collectionSearch, setCollectionSearch] = useState('');
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
@@ -58,6 +65,11 @@ export const ReportsPage = () => {
       if (reportType === 'items') {
         if (activeFilters.locationId) params.locationId = activeFilters.locationId;
         if (activeFilters.goodsId) params.goodsId = activeFilters.goodsId;
+      } else if (reportType === 'officeSummary') {
+        if (activeFilters.locationId) params.locationId = activeFilters.locationId;
+        if (activeFilters.goodsId) params.goodsId = activeFilters.goodsId;
+      } else if (reportType === 'collectionStatus') {
+        if (activeFilters.periodKey) params.periodKey = activeFilters.periodKey;
       } else if (reportType === 'inventory') {
         if (activeFilters.locationId) params.locationId = activeFilters.locationId;
         if (activeFilters.goodsId) params.goodsId = activeFilters.goodsId;
@@ -95,6 +107,8 @@ export const ReportsPage = () => {
 
       const endpointMap = {
         items: '/reports/store-items',
+        officeSummary: '/reports/office-summary',
+        collectionStatus: '/reports/collection-status',
         inventory: '/reports/inventory',
         distribution: '/reports/distribution',
         beneficiaries: '/reports/beneficiaries',
@@ -158,6 +172,46 @@ export const ReportsPage = () => {
         r.received ?? 0,
         r.givenOut ?? 0,
         r.left ?? 0
+      ]);
+    } else if (reportType === 'officeSummary' && Array.isArray(data.rows)) {
+      headers = [
+        isAm ? 'ቢሮ' : 'Office',
+        isAm ? 'እቃ' : 'Item',
+        isAm ? 'መለኪያ' : 'Unit',
+        isAm ? 'የተመደበ' : 'Allocated',
+        isAm ? 'የተቀበለው' : 'Received',
+        isAm ? 'የወጣው' : 'Given Out',
+        isAm ? 'የቀረው' : 'Left',
+        isAm ? 'እጥረት' : 'Shortage'
+      ];
+      rows = data.rows.map(r => [
+        isAm ? (r.officeNameAm || r.officeName) : r.officeName,
+        isAm ? (r.goodsNameAm || r.goodsName) : r.goodsName,
+        r.unit || '',
+        r.allocated ?? 0,
+        r.received ?? 0,
+        r.givenOut ?? 0,
+        r.left ?? 0,
+        r.shortage ?? 0
+      ]);
+    } else if (reportType === 'collectionStatus' && Array.isArray(data.households)) {
+      headers = [
+        isAm ? 'የራሽን ካርድ ቁጥር' : 'Ration Card ID',
+        isAm ? 'የአባወራ ስም' : 'Household Head',
+        isAm ? 'ስልክ' : 'Phone',
+        isAm ? 'ጎጥ' : 'Got',
+        isAm ? 'የቤተሰብ ብዛት' : 'Family Size',
+        isAm ? 'ሁኔታ' : 'Status',
+        isAm ? 'ደረሰኝ ቁጥር' : 'Receipt No'
+      ];
+      rows = data.households.map(h => [
+        h.rationCardId || '',
+        h.headName || '',
+        h.phone || '',
+        h.got || '',
+        h.familySize ?? 1,
+        h.collected ? (isAm ? 'ወስዷል' : 'Received') : (isAm ? 'አልወሰደም' : 'Not Received'),
+        h.receiptNo || ''
       ]);
     } else if (reportType === 'inventory' && Array.isArray(data)) {
       headers = ['Office', 'Office Type', 'Commodity', 'Batch Number', 'Quantity', 'Unit', 'Official Price (ETB)', 'Total Value (ETB)', 'Expiry Date', 'Status'];
@@ -300,6 +354,24 @@ export const ReportsPage = () => {
         >
           <Package size={15} /> {isAm ? 'በእቃ (ቀላል)' : 'By Item'}
         </button>
+        {canViewOfficeSummary && (
+          <button
+            type="button"
+            onClick={() => handleSwitchReportType('officeSummary')}
+            className={`tab-pill ${reportType === 'officeSummary' ? 'active' : ''}`}
+          >
+            <FileText size={15} /> {isAm ? 'የቢሮ ማጠቃለያ' : 'Office Summary'}
+          </button>
+        )}
+        {isKebeleOfficer && (
+          <button
+            type="button"
+            onClick={() => handleSwitchReportType('collectionStatus')}
+            className={`tab-pill ${reportType === 'collectionStatus' ? 'active' : ''}`}
+          >
+            <Users size={15} /> {isAm ? 'ያልወሰዱ አባወራዎች' : 'Who Has Not Collected'}
+          </button>
+        )}
         <button
           type="button"
           onClick={() => handleSwitchReportType('inventory')}
@@ -503,6 +575,8 @@ export const ReportsPage = () => {
               : (isAm ? userOfficeNameAm : userOfficeName);
             const reportNameMap = {
               items: isAm ? 'በእቃ የመጋዘን ሪፖርት' : 'Item Stock Report (Received / Given Out / Left)',
+              officeSummary: isAm ? 'የቢሮ ማጠቃለያ ሪፖርት' : 'Office Summary Report',
+              collectionStatus: isAm ? 'ያልወሰዱ አባወራዎች ሪፖርት' : 'Household Collection Status Report',
               inventory: isAm ? 'የክምችት ሪፖርት' : 'Stock / Inventory Report',
               distribution: isAm ? 'የስርጭት ሪፖርት' : 'Distribution Report',
               allocations: isAm ? 'የወርሃዊ ድልድል ሪፖርት' : 'Monthly Allocations Report',
@@ -577,6 +651,173 @@ export const ReportsPage = () => {
                 </div>
               </div>
             )}
+
+            {/* 0b. Office Summary Report (Zone Officer: Woredas & Kebeles; Woreda Officer: Kebeles) */}
+            {reportType === 'officeSummary' && data && Array.isArray(data.rows) && (
+              <div>
+                <div style={{ fontSize: '0.84rem', color: 'var(--text-muted)', marginBottom: '0.75rem' }}>
+                  {isAm
+                    ? 'በየቢሮው እና በየእቃው የተመደበ፣ የተቀበለው፣ የወጣው፣ የቀረው እና እጥረት። የተለያዩ መለኪያዎች አይደመሩም።'
+                    : 'Per office and item: Allocated, Received, Given Out, Left, and Shortage. Different units are never added together.'}
+                </div>
+                <div className="table-container">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>{isAm ? 'ቢሮ' : 'Office'}</th>
+                        <th>{isAm ? 'እቃ' : 'Item'}</th>
+                        <th>{isAm ? 'መለኪያ' : 'Unit'}</th>
+                        <th>{isAm ? 'የተመደበ' : 'Allocated'}</th>
+                        <th>{isAm ? 'የተቀበለው' : 'Received'}</th>
+                        <th>{isAm ? 'የወጣው' : 'Given Out'}</th>
+                        <th>{isAm ? 'የቀረው' : 'Left'}</th>
+                        <th>{isAm ? 'እጥረት' : 'Shortage'}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {data.rows.length === 0 ? (
+                        <tr>
+                          <td colSpan="8" style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-muted)' }}>
+                            {isAm ? 'ምንም የቢሮ ማጠቃለያ መረጃ አልተገኘም።' : 'No office summary records found.'}
+                          </td>
+                        </tr>
+                      ) : (
+                        data.rows.map((r, idx) => (
+                          <tr key={`${r.officeId}-${r.goodsId}-${idx}`}>
+                            <td>
+                              <strong>{isAm ? (r.officeNameAm || r.officeName) : r.officeName}</strong>
+                              <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)', textTransform: 'uppercase' }}>
+                                {isAm ? (r.officeType === 'woreda' ? 'ወረዳ' : 'ቀበሌ') : r.officeType}
+                              </div>
+                            </td>
+                            <td>{isAm ? (r.goodsNameAm || r.goodsName) : r.goodsName}</td>
+                            <td>{r.unit}</td>
+                            <td>{Number(r.allocated || 0).toLocaleString()} {r.unit}</td>
+                            <td>{Number(r.received || 0).toLocaleString()} {r.unit}</td>
+                            <td>{Number(r.givenOut || 0).toLocaleString()} {r.unit}</td>
+                            <td style={{ color: Number(r.left || 0) > 0 ? '#15803d' : '#64748b', fontWeight: 700 }}>
+                              {Number(r.left || 0).toLocaleString()} {r.unit}
+                            </td>
+                            <td style={{ color: Number(r.shortage || 0) > 0 ? 'var(--danger)' : undefined, fontWeight: Number(r.shortage || 0) > 0 ? 700 : 400 }}>
+                              {Number(r.shortage || 0).toLocaleString()} {r.unit}
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+
+            {/* 0c. Collection Status Report (Kebele Officer: Who Has Not Collected) */}
+            {reportType === 'collectionStatus' && data && Array.isArray(data.households) && (() => {
+              const filtered = data.households.filter(h => {
+                if (collectionFilter === 'received' && !h.collected) return false;
+                if (collectionFilter === 'not_received' && h.collected) return false;
+                if (collectionSearch.trim()) {
+                  const q = collectionSearch.trim().toLowerCase();
+                  if (
+                    !(h.headName || '').toLowerCase().includes(q) &&
+                    !(h.rationCardId || '').toLowerCase().includes(q) &&
+                    !(h.phone || '').toLowerCase().includes(q)
+                  ) {
+                    return false;
+                  }
+                }
+                return true;
+              });
+              return (
+                <div>
+                  <div className="grid-cards">
+                    <div className="card">
+                      <div className="card-title">{isAm ? 'የኢትዮጵያ ወር' : 'Ethiopian Month'}</div>
+                      <div className="card-value" style={{ fontSize: '1.35rem' }}>{data.periodKey}</div>
+                    </div>
+                    <div className="card">
+                      <div className="card-title">{isAm ? 'የተረጋገጡ አባወራዎች' : 'Verified Households'}</div>
+                      <div className="card-value">{data.summary?.totalVerified || 0}</div>
+                    </div>
+                    <div className="card">
+                      <div className="card-title">{isAm ? 'የወሰዱ' : 'Received'}</div>
+                      <div className="card-value" style={{ color: 'var(--success)' }}>{data.summary?.receivedCount || 0}</div>
+                    </div>
+                    <div className="card">
+                      <div className="card-title">{isAm ? 'ያልወሰዱ' : 'Not Received'}</div>
+                      <div className="card-value" style={{ color: 'var(--danger)' }}>{data.summary?.notReceivedCount || 0}</div>
+                    </div>
+                  </div>
+
+                  <div className="no-print" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap', marginBottom: '0.85rem' }}>
+                    <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+                      {[
+                        { key: 'all', label: isAm ? `ሁሉም (${data.summary?.totalVerified || 0})` : `All (${data.summary?.totalVerified || 0})` },
+                        { key: 'not_received', label: isAm ? `ያልወሰዱ (${data.summary?.notReceivedCount || 0})` : `Not Received (${data.summary?.notReceivedCount || 0})` },
+                        { key: 'received', label: isAm ? `የወሰዱ (${data.summary?.receivedCount || 0})` : `Received (${data.summary?.receivedCount || 0})` }
+                      ].map(btn => (
+                        <button
+                          key={btn.key}
+                          type="button"
+                          className={`btn btn-sm ${collectionFilter === btn.key ? 'btn-primary' : 'btn-secondary'}`}
+                          onClick={() => setCollectionFilter(btn.key)}
+                        >
+                          {btn.label}
+                        </button>
+                      ))}
+                    </div>
+                    <input
+                      type="text"
+                      className="form-control"
+                      style={{ width: 'auto', minWidth: '220px' }}
+                      placeholder={isAm ? 'በስም፣ ስልክ ወይም ካርድ ይፈልጉ...' : 'Search name, phone or card...'}
+                      value={collectionSearch}
+                      onChange={e => setCollectionSearch(e.target.value)}
+                    />
+                  </div>
+
+                  <div className="table-container">
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>{isAm ? 'የራሽን ካርድ' : 'Ration Card ID'}</th>
+                          <th>{isAm ? 'የአባወራ ስም' : 'Household Head'}</th>
+                          <th>{isAm ? 'ስልክ' : 'Phone'}</th>
+                          <th>{isAm ? 'ጎጥ' : 'Got'}</th>
+                          <th>{isAm ? 'ቤተሰብ' : 'Family Size'}</th>
+                          <th>{isAm ? 'ሁኔታ' : 'Status'}</th>
+                          <th>{isAm ? 'ደረሰኝ ቁጥር' : 'Receipt No'}</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {filtered.length === 0 ? (
+                          <tr>
+                            <td colSpan="7" style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-muted)' }}>
+                              {isAm ? 'ምንም አባወራ አልተገኘም።' : 'No households match this filter.'}
+                            </td>
+                          </tr>
+                        ) : (
+                          filtered.map(h => (
+                            <tr key={h._id}>
+                              <td><code>{h.rationCardId}</code></td>
+                              <td><strong>{h.headName}</strong></td>
+                              <td>{h.phone || '—'}</td>
+                              <td>{h.got || '—'}</td>
+                              <td>{h.familySize}</td>
+                              <td>
+                                <span className={`badge ${h.collected ? 'badge-success' : 'badge-danger'}`}>
+                                  {h.collected ? (isAm ? 'ወስዷል' : 'Received') : (isAm ? 'አልወሰደም' : 'Not Received')}
+                                </span>
+                              </td>
+                              <td>{h.receiptNo ? <code>{h.receiptNo}</code> : '—'}</td>
+                            </tr>
+                          ))
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              );
+            })()}
 
             {/* 1. Inventory / Stock Report */}
             {reportType === 'inventory' && Array.isArray(data) && (() => {
