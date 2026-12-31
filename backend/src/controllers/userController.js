@@ -74,17 +74,13 @@ const validateCreationPermission = async (caller, targetRoleRaw, targetLocationI
       if (!assignedLocId) {
         return { error: 'Office location is required for Distributer', status: 400 };
       }
-      if (callerLocId && assignedLocId.toString() === callerLocId) {
-        return { canonicalRole: targetRole, locationId: assignedLocId };
+      if (!callerLocId || assignedLocId.toString() !== callerLocId) {
+        return {
+          error: 'Zone Officer can only create Zone Distributers for their own Zone office. Woreda Distributers must be added by a Woreda Officer.',
+          status: 403
+        };
       }
-      const loc = await Location.findById(assignedLocId).lean();
-      if (!loc || loc.type !== 'woreda') {
-        return { error: 'Zone Officer can only create Distributers for their Zone office or a valid Woreda under their Zone', status: 403 };
-      }
-      if (callerLocId && (!loc.parentId || loc.parentId.toString() !== callerLocId)) {
-        return { error: 'Target Woreda is outside your Zone', status: 403 };
-      }
-      return { canonicalRole: targetRole, locationId: loc._id };
+      return { canonicalRole: targetRole, locationId: assignedLocId };
     }
     // woreda_officer
     if (!targetLocationId) {
@@ -109,14 +105,13 @@ const validateCreationPermission = async (caller, targetRoleRaw, targetLocationI
       if (!assignedLocId) {
         return { error: 'Office location is required for Distributer', status: 400 };
       }
-      if (callerLocId && assignedLocId.toString() === callerLocId) {
-        return { canonicalRole: targetRole, locationId: assignedLocId };
+      if (!callerLocId || assignedLocId.toString() !== callerLocId) {
+        return {
+          error: 'Woreda Officer can only create Woreda Distributers for their own Woreda office. Kebele Distributers must be added by a Kebele Officer.',
+          status: 403
+        };
       }
-      const loc = await Location.findById(assignedLocId).lean();
-      if (!loc || loc.type !== 'kebele' || !callerLocId || !loc.parentId || loc.parentId.toString() !== callerLocId) {
-        return { error: 'Woreda Officer can only create Distributers for their own Woreda or Kebeles under their Woreda', status: 403 };
-      }
-      return { canonicalRole: targetRole, locationId: loc._id };
+      return { canonicalRole: targetRole, locationId: assignedLocId };
     }
     // kebele_officer
     if (!targetLocationId) {

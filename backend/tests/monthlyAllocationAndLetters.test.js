@@ -78,9 +78,9 @@ describe('Monthly Allocations, Collection Letters, Verified Directories & Dual-L
     oil = oilRes.body.data;
   });
 
-  test('Zone Officer registers Woreda + valid Woreda Officer + valid Woreda Distributer; Woreda Officer can also register Woreda Distributer', async () => {
-    // 1. Zone Officer creates Woreda + Officer + Distributer together
-    const wRes = await request(app)
+  test('Only Woreda Officer can register Woreda Distributers (Zone Officer blocked) and Zone Distributer sees them in directory', async () => {
+    // 1. Zone Officer creates Woreda + Officer (attempting to attach Woreda Distributer is blocked)
+    const blockedCombined = await request(app)
       .post('/api/v1/locations/woreda-with-officer')
       .set('Authorization', `Bearer ${zoneOfficerToken}`)
       .send({
@@ -99,34 +99,59 @@ describe('Monthly Allocations, Collection Letters, Verified Directories & Dual-L
           phone: '+251911556677'
         }
       });
+    expect(blockedCombined.status).toBe(403);
+
+    const wRes = await request(app)
+      .post('/api/v1/locations/woreda-with-officer')
+      .set('Authorization', `Bearer ${zoneOfficerToken}`)
+      .send({
+        name: 'Basona Werana',
+        code: 'NSZ-W11',
+        officer: {
+          fullName: 'Basona Woreda Officer',
+          username: 'basona_officer',
+          password: 'Strong#Pass2026!',
+          phone: '+251911223344'
+        }
+      });
     expect(wRes.status).toBe(201);
     expect(wRes.body.data.officer.role).toBe('woreda_officer');
-    expect(wRes.body.data.distributer.role).toBe('distributer');
     const createdWoreda = wRes.body.data.woreda;
 
-    // 2. Zone Officer can register a second Woreda Distributer directly via /users
-    const extraByZone = await request(app)
+    // 2. Zone Officer CANNOT register a Woreda Distributer directly via /users
+    const blockedByZone = await request(app)
       .post('/api/v1/users')
       .set('Authorization', `Bearer ${zoneOfficerToken}`)
       .send({
-        fullName: 'Basona Second Distributer',
-        username: 'basona_dist_2',
+        fullName: 'Basona Blocked Distributer',
+        username: 'basona_dist_blocked',
         password: 'Strong#Pass2026!',
         role: 'distributer',
         locationId: createdWoreda._id,
         mustChangePassword: false
       });
-    expect(extraByZone.status).toBe(201);
-    expect(extraByZone.body.data.locationId).toBe(createdWoreda._id);
+    expect(blockedByZone.status).toBe(403);
 
-    // 3. Woreda Officer can ALSO still register & view Woreda Distributers in their own Woreda
+    // 3. Only Woreda Officer registers Woreda Distributers in their own Woreda
     const wOfficerToken = await loginAs('basona_officer');
+    const d1 = await request(app)
+      .post('/api/v1/users')
+      .set('Authorization', `Bearer ${wOfficerToken}`)
+      .send({
+        fullName: 'Basona Primary Distributer',
+        username: 'basona_dist_1',
+        password: 'Strong#Pass2026!',
+        role: 'distributer',
+        mustChangePassword: false
+      });
+    expect(d1.status).toBe(201);
+
     const extraByWoreda = await request(app)
       .post('/api/v1/users')
       .set('Authorization', `Bearer ${wOfficerToken}`)
       .send({
-        fullName: 'Basona Third Distributer',
-        username: 'basona_dist_3',
+        fullName: 'Basona Second Distributer',
+        username: 'basona_dist_2',
         password: 'Strong#Pass2026!',
         role: 'distributer',
         mustChangePassword: false
@@ -144,12 +169,12 @@ describe('Monthly Allocations, Collection Letters, Verified Directories & Dual-L
     expect(basonaEntry).toBeTruthy();
     expect(basonaEntry.validOfficers.map(o => o.username)).toContain('basona_officer');
     expect(basonaEntry.distributers.map(d => d.username)).toEqual(
-      expect.arrayContaining(['basona_dist_1', 'basona_dist_2', 'basona_dist_3'])
+      expect.arrayContaining(['basona_dist_1', 'basona_dist_2'])
     );
   });
 
   test('End-to-end Zone -> Woreda -> Kebele monthly allocation, one-time letter, dispatch & receipt with dual-level officer notifications', async () => {
-    // Setup Woreda + Officer + Distributer, and Kebele + Officer + Distributer
+    // Setup Woreda + Officer (Woreda Officer adds Woreda Distributer), and Kebele + Officer (Kebele Officer adds Kebele Distributer)
     const wRes = await request(app)
       .post('/api/v1/locations/woreda-with-officer')
       .set('Authorization', `Bearer ${zoneOfficerToken}`)
@@ -160,18 +185,25 @@ describe('Monthly Allocations, Collection Letters, Verified Directories & Dual-L
           fullName: 'DB Woreda Officer',
           username: 'db_woreda_officer',
           password: 'Strong#Pass2026!'
-        },
-        distributer: {
-          fullName: 'DB Woreda Distributer',
-          username: 'db_woreda_dist',
-          password: 'Strong#Pass2026!',
-          phone: '+251911001122'
         }
       });
     expect(wRes.status).toBe(201);
     woreda = wRes.body.data.woreda;
-    const woredaDistId = wRes.body.data.distributer._id;
     woredaOfficerToken = await loginAs('db_woreda_officer');
+
+    const wDistRes = await request(app)
+      .post('/api/v1/users')
+      .set('Authorization', `Bearer ${woredaOfficerToken}`)
+      .send({
+        fullName: 'DB Woreda Distributer',
+        username: 'db_woreda_dist',
+        password: 'Strong#Pass2026!',
+        phone: '+251911001122',
+        role: 'distributer',
+        mustChangePassword: false
+      });
+    expect(wDistRes.status).toBe(201);
+    const woredaDistId = wDistRes.body.data._id;
     woredaDistToken = await loginAs('db_woreda_dist');
 
     const kRes = await request(app)
@@ -184,16 +216,37 @@ describe('Monthly Allocations, Collection Letters, Verified Directories & Dual-L
           fullName: 'K01 Officer',
           username: 'k01_officer',
           password: 'Strong#Pass2026!'
-        },
-        distributer: {
-          fullName: 'K01 Distributer',
-          username: 'k01_dist',
-          password: 'Strong#Pass2026!'
         }
       });
     expect(kRes.status).toBe(201);
     kebele = kRes.body.data.kebele;
-    const kebeleDistId = kRes.body.data.distributer._id;
+
+    const blockedKebeleDistByWoreda = await request(app)
+      .post('/api/v1/users')
+      .set('Authorization', `Bearer ${woredaOfficerToken}`)
+      .send({
+        fullName: 'K01 Blocked Distributer',
+        username: 'k01_dist_blocked',
+        password: 'Strong#Pass2026!',
+        role: 'distributer',
+        locationId: kebele._id,
+        mustChangePassword: false
+      });
+    expect(blockedKebeleDistByWoreda.status).toBe(403);
+
+    kebeleOfficerToken = await loginAs('k01_officer');
+    const kDistRes = await request(app)
+      .post('/api/v1/users')
+      .set('Authorization', `Bearer ${kebeleOfficerToken}`)
+      .send({
+        fullName: 'K01 Distributer',
+        username: 'k01_dist',
+        password: 'Strong#Pass2026!',
+        role: 'distributer',
+        mustChangePassword: false
+      });
+    expect(kDistRes.status).toBe(201);
+    const kebeleDistId = kDistRes.body.data._id;
     kebeleOfficerToken = await loginAs('k01_officer');
     kebeleDistToken = await loginAs('k01_dist');
 
@@ -447,20 +500,31 @@ describe('Monthly Allocations, Collection Letters, Verified Directories & Dual-L
       });
     expect(receiveRes.status).toBe(201);
 
-    // 2. Create Woreda A & Woreda B with Officers and Distributers
+    // 2. Create Woreda A & Woreda B with Officers, then Woreda Officers create their Distributers
     const wARes = await request(app)
       .post('/api/v1/locations/woreda-with-officer')
       .set('Authorization', `Bearer ${zoneOfficerToken}`)
       .send({
         name: 'Woreda Alpha',
         code: 'NSZ-W21',
-        officer: { fullName: 'Alpha Officer', username: 'alpha_off', password: 'Strong#Pass2026!', phone: '0911111111' },
-        distributer: { fullName: 'Alpha Dist', username: 'alpha_dist', password: 'Strong#Pass2026!', phone: '0911222222' }
+        officer: { fullName: 'Alpha Officer', username: 'alpha_off', password: 'Strong#Pass2026!', phone: '0911111111' }
       });
     expect(wARes.status).toBe(201);
     const woredaA = wARes.body.data.woreda;
-    const alphaDistId = wARes.body.data.distributer._id;
     const alphaOffToken = await loginAs('alpha_off');
+    const alphaDistRes = await request(app)
+      .post('/api/v1/users')
+      .set('Authorization', `Bearer ${alphaOffToken}`)
+      .send({
+        fullName: 'Alpha Dist',
+        username: 'alpha_dist',
+        password: 'Strong#Pass2026!',
+        phone: '0911222222',
+        role: 'distributer',
+        mustChangePassword: false
+      });
+    expect(alphaDistRes.status).toBe(201);
+    const alphaDistId = alphaDistRes.body.data._id;
 
     const wBRes = await request(app)
       .post('/api/v1/locations/woreda-with-officer')
@@ -468,11 +532,23 @@ describe('Monthly Allocations, Collection Letters, Verified Directories & Dual-L
       .send({
         name: 'Woreda Beta',
         code: 'NSZ-W22',
-        officer: { fullName: 'Beta Officer', username: 'beta_off', password: 'Strong#Pass2026!', phone: '0911333333' },
-        distributer: { fullName: 'Beta Dist', username: 'beta_dist', password: 'Strong#Pass2026!', phone: '0911444444' }
+        officer: { fullName: 'Beta Officer', username: 'beta_off', password: 'Strong#Pass2026!', phone: '0911333333' }
       });
     expect(wBRes.status).toBe(201);
-    const betaDistId = wBRes.body.data.distributer._id;
+    const betaOffToken = await loginAs('beta_off');
+    const betaDistRes = await request(app)
+      .post('/api/v1/users')
+      .set('Authorization', `Bearer ${betaOffToken}`)
+      .send({
+        fullName: 'Beta Dist',
+        username: 'beta_dist',
+        password: 'Strong#Pass2026!',
+        phone: '0911444444',
+        role: 'distributer',
+        mustChangePassword: false
+      });
+    expect(betaDistRes.status).toBe(201);
+    const betaDistId = betaDistRes.body.data._id;
 
     // Create a second active Distributer in Woreda Alpha for re-issuance after rejection
     const alphaDist2Res = await request(app)

@@ -232,27 +232,6 @@ export const ZoneExpertPage = () => {
       return;
     }
 
-    let distributerPayload;
-    if (includeWoredaDist) {
-      const cleanDistUsername = woredaForm.distUsername.trim().toLowerCase();
-      if (!woredaForm.distFullName.trim() || !cleanDistUsername || !woredaForm.distPassword) {
-        setModalError('Please complete the Woreda Distributer fields or uncheck registering a Woreda Distributer now.');
-        return;
-      }
-      const distPwCheck = validatePassword(woredaForm.distPassword, cleanDistUsername);
-      if (!distPwCheck.isValid) {
-        setModalError(`Distributer password error: ${distPwCheck.message}`);
-        return;
-      }
-      distributerPayload = {
-        fullName: woredaForm.distFullName.trim(),
-        username: cleanDistUsername,
-        password: woredaForm.distPassword,
-        phone: woredaForm.distPhone.trim() || undefined,
-        email: woredaForm.distEmail.trim() || undefined
-      };
-    }
-
     try {
       if (selectedExistingWoredaId) {
         const officerRes = await api.post('/users', {
@@ -265,25 +244,9 @@ export const ZoneExpertPage = () => {
           locationId: selectedExistingWoredaId,
           mustChangePassword: false
         });
-        if (distributerPayload) {
-          await api.post('/users', {
-            fullName: distributerPayload.fullName,
-            username: distributerPayload.username,
-            password: distributerPayload.password,
-            phone: distributerPayload.phone,
-            email: distributerPayload.email,
-            role: 'distributer',
-            locationId: selectedExistingWoredaId,
-            mustChangePassword: false
-          });
-        }
         if (officerRes.data.success) {
           const targetName = woredaForm.name || 'selected Woreda';
-          setMsg(
-            distributerPayload
-              ? `Officer '${cleanUsername}' and Distributer '${distributerPayload.username}' assigned to '${targetName}'.`
-              : `Officer '${cleanUsername}' assigned to '${targetName}'.`
-          );
+          setMsg(`Officer '${cleanUsername}' assigned to '${targetName}'.`);
           setShowWoredaModal(false);
           setSelectedExistingWoredaId('');
           setWoredaForm({
@@ -319,8 +282,7 @@ export const ZoneExpertPage = () => {
           password: woredaForm.officerPassword,
           phone: woredaForm.officerPhone.trim() || undefined,
           email: woredaForm.officerEmail.trim() || undefined
-        },
-        ...(distributerPayload ? { distributer: distributerPayload } : {})
+        }
       });
       if (res.data.success) {
         setMsg(res.data.message || `Woreda '${woredaForm.name}' and Officer '${cleanUsername}' created successfully.`);
@@ -1188,16 +1150,6 @@ export const ZoneExpertPage = () => {
                 <UserPlus size={15} /> {isAm ? 'የወረዳ ኃላፊ ጨምር' : 'Add Woreda Officer'}
               </button>
               <button
-                className="btn btn-secondary btn-sm"
-                onClick={() => {
-                  setModalError('');
-                  setDistForm({ role: 'woreda_distributer', locationId: woredas[0]?._id || '', fullName: '', username: '', password: '', phone: '' });
-                  setShowDistModal(true);
-                }}
-              >
-                <UserPlus size={15} /> {isAm ? 'የወረዳ አከፋፋይ ጨምር' : 'Add Woreda Distributor'}
-              </button>
-              <button
                 className="btn btn-primary btn-sm"
                 onClick={() => {
                   setModalError('');
@@ -1397,29 +1349,9 @@ export const ZoneExpertPage = () => {
                 <PasswordRequirements password={woredaForm.officerPassword} username={woredaForm.officerUsername} />
               </div>
 
-              <div style={{ margin: '0.85rem 0', padding: '0.65rem', background: '#f8fafc', borderRadius: '8px', border: '1px solid #e2e8f0' }}>
-                <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontWeight: 600, fontSize: '0.86rem', cursor: 'pointer' }}>
-                  <input type="checkbox" checked={includeWoredaDist} onChange={e => setIncludeWoredaDist(e.target.checked)} />
-                  Also register valid Woreda Distributer now (visible to Zone Distributer)
-                </label>
-                {includeWoredaDist && (
-                  <div style={{ marginTop: '0.65rem' }}>
-                    <div className="form-group"><label>Distributer Full Name</label><input className="form-control" required value={woredaForm.distFullName} onChange={e => setWoredaForm({ ...woredaForm, distFullName: e.target.value })} /></div>
-                    <div className="form-group"><label>Distributer Username</label><input className="form-control" required value={woredaForm.distUsername} onChange={e => setWoredaForm({ ...woredaForm, distUsername: e.target.value })} /></div>
-                    <div className="form-group"><label>Distributer Phone (Optional)</label><input type="text" inputMode="numeric" maxLength={10} className="form-control" value={woredaForm.distPhone} onChange={e => setWoredaForm({ ...woredaForm, distPhone: sanitizeDigitsOnly(e.target.value, 10) })} placeholder="0911223344" /></div>
-                    <div className="form-group"><label>Distributer Email (Optional)</label><input type="email" className="form-control" value={woredaForm.distEmail} onChange={e => setWoredaForm({ ...woredaForm, distEmail: e.target.value })} placeholder="distributer@gmail.com" /></div>
-                    <div className="form-group">
-                      <label>Distributer Password</label>
-                      <PasswordInput required value={woredaForm.distPassword} onChange={e => setWoredaForm({ ...woredaForm, distPassword: e.target.value })} />
-                      <PasswordRequirements password={woredaForm.distPassword} username={woredaForm.distUsername} />
-                    </div>
-                  </div>
-                )}
-              </div>
-
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '1rem' }}>
                 <button type="button" className="btn btn-secondary" onClick={() => { setModalError(''); setShowWoredaModal(false); }}>Cancel</button>
-                <button type="submit" className="btn btn-primary">Create Woreda &amp; Staff</button>
+                <button type="submit" className="btn btn-primary">Create Woreda &amp; Officer</button>
               </div>
             </form>
           </div>
@@ -1434,9 +1366,7 @@ export const ZoneExpertPage = () => {
               <h3>
                 {distForm.role === 'woreda_officer'
                   ? 'Add Woreda Officer'
-                  : distForm.role === 'woreda_distributer'
-                    ? 'Add Woreda Distributer'
-                    : 'Add Zone Distributer'}
+                  : 'Add Zone Distributer'}
               </h3>
               <button className="btn btn-secondary btn-sm" onClick={() => { setModalError(''); setShowDistModal(false); }}><X size={16} /></button>
             </div>
@@ -1446,7 +1376,7 @@ export const ZoneExpertPage = () => {
               </div>
             )}
             <form onSubmit={handleCreateZoneDistributer}>
-              {(distForm.role === 'woreda_officer' || distForm.role === 'woreda_distributer') && (
+              {distForm.role === 'woreda_officer' && (
                 <div className="form-group">
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.3rem' }}>
                     <label style={{ margin: 0 }}>Target Woreda / City Administration</label>

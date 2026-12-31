@@ -381,32 +381,12 @@ const createWoredaWithOfficer = async (req, res) => {
       return errorResponse(res, validation.message, 400);
     }
 
-    let cleanDistUsername = null;
     if (distributer) {
-      if (!distributer.fullName || !distributer.username || !distributer.password) {
-        return errorResponse(res, 'Woreda Distributer full name, username, and password are required', 400);
-      }
-      cleanDistUsername = distributer.username.toLowerCase().trim();
-      if (cleanDistUsername === cleanUsername) {
-        return errorResponse(res, 'Woreda Officer and Woreda Distributer must have different usernames', 400);
-      }
-      const existingDist = await User.findOne({ username: cleanDistUsername });
-      if (existingDist) {
-        return errorResponse(res, `Distributer username '${cleanDistUsername}' is already taken`, 409);
-      }
-      const cleanOffEmail = email ? String(email).trim().toLowerCase() : '';
-      const cleanDistEmail = distributer.email ? String(distributer.email).trim().toLowerCase() : '';
-      if (cleanOffEmail && cleanDistEmail && cleanOffEmail === cleanDistEmail) {
-        return errorResponse(res, 'Woreda Officer and Woreda Distributer must have different email addresses', 400);
-      }
-      const distEmailErr = await checkUniqueUserEmail(distributer.email, 'Distributer email');
-      if (distEmailErr) {
-        return errorResponse(res, distEmailErr, 409);
-      }
-      const distValidation = validatePassword(distributer.password, cleanDistUsername);
-      if (!distValidation.isValid) {
-        return errorResponse(res, distValidation.message, 400);
-      }
+      return errorResponse(
+        res,
+        'Zone Officer cannot create Woreda Distributers. Woreda Distributers must be added by a Woreda Officer.',
+        403
+      );
     }
 
     let zoneId = null;
@@ -579,32 +559,12 @@ const createKebeleWithOfficer = async (req, res) => {
       return errorResponse(res, validation.message, 400);
     }
 
-    let cleanDistUsername = null;
     if (distributer) {
-      if (!distributer.fullName || !distributer.username || !distributer.password) {
-        return errorResponse(res, 'Kebele Distributer full name, username, and password are required', 400);
-      }
-      cleanDistUsername = distributer.username.toLowerCase().trim();
-      if (cleanDistUsername === cleanUsername) {
-        return errorResponse(res, 'Kebele Officer and Kebele Distributer must have different usernames', 400);
-      }
-      const existingDist = await User.findOne({ username: cleanDistUsername });
-      if (existingDist) {
-        return errorResponse(res, `Distributer username '${cleanDistUsername}' is already taken`, 409);
-      }
-      const cleanOffEmail = email ? String(email).trim().toLowerCase() : '';
-      const cleanDistEmail = distributer.email ? String(distributer.email).trim().toLowerCase() : '';
-      if (cleanOffEmail && cleanDistEmail && cleanOffEmail === cleanDistEmail) {
-        return errorResponse(res, 'Kebele Officer and Kebele Distributer must have different email addresses', 400);
-      }
-      const distEmailErr = await checkUniqueUserEmail(distributer.email, 'Distributer email');
-      if (distEmailErr) {
-        return errorResponse(res, distEmailErr, 409);
-      }
-      const distValidation = validatePassword(distributer.password, cleanDistUsername);
-      if (!distValidation.isValid) {
-        return errorResponse(res, distValidation.message, 400);
-      }
+      return errorResponse(
+        res,
+        'Woreda Officer cannot create Kebele Distributers. Kebele Distributers must be added by a Kebele Officer.',
+        403
+      );
     }
 
     const defaultGots = [

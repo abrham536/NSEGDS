@@ -71,6 +71,9 @@ export const WoredaOfficerPage = () => {
   const [verifyKebeleFilter, setVerifyKebeleFilter] = useState('');
   const [selectedVerifyIds, setSelectedVerifyIds] = useState([]);
   const [bulkVerifying, setBulkVerifying] = useState(false);
+  const [staffRoleFilter, setStaffRoleFilter] = useState('all'); // 'all' | 'kebele_officer' | 'woreda_distributer' | 'kebele_distributer'
+  const [staffKebeleFilter, setStaffKebeleFilter] = useState('');
+  const [staffSearch, setStaffSearch] = useState('');
 
   const fetchData = async () => {
     try {
@@ -357,14 +360,14 @@ export const WoredaOfficerPage = () => {
       return;
     }
 
-    const needsKebele = distForm.role === 'kebele_officer' || distForm.role === 'kebele_distributer';
+    const needsKebele = distForm.role === 'kebele_officer';
     if (needsKebele && !distForm.locationId) {
       setModalError('Please select a target Kebele.');
       return;
     }
 
     try {
-      const apiRole = distForm.role === 'kebele_distributer' ? 'distributer' : (distForm.role || 'distributer');
+      const apiRole = distForm.role || 'distributer';
       const payload = {
         fullName: distForm.fullName.trim(),
         username: cleanUsername,
@@ -383,9 +386,7 @@ export const WoredaOfficerPage = () => {
         const roleLabel =
           distForm.role === 'kebele_officer'
             ? 'Kebele Officer'
-            : distForm.role === 'kebele_distributer'
-              ? 'Kebele Distributer'
-              : 'Woreda Distributer';
+            : 'Woreda Distributer';
         setMsg(`${roleLabel} '${res.data.data.fullName}' (${res.data.data.username}) created successfully.`);
         setShowDistModal(false);
         setDistForm({ role: 'distributer', locationId: '', fullName: '', username: '', email: '', password: '', phone: '' });
@@ -409,6 +410,58 @@ export const WoredaOfficerPage = () => {
     const creatorId = (u.createdBy?._id || u.createdBy)?.toString() || '';
     return uid !== currentUserId && creatorId === currentUserId;
   });
+
+  const kebeleIdSet = new Set(kebeles.map(k => k._id?.toString()));
+  const getStaffCategory = (u) => {
+    const roleLower = (u.role || '').toLowerCase();
+    if (roleLower === 'kebele_officer') return 'kebele_officer';
+    if (['distributer', 'storekeeper', 'store_manager'].includes(roleLower)) {
+      const targetLocId = (u.locationId?._id || u.locationId)?.toString() || '';
+      if (u.locationId?.type === 'kebele' || kebeleIdSet.has(targetLocId)) {
+        return 'kebele_distributer';
+      }
+      return 'woreda_distributer';
+    }
+    return 'other';
+  };
+
+  const visibleWoredaStaff = users.filter(u => {
+    const uid = (u._id || u.id)?.toString() || '';
+    if (uid === currentUserId) return false;
+    const cat = getStaffCategory(u);
+    return ['kebele_officer', 'woreda_distributer', 'kebele_distributer'].includes(cat);
+  });
+
+  const staffCounts = {
+    all: visibleWoredaStaff.length,
+    kebele_officer: visibleWoredaStaff.filter(u => getStaffCategory(u) === 'kebele_officer').length,
+    woreda_distributer: visibleWoredaStaff.filter(u => getStaffCategory(u) === 'woreda_distributer').length,
+    kebele_distributer: visibleWoredaStaff.filter(u => getStaffCategory(u) === 'kebele_distributer').length
+  };
+
+  const filteredWoredaStaff = visibleWoredaStaff.filter(u => {
+    const cat = getStaffCategory(u);
+    if (staffRoleFilter !== 'all' && cat !== staffRoleFilter) return false;
+    const targetLocId = (u.locationId?._id || u.locationId)?.toString() || '';
+    if (staffKebeleFilter && targetLocId !== staffKebeleFilter) return false;
+    if (staffSearch.trim()) {
+      const q = staffSearch.trim().toLowerCase();
+      const nameMatch = (u.fullName || '').toLowerCase().includes(q);
+      const userMatch = (u.username || '').toLowerCase().includes(q);
+      const gotMatch = Array.isArray(u.assignedGots) && u.assignedGots.some(g => g.toLowerCase().includes(q));
+      const locMatch = (u.locationId?.name || '').toLowerCase().includes(q);
+      if (!nameMatch && !userMatch && !gotMatch && !locMatch) return false;
+    }
+    return true;
+  });
+
+  const formatStaffRoleLabel = (u) => {
+    const cat = getStaffCategory(u);
+    if (cat === 'kebele_officer') return isAm ? 'የቀበሌ ኃላፊ' : 'Kebele Officer';
+    if (cat === 'woreda_distributer') return isAm ? 'የወረዳ አከፋፋይ' : 'Woreda Distributer';
+    if (cat === 'kebele_distributer') return isAm ? 'የቀበሌ አከፋፋይ' : 'Kebele Distributer';
+    return u.role;
+  };
 
   const getWoredaStockForGood = (gid) => {
     const now = new Date();
@@ -618,7 +671,7 @@ export const WoredaOfficerPage = () => {
           <MapPin size={15} /> {isAm ? `ቀበሌዎች (${kebeles.length})` : `Kebeles (${kebeles.length})`}
         </button>
         <button className={`tab-btn ${activeTab === 'staff' ? 'active' : ''}`} onClick={() => setActiveTab('staff')}>
-          <UserPlus size={15} /> {isAm ? `የወረዳና ቀበሌ ሰራተኞች (${myAddedStaff.length})` : `Woreda & Kebele Staff (${myAddedStaff.length})`}
+          <UserPlus size={15} /> {isAm ? `የወረዳና ቀበሌ ሰራተኞች (${visibleWoredaStaff.length})` : `Woreda & Kebele Staff (${visibleWoredaStaff.length})`}
         </button>
       </div>
 
@@ -880,16 +933,6 @@ export const WoredaOfficerPage = () => {
                 <UserPlus size={15} /> Add Kebele Officer
               </button>
               <button
-                className="btn btn-secondary btn-sm"
-                onClick={() => {
-                  setModalError('');
-                  setDistForm({ role: 'kebele_distributer', locationId: kebeles[0]?._id || '', fullName: '', username: '', password: '', phone: '' });
-                  setShowDistModal(true);
-                }}
-              >
-                <UserPlus size={15} /> Add Kebele Distributer
-              </button>
-              <button
                 className="btn btn-primary btn-sm"
                 onClick={() => {
                   setModalError('');
@@ -901,62 +944,127 @@ export const WoredaOfficerPage = () => {
               </button>
             </div>
           </div>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap', marginBottom: '1rem' }}>
+            <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+              {[
+                { key: 'all', label: isAm ? `ሁሉም (${staffCounts.all})` : `All (${staffCounts.all})` },
+                { key: 'kebele_officer', label: isAm ? `የቀበሌ ኃላፊዎች (${staffCounts.kebele_officer})` : `Kebele Officers (${staffCounts.kebele_officer})` },
+                { key: 'woreda_distributer', label: isAm ? `የወረዳ አከፋፋዮች (${staffCounts.woreda_distributer})` : `Woreda Distributers (${staffCounts.woreda_distributer})` },
+                { key: 'kebele_distributer', label: isAm ? `የቀበሌ አከፋፋዮች (${staffCounts.kebele_distributer})` : `Kebele Distributers (${staffCounts.kebele_distributer})` }
+              ].map(btn => (
+                <button
+                  key={btn.key}
+                  type="button"
+                  className={`btn btn-sm ${staffRoleFilter === btn.key ? 'btn-primary' : 'btn-secondary'}`}
+                  onClick={() => setStaffRoleFilter(btn.key)}
+                >
+                  {btn.label}
+                </button>
+              ))}
+            </div>
+
+            <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center' }}>
+              <select
+                className="form-control"
+                style={{ width: 'auto', minWidth: '170px' }}
+                value={staffKebeleFilter}
+                onChange={e => setStaffKebeleFilter(e.target.value)}
+              >
+                <option value="">{isAm ? 'ሁሉም ቀበሌዎች' : 'All Kebeles'}</option>
+                {kebeles.map(k => (
+                  <option key={k._id} value={k._id}>
+                    {isAm ? (k.nameAm || k.name) : k.name}
+                  </option>
+                ))}
+              </select>
+              <input
+                type="text"
+                className="form-control"
+                style={{ width: 'auto', minWidth: '210px' }}
+                placeholder={isAm ? 'በስም፣ በተጠቃሚ ስም ወይም በጎጥ ይፈልጉ...' : 'Search name, username, or Got...'}
+                value={staffSearch}
+                onChange={e => setStaffSearch(e.target.value)}
+              />
+            </div>
+          </div>
+
           <table>
             <thead>
-              <tr><th>Full Name</th><th>Username</th><th>Role</th><th>Office</th><th>Status</th><th>Action</th></tr>
+              <tr>
+                <th>{isAm ? 'ሙሉ ስም' : 'Full Name'}</th>
+                <th>{isAm ? 'የተጠቃሚ ስም' : 'Username'}</th>
+                <th>{isAm ? 'ሚና' : 'Role'}</th>
+                <th>{isAm ? 'ቢሮ' : 'Office'}</th>
+                <th>{isAm ? 'ሁኔታ' : 'Status'}</th>
+                {staffRoleFilter !== 'kebele_distributer' && (
+                  <th>{isAm ? 'ተግባር' : 'Action'}</th>
+                )}
+              </tr>
             </thead>
             <tbody>
-              {myAddedStaff.length === 0 ? (
+              {filteredWoredaStaff.length === 0 ? (
                 <tr>
-                  <td colSpan="6" style={{ textAlign: 'center', color: 'var(--text-muted)' }}>
-                    No staff accounts added by you yet.
+                  <td colSpan={staffRoleFilter !== 'kebele_distributer' ? 6 : 5} style={{ textAlign: 'center', color: 'var(--text-muted)' }}>
+                    {isAm ? 'ምንም ሰራተኛ አልተገኘም።' : 'No staff accounts match the current filter.'}
                   </td>
                 </tr>
               ) : (
-              myAddedStaff.map(u => (
+              filteredWoredaStaff.map(u => {
+                const cat = getStaffCategory(u);
+                const gotsList = Array.isArray(u.assignedGots) ? u.assignedGots.filter(Boolean) : [];
+                return (
                 <tr key={u._id}>
                   <td><strong>{u.fullName}</strong></td>
                   <td><code>{u.username}</code></td>
-                  <td><span className="badge badge-info">{u.role}</span></td>
-                  <td>{u.locationId?.name || '—'}</td>
-                  <td><span className={`badge ${u.status === 'active' ? 'badge-success' : 'badge-danger'}`}>{u.status}</span></td>
+                  <td><span className="badge badge-info">{formatStaffRoleLabel(u)}</span></td>
                   <td>
-                    <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
-                      {(() => {
-                        const targetLocId = (u.locationId?._id || u.locationId)?.toString() || '';
-                        const canReset =
-                          ['kebele_officer', 'KEBELE_OFFICER'].includes(u.role) ||
-                          (['distributer', 'DISTRIBUTER', 'STOREKEEPER', 'store_manager'].includes(u.role) &&
-                            targetLocId === woredaId?.toString());
-                        return canReset ? (
-                          <button
-                            className="btn btn-secondary btn-sm"
-                            onClick={() => setResetTargetUser(u)}
-                          >
-                            <Key size={13} /> Reset Password
-                          </button>
-                        ) : null;
-                      })()}
-                      <button className="btn btn-secondary btn-sm" onClick={() => handleToggleUserStatus(u)}>
-                        {u.status === 'active' ? 'Deactivate' : 'Activate'}
-                      </button>
-                      {(() => {
-                        const canDelete = (u.createdBy?._id || u.createdBy)?.toString() === currentUserId;
-                        return (
-                          <button
-                            className="btn btn-danger btn-sm"
-                            disabled={!canDelete}
-                            title={canDelete ? 'Remove account you added' : 'Only the officer who added this account can remove it'}
-                            onClick={() => handleDeleteUser(u)}
-                          >
-                            <Trash2 size={13} /> Remove
-                          </button>
-                        );
-                      })()}
-                    </div>
+                    <div>{u.locationId?.name || '—'}</div>
+                    {cat === 'kebele_distributer' && (
+                      <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+                        {gotsList.length > 0 ? gotsList.join(', ') : (isAm ? 'ሁሉም ጎጦች' : 'All Gots in Kebele')}
+                      </div>
+                    )}
                   </td>
+                  <td>
+                    <span className={`badge ${u.status === 'active' ? 'badge-success' : 'badge-danger'}`}>
+                      {isAm ? (u.status === 'active' ? 'ንቁ' : 'ቦዘኔ') : u.status}
+                    </span>
+                  </td>
+                  {staffRoleFilter !== 'kebele_distributer' && (
+                  <td>
+                    {cat === 'kebele_distributer' ? (
+                      <span style={{ color: 'var(--text-muted)', fontSize: '0.82rem' }}>—</span>
+                    ) : (
+                      <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+                        <button
+                          className="btn btn-secondary btn-sm"
+                          onClick={() => setResetTargetUser(u)}
+                        >
+                          <Key size={13} /> {isAm ? 'የይለፍ ቃል ቀይር' : 'Reset Password'}
+                        </button>
+                        <button className="btn btn-secondary btn-sm" onClick={() => handleToggleUserStatus(u)}>
+                          {u.status === 'active' ? (isAm ? 'አቦዝን' : 'Deactivate') : (isAm ? 'አንቃ' : 'Activate')}
+                        </button>
+                        {(() => {
+                          const canDelete = (u.createdBy?._id || u.createdBy)?.toString() === currentUserId;
+                          return (
+                            <button
+                              className="btn btn-danger btn-sm"
+                              disabled={!canDelete}
+                              title={canDelete ? (isAm ? 'እርስዎ የጨመሩትን መለያ አስወግድ' : 'Remove account you added') : (isAm ? 'መለያውን የጨመረው ኃላፊ ብቻ ማስወገድ ይችላል' : 'Only the officer who added this account can remove it')}
+                              onClick={() => handleDeleteUser(u)}
+                            >
+                              <Trash2 size={13} /> {isAm ? 'አስወግድ' : 'Remove'}
+                            </button>
+                          );
+                        })()}
+                      </div>
+                    )}
+                  </td>
+                  )}
                 </tr>
-              ))
+                );
+              })
               )}
             </tbody>
           </table>
@@ -1082,9 +1190,7 @@ export const WoredaOfficerPage = () => {
               <h3>
                 {distForm.role === 'kebele_officer'
                   ? 'Add Kebele Officer'
-                  : distForm.role === 'kebele_distributer'
-                    ? 'Add Kebele Distributer'
-                    : 'Add Woreda Distributer'}
+                  : 'Add Woreda Distributer'}
               </h3>
               <button className="btn btn-secondary btn-sm" onClick={() => { setModalError(''); setShowDistModal(false); }}><X size={16} /></button>
             </div>
@@ -1094,7 +1200,7 @@ export const WoredaOfficerPage = () => {
               </div>
             )}
             <form onSubmit={handleCreateWoredaDistributer}>
-              {(distForm.role === 'kebele_officer' || distForm.role === 'kebele_distributer') && (
+              {distForm.role === 'kebele_officer' && (
                 <div className="form-group">
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.3rem' }}>
                     <label style={{ margin: 0 }}>Target Kebele</label>

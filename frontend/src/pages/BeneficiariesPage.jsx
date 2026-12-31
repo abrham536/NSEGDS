@@ -887,6 +887,7 @@ export const BeneficiariesPage = () => {
                 </th>
               )}
               <th>Household Head</th>
+              <th>Gender</th>
               <th>ID Type & Number</th>
               <th>Phone</th>
               <th>Kebele</th>
@@ -897,9 +898,9 @@ export const BeneficiariesPage = () => {
           </thead>
           <tbody>
             {loading ? (
-              <tr><td colSpan={canVerify ? 8 : 7} style={{ textAlign: 'center', padding: '2rem' }}>Loading households...</td></tr>
+              <tr><td colSpan={canVerify ? 9 : 8} style={{ textAlign: 'center', padding: '2rem' }}>Loading households...</td></tr>
             ) : displayedBeneficiaries.length === 0 ? (
-              <tr><td colSpan={canVerify ? 8 : 7} style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-muted)' }}>No beneficiary households found matching query.</td></tr>
+              <tr><td colSpan={canVerify ? 9 : 8} style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-muted)' }}>No beneficiary households found matching query.</td></tr>
             ) : (
               displayedBeneficiaries.map((b) => (
                 <tr key={b._id}>
@@ -917,8 +918,8 @@ export const BeneficiariesPage = () => {
                   )}
                   <td>
                     <strong>{b.headName}</strong>
-                    <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Gender: {b.gender}</div>
                   </td>
+                  <td style={{ textTransform: 'capitalize' }}>{b.gender || '—'}</td>
                   <td>
                     <code>{b.idNumber}</code>
                     <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>{b.idType?.toUpperCase()}</div>
