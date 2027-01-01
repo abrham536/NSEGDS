@@ -19,22 +19,28 @@ const runAlertScans = async () => {
   const todayKey = getTodayKey();
 
   try {
-    // 1. Expiring Batches Scan
+    // 1. Expiring & Already-Expired Batches Scan
     const expirySetting = await Setting.findOne({ key: 'expiryWarningDays' });
     const warningDays = expirySetting ? Number(expirySetting.value) : 30;
 
+    const now = new Date();
     const thresholdDate = new Date();
     thresholdDate.setDate(thresholdDate.getDate() + warningDays);
 
     const expiringBatches = await Inventory.find({
       status: 'available',
       quantity: { $gt: 0 },
-      expiryDate: { $lte: thresholdDate, $gt: new Date() }
+      expiryDate: { $lte: thresholdDate }
     }).populate('locationId goodsId');
 
     for (const batch of expiringBatches) {
       if (!batch.goodsId || !batch.locationId) continue;
-      const daysLeft = Math.ceil((batch.expiryDate - new Date()) / (1000 * 60 * 60 * 24));
+      const isAlreadyExpired = batch.expiryDate <= now;
+      const daysLeft = Math.ceil((batch.expiryDate - now) / (1000 * 60 * 60 * 24));
+      const expiryStr = batch.expiryDate.toISOString().split('T')[0];
+      const msg = isAlreadyExpired
+        ? `Expired batch: ${batch.batchNumber} of ${batch.goodsId.name} at ${batch.locationId.name} expired on ${expiryStr}. Remaining: ${batch.quantity} ${batch.goodsId.unit}. Please write off or remove from store.`
+        : `Expiring batch: ${batch.batchNumber} of ${batch.goodsId.name} at ${batch.locationId.name} expires in ${daysLeft} day(s) (${expiryStr}). Remaining: ${batch.quantity} ${batch.goodsId.unit}.`;
       const created = await notifyUsers({
         locationId: batch.locationId._id,
         roles: ['zone_officer', 'woreda_officer', 'kebele_officer', 'distributer'],
@@ -44,56 +50,12 @@ const runAlertScans = async () => {
         refType: 'Inventory',
         refId: batch._id,
         alertDateKey: todayKey,
-        message: `Expiring batch: ${batch.batchNumber} of ${batch.goodsId.name} at ${batch.locationId.name} expires in ${daysLeft} day(s) (${batch.expiryDate.toISOString().split('T')[0]}). Remaining: ${batch.quantity} ${batch.goodsId.unit}.`
+        message: msg
       });
       notificationsCreated += created;
     }
 
-    // 2. Overdue Dispatched Supply Orders Scan
-    const overdueSetting = await Setting.findOne({ key: 'transferOverdueDays' });
-    const overdueDays = overdueSetting ? Number(overdueSetting.value) : 3;
-
-    const overdueThreshold = new Date();
-    overdueThreshold.setDate(overdueThreshold.getDate() - overdueDays);
-
-    const overdueOrders = await SupplyOrder.find({
-      status: 'dispatched',
-      dispatchedAt: { $lte: overdueThreshold }
-    }).populate('fromLocationId toLocationId');
-
-    for (const order of overdueOrders) {
-      if (!order.fromLocationId || !order.toLocationId) continue;
-      const msg = `Overdue transfer: Supply order ${order.orderNo} from ${order.toLocationId.name} to ${order.fromLocationId.name} dispatched on ${order.dispatchedAt.toISOString().split('T')[0]} has been in transit for over ${overdueDays} day(s).`;
-
-      // Notify Approver Officer and Sender Distributer at supplying office
-      const c1 = await notifyUsers({
-        userIds: [order.decidedBy, order.dispatchedBy],
-        locationId: order.toLocationId._id,
-        roles: ['zone_officer', 'woreda_officer', 'distributer'],
-        category: 'alert',
-        type: 'transfer_overdue',
-        refType: 'SupplyOrder',
-        refId: order._id,
-        alertDateKey: todayKey,
-        message: msg
-      });
-
-      // Notify Receiver Distributer at requesting office
-      const c2 = await notifyUsers({
-        locationId: order.fromLocationId._id,
-        roles: ['distributer'],
-        category: 'alert',
-        type: 'transfer_overdue',
-        refType: 'SupplyOrder',
-        refId: order._id,
-        alertDateKey: todayKey,
-        message: msg
-      });
-
-      notificationsCreated += c1 + c2;
-    }
-
-    // 3. Low Stock Scan
+    // 2. Low Stock Scan (uses configured StockLevel.minLevel threshold)
     const stockLevels = await StockLevel.find().populate('locationId goodsId');
     for (const sl of stockLevels) {
       if (!sl.locationId || !sl.goodsId) continue;

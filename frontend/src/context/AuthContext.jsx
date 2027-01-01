@@ -44,7 +44,6 @@ export const AuthProvider = ({ children }) => {
     i18n.changeLanguage(normalized);
     localStorage.setItem('language', normalized);
     setCurrentLanguage(normalized);
-    setDomTranslationLanguage(normalized);
   };
 
   useEffect(() => {

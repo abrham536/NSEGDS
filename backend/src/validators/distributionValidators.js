@@ -125,23 +125,35 @@ const decideReversalSchema = {
     })
 };
 
+const tierInputSchema = z.object({
+  minMembers: z.coerce.number().int().min(1),
+  maxMembers: z.coerce.number().int().min(1).nullable().optional(),
+  quantity: nonNegativeNumberSchema('Tier quantity')
+});
+
 const upsertQuotaRuleSchema = {
   body: z.object({
     goodsId: objectIdSchema('Goods'),
-    quantityPerPerson: positiveNumberSchema('Quantity per person'),
+    quantityPerPerson: positiveNumberSchema('Quantity per person').optional(),
     minPerHousehold: nonNegativeNumberSchema('Min per household').optional(),
-    maxPerHousehold: positiveNumberSchema('Max per household'),
-    familyTiers: z
-      .array(
-        z.object({
-          minMembers: z.coerce.number().int().min(1),
-          maxMembers: z.coerce.number().int().min(1).nullable().optional(),
-          quantity: nonNegativeNumberSchema('Tier quantity')
-        })
-      )
-      .max(20)
-      .optional(),
+    maxPerHousehold: positiveNumberSchema('Max per household').optional(),
+    useFamilyTiers: z.boolean().optional(),
+    shortageMode: z.boolean().optional(),
+    familyTiers: z.array(tierInputSchema).max(20).optional(),
+    shortageTiers: z.array(tierInputSchema).max(20).optional(),
     active: z.boolean().optional()
+  })
+};
+
+const woredaOverrideSchema = {
+  params: z.object({
+    goodsId: objectIdSchema('Goods')
+  }),
+  body: z.object({
+    woredaId: objectIdSchema('Woreda'),
+    reason: z.string({ required_error: 'Reason is required for a Woreda quota override' }).trim().min(3, 'Reason must be at least 3 characters').max(300),
+    familyTiers: z.array(tierInputSchema).min(1, 'At least one normal tier is required').max(20),
+    shortageTiers: z.array(tierInputSchema).max(20).optional()
   })
 };
 
@@ -189,6 +201,7 @@ module.exports = {
   requestReversalSchema,
   decideReversalSchema,
   upsertQuotaRuleSchema,
+  woredaOverrideSchema,
   getBeneficiaryQuotaSchema,
   createGoodSchema,
   updateGoodSchema,

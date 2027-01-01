@@ -1,5 +1,6 @@
 require('./setup');
 const request = require('supertest');
+const jwt = require('jsonwebtoken');
 const app = require('../src/app');
 const User = require('../src/models/User');
 const Location = require('../src/models/Location');
@@ -269,5 +270,151 @@ describe('Essential Goods System — Core Business Rules & Atomic Transactions',
     expect(overDistRes.status).toBe(400);
     expect(overDistRes.body.success).toBe(false);
     expect(overDistRes.body.message).toMatch(/exceeds monthly quota/i);
+  });
+
+  test('Same-Woreda household transfer preserves distribution history & monthly used quota, and blocks cross-Woreda transfers', async () => {
+    // 1. Setup Zone, 2 Woredas, 2 Kebeles in Woreda 1, and 1 Kebele in Woreda 2
+    const trZone = await Location.create({ name: 'Transfer Zone', code: 'TR-NSZ', type: 'zone' });
+    const woreda1 = await Location.create({ name: 'Woreda One', code: 'NSZ-W01', type: 'woreda', parentId: trZone._id });
+    const woreda2 = await Location.create({ name: 'Woreda Two', code: 'NSZ-W02', type: 'woreda', parentId: trZone._id });
+    const kebele1A = await Location.create({ name: 'Kebele 1A', code: 'K1A', type: 'kebele', parentId: woreda1._id });
+    const kebele1B = await Location.create({ name: 'Kebele 1B', code: 'K1B', type: 'kebele', parentId: woreda1._id });
+    const kebele2A = await Location.create({ name: 'Kebele 2A', code: 'K2A', type: 'kebele', parentId: woreda2._id });
+
+    const passwordHash = await User.hashPassword('Admin@123456');
+    const woredaOfficer = await User.create({
+      fullName: 'W1 Officer',
+      username: 'w1_officer_tr',
+      passwordHash,
+      role: 'woreda_officer',
+      locationId: woreda1._id
+    });
+    const kebeleOfficerA = await User.create({
+      fullName: 'K1A Officer',
+      username: 'k1a_officer_tr',
+      passwordHash,
+      role: 'kebele_officer',
+      locationId: kebele1A._id
+    });
+    const kebeleDistA = await User.create({
+      fullName: 'K1A Dist',
+      username: 'k1a_dist_tr',
+      passwordHash,
+      role: 'distributer',
+      locationId: kebele1A._id
+    });
+    const kebeleDistB = await User.create({
+      fullName: 'K1B Dist',
+      username: 'k1b_dist_tr',
+      passwordHash,
+      role: 'distributer',
+      locationId: kebele1B._id
+    });
+
+    const w1Token = jwt.sign({ id: woredaOfficer._id, role: 'woreda_officer' }, process.env.JWT_SECRET, { expiresIn: '1h' });
+    const k1AToken = jwt.sign({ id: kebeleOfficerA._id, role: 'kebele_officer' }, process.env.JWT_SECRET, { expiresIn: '1h' });
+    const k1ADistToken = jwt.sign({ id: kebeleDistA._id, role: 'distributer' }, process.env.JWT_SECRET, { expiresIn: '1h' });
+    const k1BDistToken = jwt.sign({ id: kebeleDistB._id, role: 'distributer' }, process.env.JWT_SECRET, { expiresIn: '1h' });
+
+    const trSugar = await Goods.create({ name: 'Transfer Sugar', unit: 'kg', priceCeiling: 75 });
+    await QuotaRule.create({
+      goodsId: trSugar._id,
+      quantityPerPerson: 3,
+      minPerHousehold: 0,
+      maxPerHousehold: 10,
+      active: true
+    });
+
+    const futureDate = new Date();
+    futureDate.setFullYear(futureDate.getFullYear() + 1);
+    await Inventory.create([
+      { locationId: kebele1A._id, goodsId: trSugar._id, batchNumber: 'SUG-1A', quantity: 50, expiryDate: futureDate, status: 'available' },
+      { locationId: kebele1B._id, goodsId: trSugar._id, batchNumber: 'SUG-1B', quantity: 50, expiryDate: futureDate, status: 'available' }
+    ]);
+
+    const ben = await Beneficiary.create({
+      rationCardId: 'K1A-000001',
+      headName: 'Mekonnen Tadesse',
+      gender: 'male',
+      idType: 'fayda',
+      idNumber: '5555666677778888',
+      phone: '0911778899',
+      kebeleId: kebele1A._id,
+      woredaId: woreda1._id,
+      familySize: 3, // Allowed = 9 kg/month
+      status: 'verified',
+      registeredBy: kebeleOfficerA._id,
+      verifiedBy: woredaOfficer._id
+    });
+
+    // 2. Household collects 6 kg in Kebele 1A (remaining = 3 kg)
+    const firstDist = await request(app)
+      .post('/api/v1/distributions')
+      .set('Authorization', `Bearer ${k1ADistToken}`)
+      .send({
+        beneficiaryId: ben._id,
+        kebeleId: kebele1A._id,
+        items: [{ goodsId: trSugar._id, quantity: 6 }]
+      });
+    expect(firstDist.status).toBe(201);
+    const originalReceiptNo = firstDist.body.data.receiptNo;
+
+    // 3. Cross-Woreda transfer request (to Kebele 2A in Woreda 2) must be blocked
+    const crossWoredaReq = await request(app)
+      .post(`/api/v1/beneficiaries/${ben._id}/transfer-request`)
+      .set('Authorization', `Bearer ${k1AToken}`)
+      .send({ targetKebeleId: kebele2A._id, reason: 'Moving to another Woreda' });
+    expect(crossWoredaReq.status).toBe(400);
+    expect(crossWoredaReq.body.message).toMatch(/same woreda/i);
+
+    // 4. Same-Woreda transfer request (Kebele 1A -> Kebele 1B) succeeds
+    const sameWoredaReq = await request(app)
+      .post(`/api/v1/beneficiaries/${ben._id}/transfer-request`)
+      .set('Authorization', `Bearer ${k1AToken}`)
+      .send({ targetKebeleId: kebele1B._id, reason: 'Relocated inside Woreda' });
+    expect(sameWoredaReq.status).toBe(200);
+
+    // 5. Woreda Officer approves the transfer
+    const approveRes = await request(app)
+      .post(`/api/v1/beneficiaries/${ben._id}/transfer-approve`)
+      .set('Authorization', `Bearer ${w1Token}`);
+    expect(approveRes.status).toBe(200);
+    expect(approveRes.body.data.beneficiary.kebeleId.toString()).toBe(kebele1B._id.toString());
+    expect(approveRes.body.data.newRationCardId).toMatch(/^K1B-/);
+
+    // 6. Distribution history stays intact and monthly used quota (6 kg) is preserved
+    const histRes = await request(app)
+      .get('/api/v1/distributions')
+      .set('Authorization', `Bearer ${w1Token}`)
+      .query({ beneficiaryId: ben._id.toString() });
+    expect(histRes.status).toBe(200);
+    expect(histRes.body.data.some(d => d.receiptNo === originalReceiptNo)).toBe(true);
+
+    const quotaAfter = await distributionService.getBeneficiaryQuotaStatus(ben._id);
+    const sugarAfter = quotaAfter.quotas.find(q => q.goods._id.toString() === trSugar._id.toString());
+    expect(sugarAfter.used).toBe(6);
+    expect(sugarAfter.remaining).toBe(3);
+
+    // Requesting 5 kg in Kebele 1B is blocked; requesting remaining 3 kg succeeds
+    const overAfterMove = await request(app)
+      .post('/api/v1/distributions')
+      .set('Authorization', `Bearer ${k1BDistToken}`)
+      .send({
+        beneficiaryId: ben._id,
+        kebeleId: kebele1B._id,
+        items: [{ goodsId: trSugar._id, quantity: 5 }]
+      });
+    expect(overAfterMove.status).toBe(400);
+    expect(overAfterMove.body.message).toMatch(/exceeds monthly quota/i);
+
+    const remAfterMove = await request(app)
+      .post('/api/v1/distributions')
+      .set('Authorization', `Bearer ${k1BDistToken}`)
+      .send({
+        beneficiaryId: ben._id,
+        kebeleId: kebele1B._id,
+        items: [{ goodsId: trSugar._id, quantity: 3 }]
+      });
+    expect(remAfterMove.status).toBe(201);
   });
 });

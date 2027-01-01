@@ -60,7 +60,7 @@ export const StockRequestsPage = () => {
   const fetchData = async (silent = false) => {
     try {
       if (!silent) setLoading(true);
-      const apiStatus = ['dispatched', 'received', 'received_with_shortage'].includes(statusFilter)
+      const apiStatus = ['received', 'received_with_shortage'].includes(statusFilter)
         ? statusFilter
         : '';
       const params = apiStatus ? { status: apiStatus } : {};
@@ -470,8 +470,30 @@ export const StockRequestsPage = () => {
     : 0;
 
   const displayedOrders = orders.filter((o) => {
-    if (statusFilter === 'waiting') return o.status === 'pending' || o.status === 'approved';
-    if (statusFilter === 'pending' || statusFilter === 'approved') return o.status === statusFilter;
+    const toId = (o.toLocationId?._id || o.toLocationId || '').toString();
+    const isSender = Boolean(userLocationId) && toId === userLocationId.toString();
+
+    if (statusFilter === 'waiting') {
+      if (isSender) {
+        return o.status === 'pending' || o.status === 'approved' || o.status === 'dispatched';
+      }
+      return o.status === 'pending' || o.status === 'approved';
+    }
+    if (statusFilter === 'dispatched') {
+      if (isSender) {
+        return o.status === 'received' || o.status === 'received_with_shortage';
+      }
+      return o.status === 'dispatched';
+    }
+    if (statusFilter === 'pending' || statusFilter === 'approved') {
+      return o.status === statusFilter;
+    }
+    if (statusFilter === 'received') {
+      return o.status === 'received' && !isSender;
+    }
+    if (statusFilter === 'received_with_shortage') {
+      return o.status === 'received_with_shortage';
+    }
     return true;
   });
 
@@ -558,15 +580,14 @@ export const StockRequestsPage = () => {
               <th>{isAm ? 'ወደ' : 'To'}</th>
               <th>{isAm ? 'እቃዎች' : 'Items'}</th>
               <th>{isAm ? 'ሁኔታ' : 'Status'}</th>
-              <th>{isAm ? 'የተሻሻለበት' : 'Updated'}</th>
               <th>{isAm ? 'ድርጊቶች' : 'Actions'}</th>
             </tr>
           </thead>
           <tbody>
             {loading ? (
-              <tr><td colSpan="7" style={{ textAlign: 'center' }}>{isAm ? 'መላኪያዎችን በመጫን ላይ...' : 'Loading deliveries...'}</td></tr>
+              <tr><td colSpan="6" style={{ textAlign: 'center' }}>{isAm ? 'መላኪያዎችን በመጫን ላይ...' : 'Loading deliveries...'}</td></tr>
             ) : displayedOrders.length === 0 ? (
-              <tr><td colSpan="7" style={{ textAlign: 'center', color: 'var(--text-muted)' }}>{isAm ? 'ምንም መላኪያ አልተገኘም።' : 'No deliveries found.'}</td></tr>
+              <tr><td colSpan="6" style={{ textAlign: 'center', color: 'var(--text-muted)' }}>{isAm ? 'ምንም መላኪያ አልተገኘም።' : 'No deliveries found.'}</td></tr>
             ) : (
               displayedOrders.map(order => {
                 const fromId = order.fromLocationId?._id || order.fromLocationId;
@@ -594,15 +615,12 @@ export const StockRequestsPage = () => {
                         const itemName = isAm ? (it.goodsId?.nameAm || it.goodsId?.name) : it.goodsId?.name;
                         const unit = it.goodsId?.unit || '';
                         const mainQty = it.quantitySent || it.quantityApproved || it.quantityRequested || 0;
-                        const shortQty = it.shortageQuantity > 0
-                          ? it.shortageQuantity
-                          : (it.quantitySent > 0 && it.quantityReceived != null && it.quantityReceived < it.quantitySent
-                            ? it.quantitySent - it.quantityReceived
-                            : 0);
+                        const isShortageConfirmed = order.status === 'received_with_shortage';
+                        const shortQty = isShortageConfirmed ? Number(it.shortageQuantity || 0) : 0;
                         return (
                           <div key={idx}>
                             <strong>{itemName} {mainQty} {unit}</strong>
-                            {shortQty > 0 && (
+                            {isShortageConfirmed && shortQty > 0 && (
                               <span style={{ color: 'var(--danger)', fontWeight: 700, marginLeft: '0.35rem' }}>
                                 ({isAm ? 'የደረሰ' : 'Received'}: {it.quantityReceived ?? 0} {unit}, {isAm ? 'እጥረት' : 'Short'}: {shortQty} {unit})
                               </span>
@@ -629,9 +647,6 @@ export const StockRequestsPage = () => {
                           {isAm ? 'ምክንያት፡' : 'Reason:'} {order.collectionRejectionReason}
                         </div>
                       )}
-                    </td>
-                    <td style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
-                      {new Date(order.updatedAt || order.createdAt).toLocaleDateString()}
                     </td>
                     <td>
                       <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap' }}>

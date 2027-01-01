@@ -3,7 +3,6 @@ import { useTranslation } from 'react-i18next';
 import { useAuth } from '../context/AuthContext';
 import api from '../api/client';
 import { Printer, Filter, Download, RotateCcw, Package, Send, Users, FileText, AlertTriangle } from 'lucide-react';
-import { HorizontalBarChart, DonutStatusChart } from '../components/AnalyticsCharts';
 
 export const ReportsPage = () => {
   const { t } = useTranslation();
@@ -15,13 +14,20 @@ export const ReportsPage = () => {
   const isWoredaOfficer = roleStr === 'woreda_officer';
   const isKebeleOfficer = roleStr === 'kebele_officer';
   const canViewOfficeSummary = isZoneOfficer || isWoredaOfficer;
-  const userOfficeId = (user?.location?._id || user?.locationId?._id || user?.locationId || '').toString();
   const userOfficeName = user?.location?.name || user?.locationId?.name || 'North Shewa Zone';
   const userOfficeNameAm = user?.location?.nameAm || userOfficeName;
 
-  const [reportType, setReportType] = useState('items'); // 'items' | 'officeSummary' | 'collectionStatus' | 'inventory' | 'distribution' | 'beneficiaries' | 'movements' | 'allocations' | 'reconciliation'
-  const [collectionFilter, setCollectionFilter] = useState('not_received'); // 'all' | 'not_received' | 'received'
-  const [collectionSearch, setCollectionSearch] = useState('');
+  const availableTabs = isZoneOfficer
+    ? ['summary', 'inventory', 'reconciliation', 'distribution', 'fingerprints']
+    : isWoredaOfficer
+      ? ['summary', 'inventory', 'reconciliation', 'beneficiaries', 'gotSummary', 'fingerprints']
+      : isKebeleOfficer
+        ? ['summary', 'beneficiaries', 'distribution', 'inventory', 'gotSummary', 'fingerprints']
+        : ['summary', 'inventory', 'reconciliation'];
+
+  const [reportType, setReportType] = useState('summary'); // 'summary' | 'inventory' | 'distribution' | 'beneficiaries' | 'reconciliation'
+  const [summaryView, setSummaryView] = useState('office'); // 'office' | 'items'
+  const activeSummaryView = canViewOfficeSummary ? summaryView : 'items';
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
@@ -57,19 +63,30 @@ export const ReportsPage = () => {
   }, []);
 
   const fetchReport = async (activeFilters = filters) => {
+    if (
+      (reportType === 'distribution' || reportType === 'reconciliation' || reportType === 'fingerprints') &&
+      activeFilters.startDate &&
+      activeFilters.endDate &&
+      activeFilters.startDate > activeFilters.endDate
+    ) {
+      setErrorMsg(
+        isAm
+          ? 'ከቀን ከእስከ ቀን ሊበልጥ አይችልም።'
+          : 'From date cannot be after To date.'
+      );
+      return;
+    }
+
     try {
       setLoading(true);
       setErrorMsg('');
 
       const params = {};
-      if (reportType === 'items') {
-        if (activeFilters.locationId) params.locationId = activeFilters.locationId;
+      if (reportType === 'summary') {
+        if (activeSummaryView === 'office' && activeFilters.locationId) {
+          params.locationId = activeFilters.locationId;
+        }
         if (activeFilters.goodsId) params.goodsId = activeFilters.goodsId;
-      } else if (reportType === 'officeSummary') {
-        if (activeFilters.locationId) params.locationId = activeFilters.locationId;
-        if (activeFilters.goodsId) params.goodsId = activeFilters.goodsId;
-      } else if (reportType === 'collectionStatus') {
-        if (activeFilters.periodKey) params.periodKey = activeFilters.periodKey;
       } else if (reportType === 'inventory') {
         if (activeFilters.locationId) params.locationId = activeFilters.locationId;
         if (activeFilters.goodsId) params.goodsId = activeFilters.goodsId;
@@ -85,52 +102,51 @@ export const ReportsPage = () => {
           else params.kebeleId = activeFilters.locationId;
         }
         if (activeFilters.status) params.status = activeFilters.status;
-      } else if (reportType === 'movements') {
-        if (activeFilters.locationId) params.locationId = activeFilters.locationId;
-        if (activeFilters.goodsId) params.goodsId = activeFilters.goodsId;
-        if (activeFilters.type) params.type = activeFilters.type;
-        if (activeFilters.startDate) params.startDate = activeFilters.startDate;
-        if (activeFilters.endDate) params.endDate = activeFilters.endDate;
-      } else if (reportType === 'allocations') {
-        if (activeFilters.locationId) params.locationId = activeFilters.locationId;
-        if (activeFilters.goodsId) params.goodsId = activeFilters.goodsId;
-        if (activeFilters.periodKey) params.periodKey = activeFilters.periodKey;
-        if (activeFilters.level) params.level = activeFilters.level;
-        if (activeFilters.status) params.status = activeFilters.status;
       } else if (reportType === 'reconciliation') {
         if (activeFilters.locationId) params.locationId = activeFilters.locationId;
         if (activeFilters.goodsId) params.goodsId = activeFilters.goodsId;
         if (activeFilters.status) params.status = activeFilters.status;
         if (activeFilters.startDate) params.startDate = activeFilters.startDate;
         if (activeFilters.endDate) params.endDate = activeFilters.endDate;
+      } else if (reportType === 'fingerprints') {
+        if (activeFilters.locationId) params.locationId = activeFilters.locationId;
+        if (activeFilters.status) params.status = activeFilters.status;
+        if (activeFilters.startDate) params.startDate = activeFilters.startDate;
+        if (activeFilters.endDate) params.endDate = activeFilters.endDate;
+      } else if (reportType === 'gotSummary') {
+        if (activeFilters.locationId) params.kebeleId = activeFilters.locationId;
+        if (activeFilters.goodsId) params.goodsId = activeFilters.goodsId;
       }
 
-      const endpointMap = {
-        items: '/reports/store-items',
-        officeSummary: '/reports/office-summary',
-        collectionStatus: '/reports/collection-status',
-        inventory: '/reports/inventory',
-        distribution: '/reports/distribution',
-        beneficiaries: '/reports/beneficiaries',
-        movements: '/reports/movements',
-        allocations: '/reports/allocations',
-        reconciliation: '/reports/reconciliation'
-      };
+      const endpoint = reportType === 'summary'
+        ? (activeSummaryView === 'office' ? '/reports/office-summary' : '/reports/store-items')
+        : ({
+            inventory: '/reports/inventory',
+            distribution: '/reports/distribution',
+            beneficiaries: '/reports/beneficiaries',
+            reconciliation: '/reports/reconciliation',
+            fingerprints: '/reports/fingerprint-overrides',
+            gotSummary: '/reports/got-summary'
+          }[reportType] || '/reports/store-items');
 
-      const res = await api.get(endpointMap[reportType], { params });
+      const res = await api.get(endpoint, { params });
       if (res.data.success) {
         setData(res.data.data);
       }
     } catch {
-      setErrorMsg('Failed to load report data');
+      setErrorMsg(isAm ? 'ሪፖርቱን መጫን አልተቻለም' : 'Failed to load report data');
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
+    if (!availableTabs.includes(reportType)) {
+      setReportType('summary');
+      return;
+    }
     fetchReport();
-  }, [reportType]);
+  }, [reportType, activeSummaryView, roleStr]);
 
   const handleSwitchReportType = (nextType) => {
     const empty = { locationId: '', goodsId: '', startDate: '', endDate: '', status: '', type: '', periodKey: '', level: '' };
@@ -158,7 +174,7 @@ export const ReportsPage = () => {
     let headers = [];
     let rows = [];
 
-    if (reportType === 'items' && data.items) {
+    if (reportType === 'summary' && activeSummaryView === 'items' && data.items) {
       headers = [
         isAm ? 'እቃ' : 'Item',
         isAm ? 'መለኪያ' : 'Unit',
@@ -173,7 +189,7 @@ export const ReportsPage = () => {
         r.givenOut ?? 0,
         r.left ?? 0
       ]);
-    } else if (reportType === 'officeSummary' && Array.isArray(data.rows)) {
+    } else if (reportType === 'summary' && activeSummaryView === 'office' && Array.isArray(data.rows)) {
       headers = [
         isAm ? 'ቢሮ' : 'Office',
         isAm ? 'እቃ' : 'Item',
@@ -193,25 +209,6 @@ export const ReportsPage = () => {
         r.givenOut ?? 0,
         r.left ?? 0,
         r.shortage ?? 0
-      ]);
-    } else if (reportType === 'collectionStatus' && Array.isArray(data.households)) {
-      headers = [
-        isAm ? 'የራሽን ካርድ ቁጥር' : 'Ration Card ID',
-        isAm ? 'የአባወራ ስም' : 'Household Head',
-        isAm ? 'ስልክ' : 'Phone',
-        isAm ? 'ጎጥ' : 'Got',
-        isAm ? 'የቤተሰብ ብዛት' : 'Family Size',
-        isAm ? 'ሁኔታ' : 'Status',
-        isAm ? 'ደረሰኝ ቁጥር' : 'Receipt No'
-      ];
-      rows = data.households.map(h => [
-        h.rationCardId || '',
-        h.headName || '',
-        h.phone || '',
-        h.got || '',
-        h.familySize ?? 1,
-        h.collected ? (isAm ? 'ወስዷል' : 'Received') : (isAm ? 'አልወሰደም' : 'Not Received'),
-        h.receiptNo || ''
       ]);
     } else if (reportType === 'inventory' && Array.isArray(data)) {
       headers = ['Office', 'Office Type', 'Commodity', 'Batch Number', 'Quantity', 'Unit', 'Official Price (ETB)', 'Total Value (ETB)', 'Expiry Date', 'Status'];
@@ -305,6 +302,31 @@ export const ReportsPage = () => {
         o.shortage_status || 'none',
         o.updatedAt ? new Date(o.updatedAt).toISOString().split('T')[0] : ''
       ]);
+    } else if (reportType === 'fingerprints' && Array.isArray(data.records)) {
+      headers = ['Date', 'Kebele', 'Household', 'Collector Type', 'Result', 'Distributer', 'Override Officer', 'Override Reason'];
+      rows = data.records.map(r => [
+        r.createdAt ? new Date(r.createdAt).toISOString().split('T')[0] : '',
+        r.kebeleId?.name || '',
+        r.beneficiaryId?.headName || '',
+        r.collectorType || '',
+        r.status || '',
+        r.distributerName || r.distributerId?.fullName || '',
+        r.overrideByName || r.overrideBy?.fullName || '',
+        r.overrideReason || ''
+      ]);
+    } else if (reportType === 'gotSummary' && Array.isArray(data.rows)) {
+      headers = ['Period', 'Kebele', 'Got', 'Commodity', 'Unit', 'Verified Households', 'Need', 'Collected', 'Remaining'];
+      rows = data.rows.map(r => [
+        data.periodKey || '',
+        r.kebeleName || '',
+        r.got || '',
+        r.goodsName || '',
+        r.unit || '',
+        r.households ?? 0,
+        r.need ?? 0,
+        r.collected ?? 0,
+        r.remaining ?? 0
+      ]);
     }
 
     if (headers.length === 0) return;
@@ -345,103 +367,65 @@ export const ReportsPage = () => {
         </div>
       </div>
 
-      {/* Report Type Segmented Tabs */}
+      {/* Role-based Report Type Segmented Tabs */}
       <div className="tab-bar no-print">
-        <button
-          type="button"
-          onClick={() => handleSwitchReportType('items')}
-          className={`tab-pill ${reportType === 'items' ? 'active' : ''}`}
-        >
-          <Package size={15} /> {isAm ? 'በእቃ (ቀላል)' : 'By Item'}
-        </button>
-        {canViewOfficeSummary && (
-          <button
-            type="button"
-            onClick={() => handleSwitchReportType('officeSummary')}
-            className={`tab-pill ${reportType === 'officeSummary' ? 'active' : ''}`}
-          >
-            <FileText size={15} /> {isAm ? 'የቢሮ ማጠቃለያ' : 'Office Summary'}
-          </button>
-        )}
-        {isKebeleOfficer && (
-          <button
-            type="button"
-            onClick={() => handleSwitchReportType('collectionStatus')}
-            className={`tab-pill ${reportType === 'collectionStatus' ? 'active' : ''}`}
-          >
-            <Users size={15} /> {isAm ? 'ያልወሰዱ አባወራዎች' : 'Who Has Not Collected'}
-          </button>
-        )}
-        <button
-          type="button"
-          onClick={() => handleSwitchReportType('inventory')}
-          className={`tab-pill ${reportType === 'inventory' ? 'active' : ''}`}
-        >
-          <Package size={15} /> {t('reports.inventoryTab', isAm ? 'ክምችት' : 'Stock')}
-        </button>
-        <button
-          type="button"
-          onClick={() => handleSwitchReportType('distribution')}
-          className={`tab-pill ${reportType === 'distribution' ? 'active' : ''}`}
-        >
-          <Send size={15} /> {t('reports.distributionTab', isAm ? 'ስርጭት' : 'Distribution')}
-        </button>
-        <button
-          type="button"
-          onClick={() => handleSwitchReportType('allocations')}
-          className={`tab-pill ${reportType === 'allocations' ? 'active' : ''}`}
-        >
-          <FileText size={15} /> {t('reports.allocationsTab', isAm ? 'ድልድሎች' : 'Allocations')}
-        </button>
-        <button
-          type="button"
-          onClick={() => handleSwitchReportType('reconciliation')}
-          className={`tab-pill ${reportType === 'reconciliation' ? 'active' : ''}`}
-        >
-          <AlertTriangle size={15} /> {t('reports.reconciliationTab', isAm ? 'መላኪያዎች' : 'Deliveries')}
-        </button>
-        <button
-          type="button"
-          onClick={() => handleSwitchReportType('beneficiaries')}
-          className={`tab-pill ${reportType === 'beneficiaries' ? 'active' : ''}`}
-        >
-          <Users size={15} /> {t('reports.beneficiariesTab', isAm ? 'አባወራዎች' : 'Households')}
-        </button>
+        {availableTabs.map((tabKey) => {
+          const tabMeta = {
+            summary: { icon: <FileText size={15} />, label: isAm ? 'ማጠቃለያ' : 'Summary' },
+            inventory: { icon: <Package size={15} />, label: t('reports.inventoryTab', isAm ? 'ክምችት' : 'Stock') },
+            reconciliation: { icon: <AlertTriangle size={15} />, label: t('reports.reconciliationTab', isAm ? 'መላኪያዎች' : 'Deliveries') },
+            distribution: { icon: <Send size={15} />, label: t('reports.distributionTab', isAm ? 'ስርጭት' : 'Distribution') },
+            beneficiaries: { icon: <Users size={15} />, label: t('reports.beneficiariesTab', isAm ? 'አባወራዎች' : 'Households') },
+            gotSummary: { icon: <Users size={15} />, label: 'Got Report' },
+            fingerprints: { icon: <AlertTriangle size={15} />, label: 'Fingerprint Checks (Simulation)' }
+          }[tabKey];
+          return (
+            <button
+              key={tabKey}
+              type="button"
+              onClick={() => handleSwitchReportType(tabKey)}
+              className={`tab-pill ${reportType === tabKey ? 'active' : ''}`}
+            >
+              {tabMeta.icon} {tabMeta.label}
+            </button>
+          );
+        })}
       </div>
 
-      {/* Filter Toolbar */}
+      {/* Filter Toolbar (only sensible filters for active tab) */}
       <div className="card no-print" style={{ padding: '1rem', marginBottom: '1.25rem', display: 'flex', gap: '0.75rem', alignItems: 'center', flexWrap: 'wrap' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', color: 'var(--text-muted)', fontSize: '0.85rem', fontWeight: 600 }}>
-          <Filter size={15} /> Filters:
+          <Filter size={15} /> {isAm ? 'ማጣሪያዎች፡' : 'Filters:'}
         </div>
 
-        <select
-          className="form-control"
-          style={{ width: 'auto', minWidth: '190px' }}
-          value={filters.locationId}
-          disabled={isDistributer}
-          onChange={(e) => setFilters({ ...filters, locationId: e.target.value })}
-        >
-          <option value="">{isDistributer ? (isAm ? userOfficeNameAm : userOfficeName) : (isAm ? 'ሁሉም ቢሮዎች' : 'All Accessible Offices')}</option>
-          {!isDistributer && locations
-            .filter(l => reportType === 'distribution' ? l.type === 'kebele' : true)
-            .map(loc => (
-              <option key={loc._id} value={loc._id}>
-                {loc.type.toUpperCase()}: {isAm ? (loc.nameAm || loc.name) : loc.name}
-              </option>
-            ))}
-        </select>
+        {!isKebeleOfficer && !isDistributer && !(reportType === 'summary' && activeSummaryView === 'items') && (
+          <select
+            className="form-control"
+            style={{ width: 'auto', minWidth: '190px' }}
+            value={filters.locationId}
+            onChange={(e) => setFilters({ ...filters, locationId: e.target.value })}
+          >
+            <option value="">{isAm ? 'ሁሉም ቢሮዎች' : 'All Accessible Offices'}</option>
+            {locations
+              .filter(l => (reportType === 'distribution' || reportType === 'fingerprints' || reportType === 'gotSummary') ? l.type === 'kebele' : true)
+              .map(loc => (
+                <option key={loc._id} value={loc._id}>
+                  {loc.type.toUpperCase()}: {isAm ? (loc.nameAm || loc.name) : loc.name}
+                </option>
+              ))}
+          </select>
+        )}
 
-        {reportType !== 'beneficiaries' && (
+        {reportType !== 'beneficiaries' && reportType !== 'fingerprints' && (
           <select
             className="form-control"
             style={{ width: 'auto', minWidth: '170px' }}
             value={filters.goodsId}
             onChange={(e) => setFilters({ ...filters, goodsId: e.target.value })}
           >
-            <option value="">All Commodities</option>
+            <option value="">{isAm ? 'ሁሉም ሸቀጦች' : 'All Commodities'}</option>
             {goodsList.map(g => (
-              <option key={g._id} value={g._id}>{g.name}</option>
+              <option key={g._id} value={g._id}>{isAm ? (g.nameAm || g.name) : g.name}</option>
             ))}
           </select>
         )}
@@ -453,85 +437,47 @@ export const ReportsPage = () => {
             value={filters.status}
             onChange={(e) => setFilters({ ...filters, status: e.target.value })}
           >
-            <option value="">All Statuses</option>
-            <option value="verified">Verified</option>
-            <option value="registered">Pending Verification</option>
-            <option value="returned">Returned for Correction</option>
-            <option value="suspended">Suspended</option>
+            <option value="">{isAm ? 'ሁሉም ሁኔታዎች' : 'All Statuses'}</option>
+            <option value="verified">{isAm ? 'የተረጋገጠ' : 'Verified'}</option>
+            <option value="registered">{isAm ? 'ማረጋገጫ የሚጠብቅ' : 'Pending Verification'}</option>
+            <option value="returned">{isAm ? 'ለማስተካከያ የተመለሰ' : 'Returned for Correction'}</option>
+            <option value="suspended">{isAm ? 'የታገደ' : 'Suspended'}</option>
           </select>
         )}
 
-        {reportType === 'movements' && (
-          <select
-            className="form-control"
-            style={{ width: 'auto', minWidth: '170px' }}
-            value={filters.type}
-            onChange={(e) => setFilters({ ...filters, type: e.target.value })}
-          >
-            <option value="">All Movement Types</option>
-            <option value="receipt">Supplier Receipt</option>
-            <option value="transfer_out">Transfer Out</option>
-            <option value="transfer_in">Transfer In</option>
-            <option value="distribution">Distribution</option>
-            <option value="adjustment">Adjustment</option>
-            <option value="write_off">Write-Off</option>
-          </select>
-        )}
-
-        {(reportType === 'distribution' || reportType === 'movements' || reportType === 'reconciliation') && (
+        {(reportType === 'distribution' || reportType === 'reconciliation' || reportType === 'fingerprints') && (
           <>
-            <input
-              type="date"
-              className="form-control"
-              style={{ width: 'auto' }}
-              value={filters.startDate}
-              onChange={(e) => setFilters({ ...filters, startDate: e.target.value })}
-              title="From Date"
-            />
-            <input
-              type="date"
-              className="form-control"
-              style={{ width: 'auto' }}
-              value={filters.endDate}
-              onChange={(e) => setFilters({ ...filters, endDate: e.target.value })}
-              title="To Date"
-            />
-          </>
-        )}
-
-        {reportType === 'allocations' && (
-          <>
-            <input
-              type="text"
-              className="form-control"
-              style={{ width: '130px' }}
-              placeholder="Period (YYYY-MM)"
-              value={filters.periodKey}
-              onChange={(e) => setFilters({ ...filters, periodKey: e.target.value })}
-            />
-            <select
-              className="form-control"
-              style={{ width: 'auto', minWidth: '150px' }}
-              value={filters.level}
-              onChange={(e) => setFilters({ ...filters, level: e.target.value })}
-            >
-              <option value="">All Levels</option>
-              <option value="zone_to_woreda">Zone &rarr; Woreda</option>
-              <option value="woreda_to_kebele">Woreda &rarr; Kebele</option>
-            </select>
-            <select
-              className="form-control"
-              style={{ width: 'auto', minWidth: '150px' }}
-              value={filters.status}
-              onChange={(e) => setFilters({ ...filters, status: e.target.value })}
-            >
-              <option value="">All Statuses</option>
-              <option value="allocated">Allocated</option>
-              <option value="letter_issued">Letter Issued</option>
-              <option value="dispatched">Dispatched</option>
-              <option value="received">Received</option>
-              <option value="received_with_shortage">Shortage</option>
-            </select>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.2rem' }}>
+              <label style={{ fontSize: '0.74rem', fontWeight: 600, color: 'var(--text-muted)', margin: 0 }}>
+                {isAm ? 'ከቀን' : 'From date'}
+              </label>
+              <input
+                type="date"
+                className="form-control"
+                style={{ width: 'auto' }}
+                value={filters.startDate}
+                onChange={(e) => setFilters({ ...filters, startDate: e.target.value })}
+                title={isAm ? 'ከቀን' : 'From date'}
+              />
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.2rem' }}>
+              <label style={{ fontSize: '0.74rem', fontWeight: 600, color: 'var(--text-muted)', margin: 0 }}>
+                {isAm ? 'እስከ ቀን' : 'To date'}
+              </label>
+              <input
+                type="date"
+                className="form-control"
+                style={{ width: 'auto' }}
+                value={filters.endDate}
+                onChange={(e) => setFilters({ ...filters, endDate: e.target.value })}
+                title={isAm ? 'እስከ ቀን' : 'To date'}
+              />
+            </div>
+            {filters.startDate && filters.endDate && filters.startDate > filters.endDate && (
+              <span style={{ fontSize: '0.78rem', color: '#b91c1c', fontWeight: 600 }}>
+                {isAm ? 'ከቀን ከእስከ ቀን ሊበልጥ አይችልም።' : 'From date cannot be after To date.'}
+              </span>
+            )}
           </>
         )}
 
@@ -542,18 +488,31 @@ export const ReportsPage = () => {
             value={filters.status}
             onChange={(e) => setFilters({ ...filters, status: e.target.value })}
           >
-            <option value="">All Transfer Statuses</option>
-            <option value="dispatched">In Transit (Dispatched)</option>
-            <option value="received">Received in Full</option>
-            <option value="received_with_shortage">Received with Shortage</option>
+            <option value="">{isAm ? 'ሁሉም የዝውውር ሁኔታዎች' : 'All Transfer Statuses'}</option>
+            <option value="dispatched">{isAm ? 'በመንገድ ላይ (ተልኳል)' : 'In Transit (Dispatched)'}</option>
+            <option value="received">{isAm ? 'በሙሉ ደርሷል' : 'Received in Full'}</option>
+            <option value="received_with_shortage">{isAm ? 'በእጥረት ደርሷል' : 'Received with Shortage'}</option>
+          </select>
+        )}
+
+        {reportType === 'fingerprints' && (
+          <select
+            className="form-control"
+            style={{ width: 'auto', minWidth: '170px' }}
+            value={filters.status}
+            onChange={(e) => setFilters({ ...filters, status: e.target.value })}
+          >
+            <option value="">All Failed &amp; Overrides</option>
+            <option value="failed">Failed Scans Only</option>
+            <option value="overridden">Officer Overrides Only</option>
           </select>
         )}
 
         <button type="button" onClick={() => fetchReport()} className="btn btn-primary btn-sm">
-          Apply Filters
+          {isAm ? 'አጣራ' : 'Apply Filters'}
         </button>
         <button type="button" onClick={handleResetFilters} className="btn btn-secondary btn-sm">
-          <RotateCcw size={14} /> Reset
+          <RotateCcw size={14} /> {isAm ? 'ዳግም አስጀምር' : 'Reset'}
         </button>
       </div>
 
@@ -574,15 +533,15 @@ export const ReportsPage = () => {
               ? (isAm ? (selectedLoc.nameAm || selectedLoc.name) : selectedLoc.name)
               : (isAm ? userOfficeNameAm : userOfficeName);
             const reportNameMap = {
-              items: isAm ? 'በእቃ የመጋዘን ሪፖርት' : 'Item Stock Report (Received / Given Out / Left)',
-              officeSummary: isAm ? 'የቢሮ ማጠቃለያ ሪፖርት' : 'Office Summary Report',
-              collectionStatus: isAm ? 'ያልወሰዱ አባወራዎች ሪፖርት' : 'Household Collection Status Report',
-              inventory: isAm ? 'የክምችት ሪፖርት' : 'Stock / Inventory Report',
+              summary: activeSummaryView === 'office'
+                ? (isAm ? 'የቢሮ ማጠቃለያ ሪፖርት' : 'Office Summary Report')
+                : (isAm ? 'በእቃ ማጠቃለያ ሪፖርት' : 'Item Summary Report'),
+              inventory: isAm ? 'የክምችት ሪፖርት' : 'Stock Report',
               distribution: isAm ? 'የስርጭት ሪፖርት' : 'Distribution Report',
-              allocations: isAm ? 'የወርሃዊ ድልድል ሪፖርት' : 'Monthly Allocations Report',
-              reconciliation: isAm ? 'የመላኪያና እጥረት ሪፖርት' : 'Deliveries & Shortage Report',
+              reconciliation: isAm ? 'የመላኪያና እጥረት ሪፖርት' : 'Deliveries Report',
               beneficiaries: isAm ? 'የአባወራዎች ሪፖርት' : 'Households Report',
-              movements: isAm ? 'የመጋዘን እንቅስቃሴ ሪፖርት' : 'Stock Movements Report'
+              gotSummary: 'Got Distribution Report',
+              fingerprints: 'Fingerprint Checks & Overrides Report (Simulation)'
             };
             return (
               <div style={{ borderBottom: '2px solid #0f172a', paddingBottom: '0.75rem', marginBottom: '1rem' }}>
@@ -607,106 +566,171 @@ export const ReportsPage = () => {
           <div style={{ textAlign: 'center', padding: '3rem' }}>{isAm ? 'ሪፖርት በማመንጨት ላይ...' : 'Generating report...'}</div>
         ) : (
           <div>
-            {/* 0. Simple By-Item Report (Received / Given Out / Left — never mixes units) */}
-            {reportType === 'items' && data && Array.isArray(data.items) && (
+            {/* 0. Unified Summary Tab (By Office / By Item view switch) */}
+            {reportType === 'summary' && (
               <div>
-                <div style={{ fontSize: '0.84rem', color: 'var(--text-muted)', marginBottom: '0.75rem' }}>
-                  {isAm
-                    ? '«የወጣው» ማለት ወደ ታችኛው ቢሮ የተላከ ወይም በቀበሌ ለአባወራዎች የተሰጠ ማለት ነው። የተለያዩ መለኪያዎች (ኪ.ግ እና ሊትር) አይደመሩም።'
-                    : '"Given Out" means sent to the lower office, or given to households at the Kebele. Different units (e.g. kg and liters) are never added together.'}
-                </div>
-                <div className="table-container">
-                  <table>
-                    <thead>
-                      <tr>
-                        <th>{isAm ? 'እቃ' : 'Item'}</th>
-                        <th>{isAm ? 'መለኪያ' : 'Unit'}</th>
-                        <th>{isAm ? 'የተቀበለው' : 'Received'}</th>
-                        <th>{isAm ? 'የወጣው' : 'Given Out'}</th>
-                        <th>{isAm ? 'የቀረው' : 'Left'}</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {data.items.length === 0 ? (
-                        <tr>
-                          <td colSpan="5" style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-muted)' }}>
-                            {isAm ? 'ምንም የእቃ መረጃ አልተገኘም።' : 'No item records found for this office.'}
-                          </td>
-                        </tr>
-                      ) : (
-                        data.items.map(item => (
-                          <tr key={item.goodsId}>
-                            <td><strong>{isAm ? (item.goodsNameAm || item.goodsName) : item.goodsName}</strong></td>
-                            <td>{item.unit}</td>
-                            <td><strong>{Number(item.received || 0).toLocaleString()} {item.unit}</strong></td>
-                            <td><strong>{Number(item.givenOut || 0).toLocaleString()} {item.unit}</strong></td>
-                            <td style={{ color: Number(item.left || 0) > 0 ? '#15803d' : '#64748b' }}>
-                              <strong>{Number(item.left || 0).toLocaleString()} {item.unit}</strong>
-                            </td>
-                          </tr>
-                        ))
-                      )}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-            )}
+                {canViewOfficeSummary && (
+                  <div className="no-print" style={{ display: 'flex', gap: '0.5rem', marginBottom: '1rem', alignItems: 'center' }}>
+                    <span style={{ fontSize: '0.84rem', color: 'var(--text-muted)', fontWeight: 600 }}>
+                      {isAm ? 'እይታ፡' : 'View:'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => { setData(null); setSummaryView('office'); }}
+                      className={`btn btn-sm ${activeSummaryView === 'office' ? 'btn-primary' : 'btn-secondary'}`}
+                    >
+                      {isAm ? 'በቢሮ' : 'By Office'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => { setData(null); setSummaryView('items'); }}
+                      className={`btn btn-sm ${activeSummaryView === 'items' ? 'btn-primary' : 'btn-secondary'}`}
+                    >
+                      {isAm ? 'በእቃ' : 'By Item'}
+                    </button>
+                  </div>
+                )}
 
-            {/* 0b. Office Summary Report (Zone Officer: Woredas & Kebeles; Woreda Officer: Kebeles) */}
-            {reportType === 'officeSummary' && data && Array.isArray(data.rows) && (
-              <div>
-                <div style={{ fontSize: '0.84rem', color: 'var(--text-muted)', marginBottom: '0.75rem' }}>
-                  {isAm
-                    ? 'በየቢሮው እና በየእቃው የተመደበ፣ የተቀበለው፣ የወጣው፣ የቀረው እና እጥረት። የተለያዩ መለኪያዎች አይደመሩም።'
-                    : 'Per office and item: Allocated, Received, Given Out, Left, and Shortage. Different units are never added together.'}
-                </div>
-                <div className="table-container">
-                  <table>
-                    <thead>
-                      <tr>
-                        <th>{isAm ? 'ቢሮ' : 'Office'}</th>
-                        <th>{isAm ? 'እቃ' : 'Item'}</th>
-                        <th>{isAm ? 'መለኪያ' : 'Unit'}</th>
-                        <th>{isAm ? 'የተመደበ' : 'Allocated'}</th>
-                        <th>{isAm ? 'የተቀበለው' : 'Received'}</th>
-                        <th>{isAm ? 'የወጣው' : 'Given Out'}</th>
-                        <th>{isAm ? 'የቀረው' : 'Left'}</th>
-                        <th>{isAm ? 'እጥረት' : 'Shortage'}</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {data.rows.length === 0 ? (
-                        <tr>
-                          <td colSpan="8" style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-muted)' }}>
-                            {isAm ? 'ምንም የቢሮ ማጠቃለያ መረጃ አልተገኘም።' : 'No office summary records found.'}
-                          </td>
-                        </tr>
-                      ) : (
-                        data.rows.map((r, idx) => (
-                          <tr key={`${r.officeId}-${r.goodsId}-${idx}`}>
-                            <td>
-                              <strong>{isAm ? (r.officeNameAm || r.officeName) : r.officeName}</strong>
-                              <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)', textTransform: 'uppercase' }}>
-                                {isAm ? (r.officeType === 'woreda' ? 'ወረዳ' : 'ቀበሌ') : r.officeType}
-                              </div>
-                            </td>
-                            <td>{isAm ? (r.goodsNameAm || r.goodsName) : r.goodsName}</td>
-                            <td>{r.unit}</td>
-                            <td>{Number(r.allocated || 0).toLocaleString()} {r.unit}</td>
-                            <td>{Number(r.received || 0).toLocaleString()} {r.unit}</td>
-                            <td>{Number(r.givenOut || 0).toLocaleString()} {r.unit}</td>
-                            <td style={{ color: Number(r.left || 0) > 0 ? '#15803d' : '#64748b', fontWeight: 700 }}>
-                              {Number(r.left || 0).toLocaleString()} {r.unit}
-                            </td>
-                            <td style={{ color: Number(r.shortage || 0) > 0 ? 'var(--danger)' : undefined, fontWeight: Number(r.shortage || 0) > 0 ? 700 : 400 }}>
-                              {Number(r.shortage || 0).toLocaleString()} {r.unit}
-                            </td>
-                          </tr>
-                        ))
-                      )}
-                    </tbody>
-                  </table>
-                </div>
+                {activeSummaryView === 'office' && data && Array.isArray(data.rows) && (() => {
+                  const officeCount = new Set(data.rows.map(r => r.officeId)).size;
+                  const itemCount = new Set(data.rows.map(r => r.goodsId)).size;
+                  const inStockRows = data.rows.filter(r => Number(r.left || 0) > 0).length;
+                  const shortageRows = data.rows.filter(r => Number(r.shortage || 0) > 0).length;
+                  return (
+                    <div>
+                      <div className="grid-cards">
+                        <div className="card">
+                          <div className="card-title">{isAm ? 'ቢሮዎች' : 'Offices'}</div>
+                          <div className="card-value">{officeCount}</div>
+                        </div>
+                        <div className="card">
+                          <div className="card-title">{isAm ? 'እቃዎች' : 'Items Tracked'}</div>
+                          <div className="card-value" style={{ color: 'var(--primary)' }}>{itemCount}</div>
+                        </div>
+                        <div className="card">
+                          <div className="card-title">{isAm ? 'ክምችት ያላቸው' : 'Active Stock Rows'}</div>
+                          <div className="card-value" style={{ color: 'var(--success)' }}>{inStockRows}</div>
+                        </div>
+                        <div className="card">
+                          <div className="card-title">{isAm ? 'እጥረት ያለባቸው' : 'Rows with Shortage'}</div>
+                          <div className="card-value" style={{ color: shortageRows > 0 ? 'var(--danger)' : undefined }}>{shortageRows}</div>
+                        </div>
+                      </div>
+
+                      <div className="table-container">
+                        <table>
+                          <thead>
+                            <tr>
+                              <th>{isAm ? 'ቢሮ' : 'Office'}</th>
+                              <th>{isAm ? 'እቃ' : 'Item'}</th>
+                              <th>{isAm ? 'መለኪያ' : 'Unit'}</th>
+                              <th>{isAm ? 'የተመደበ' : 'Allocated'}</th>
+                              <th>{isAm ? 'የተቀበለው' : 'Received'}</th>
+                              <th>{isAm ? 'የወጣው' : 'Given Out'}</th>
+                              <th>{isAm ? 'የቀረው' : 'Left'}</th>
+                              <th>{isAm ? 'እጥረት' : 'Shortage'}</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {data.rows.length === 0 ? (
+                              <tr>
+                                <td colSpan="8" style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-muted)' }}>
+                                  {isAm ? 'ምንም የቢሮ ማጠቃለያ መረጃ አልተገኘም።' : 'No office summary records found.'}
+                                </td>
+                              </tr>
+                            ) : (
+                              data.rows.map((r, idx) => (
+                                <tr key={`${r.officeId}-${r.goodsId}-${idx}`}>
+                                  <td>
+                                    <strong>{isAm ? (r.officeNameAm || r.officeName) : r.officeName}</strong>
+                                    <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)', textTransform: 'uppercase' }}>
+                                      {isAm ? (r.officeType === 'woreda' ? 'ወረዳ' : 'ቀበሌ') : r.officeType}
+                                    </div>
+                                  </td>
+                                  <td>{isAm ? (r.goodsNameAm || r.goodsName) : r.goodsName}</td>
+                                  <td>{r.unit}</td>
+                                  <td>{Number(r.allocated || 0).toLocaleString()} {r.unit}</td>
+                                  <td>{Number(r.received || 0).toLocaleString()} {r.unit}</td>
+                                  <td>{Number(r.givenOut || 0).toLocaleString()} {r.unit}</td>
+                                  <td style={{ color: Number(r.left || 0) > 0 ? '#15803d' : '#64748b', fontWeight: 700 }}>
+                                    {Number(r.left || 0).toLocaleString()} {r.unit}
+                                  </td>
+                                  <td style={{ color: Number(r.shortage || 0) > 0 ? 'var(--danger)' : undefined, fontWeight: Number(r.shortage || 0) > 0 ? 700 : 400 }}>
+                                    {Number(r.shortage || 0).toLocaleString()} {r.unit}
+                                  </td>
+                                </tr>
+                              ))
+                            )}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  );
+                })()}
+
+                {activeSummaryView === 'items' && data && Array.isArray(data.items) && (() => {
+                  const totalItems = data.items.length;
+                  const inStockItems = data.items.filter(i => Number(i.left || 0) > 0).length;
+                  const givenOutItems = data.items.filter(i => Number(i.givenOut || 0) > 0).length;
+                  const finishedItems = data.items.filter(i => Number(i.left || 0) <= 0).length;
+                  return (
+                    <div>
+                      <div className="grid-cards">
+                        <div className="card">
+                          <div className="card-title">{isAm ? 'ጠቅላላ እቃዎች' : 'Total Items'}</div>
+                          <div className="card-value">{totalItems}</div>
+                        </div>
+                        <div className="card">
+                          <div className="card-title">{isAm ? 'በመጋዘን ያሉ' : 'In Stock'}</div>
+                          <div className="card-value" style={{ color: 'var(--success)' }}>{inStockItems}</div>
+                        </div>
+                        <div className="card">
+                          <div className="card-title">{isAm ? 'የወጡ እቃዎች' : 'Items Given Out'}</div>
+                          <div className="card-value" style={{ color: 'var(--primary)' }}>{givenOutItems}</div>
+                        </div>
+                        <div className="card">
+                          <div className="card-title">{isAm ? 'ያለቁ እቃዎች' : 'Finished Items'}</div>
+                          <div className="card-value" style={{ color: finishedItems > 0 ? 'var(--warning)' : undefined }}>{finishedItems}</div>
+                        </div>
+                      </div>
+
+                      <div className="table-container">
+                        <table>
+                          <thead>
+                            <tr>
+                              <th>{isAm ? 'እቃ' : 'Item'}</th>
+                              <th>{isAm ? 'መለኪያ' : 'Unit'}</th>
+                              <th>{isAm ? 'የተቀበለው' : 'Received'}</th>
+                              <th>{isAm ? 'የወጣው' : 'Given Out'}</th>
+                              <th>{isAm ? 'የቀረው' : 'Left'}</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {data.items.length === 0 ? (
+                              <tr>
+                                <td colSpan="5" style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-muted)' }}>
+                                  {isAm ? 'ምንም የእቃ መረጃ አልተገኘም።' : 'No item records found for this office.'}
+                                </td>
+                              </tr>
+                            ) : (
+                              data.items.map(item => (
+                                <tr key={item.goodsId}>
+                                  <td><strong>{isAm ? (item.goodsNameAm || item.goodsName) : item.goodsName}</strong></td>
+                                  <td>{item.unit}</td>
+                                  <td><strong>{Number(item.received || 0).toLocaleString()} {item.unit}</strong></td>
+                                  <td><strong>{Number(item.givenOut || 0).toLocaleString()} {item.unit}</strong></td>
+                                  <td style={{ color: Number(item.left || 0) > 0 ? '#15803d' : '#64748b' }}>
+                                    <strong>{Number(item.left || 0).toLocaleString()} {item.unit}</strong>
+                                  </td>
+                                </tr>
+                              ))
+                            )}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  );
+                })()}
               </div>
             )}
 
@@ -936,60 +960,40 @@ export const ReportsPage = () => {
                       {data.reversedCount || 0}
                     </div>
                   </div>
-                  {data.totalsByGoods?.map((g, idx) => (
-                    <div key={idx} className="card">
-                      <div className="card-title">{g.goodsName} Distributed</div>
-                      <div className="card-value" style={{ color: 'var(--primary)' }}>
-                        {g.totalQuantity.toLocaleString()} <span style={{ fontSize: '0.9rem' }}>{g.unit}</span>
-                      </div>
-                      <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
-                        Value: {(g.estimatedValueEtb || 0).toLocaleString()} ETB
-                      </div>
+                  <div className="card">
+                    <div className="card-title">{isAm ? 'የተሰራጩ እቃዎች' : 'Items Distributed'}</div>
+                    <div className="card-value" style={{ color: 'var(--primary)' }}>
+                      {data.totalsByGoods?.length || 0}
                     </div>
-                  ))}
-                </div>
-
-                {data.totalsByGoods && data.totalsByGoods.length > 0 && (
-                  <div style={{ marginBottom: '1.25rem' }}>
-                    <HorizontalBarChart
-                      title="Distribution Volume by Commodity"
-                      subtitle="Aggregated quantities issued for the selected filters"
-                      items={data.totalsByGoods.map((g, idx) => ({
-                        label: g.goodsName,
-                        value: g.totalQuantity,
-                        unit: g.unit,
-                        color: ['#1e3a8a', '#16a34a', '#d97706', '#0284c7'][idx % 4]
-                      }))}
-                    />
                   </div>
-                )}
+                </div>
 
                 <div className="table-container">
                   <table>
                     <thead>
                       <tr>
-                        <th>Receipt No</th>
-                        <th>Household Head</th>
-                        <th>Kebele Office</th>
-                        <th>Period</th>
-                        <th>Items Distributed</th>
-                        <th>Date</th>
+                        <th>{isAm ? 'ደረሰኝ ቁጥር' : 'Receipt No'}</th>
+                        <th>{isAm ? 'የአባወራ ስም' : 'Household Head'}</th>
+                        <th>{isAm ? 'ቀበሌ' : 'Kebele Office'}</th>
+                        <th>{isAm ? 'ወር' : 'Period'}</th>
+                        <th>{isAm ? 'የተሰጡ እቃዎች' : 'Items Distributed'}</th>
+                        <th>{isAm ? 'ቀን' : 'Date'}</th>
                       </tr>
                     </thead>
                     <tbody>
                       {!data.distributions || data.distributions.length === 0 ? (
-                        <tr><td colSpan="6" style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-muted)' }}>No distribution records match these filters.</td></tr>
+                        <tr><td colSpan="6" style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-muted)' }}>{isAm ? 'ምንም የስርጭት መረጃ አልተገኘም።' : 'No distribution records match these filters.'}</td></tr>
                       ) : (
                         data.distributions.map((d) => (
                           <tr key={d._id}>
                             <td><code>{d.receiptNo}</code></td>
                             <td><strong>{d.beneficiaryId?.headName}</strong></td>
-                            <td>{d.kebeleId?.name}</td>
+                            <td>{isAm ? (d.kebeleId?.nameAm || d.kebeleId?.name) : d.kebeleId?.name}</td>
                             <td>{d.periodKey}</td>
                             <td>
                               {d.items?.map((item, idx) => (
                                 <span key={idx} style={{ display: 'inline-block', marginRight: '8px' }}>
-                                  {item.goodsId?.name}: <strong>{item.quantity} {item.goodsId?.unit}</strong>
+                                  {isAm ? (item.goodsId?.nameAm || item.goodsId?.name) : item.goodsId?.name}: <strong>{item.quantity} {item.goodsId?.unit}</strong>
                                 </span>
                               ))}
                             </td>
@@ -1003,67 +1007,64 @@ export const ReportsPage = () => {
               </div>
             )}
 
-            {/* 3. Beneficiaries Report */}
+            {/* 3. Beneficiaries / Households Report */}
             {reportType === 'beneficiaries' && data && (
               <div>
                 <div className="grid-cards">
                   <div className="card">
-                    <div className="card-title">Total Registered Households</div>
-                    <div className="card-value">{data.summary?.totalHouseholds}</div>
+                    <div className="card-title">{isAm ? 'ጠቅላላ የተመዘገቡ አባወራዎች' : 'Total Registered Households'}</div>
+                    <div className="card-value">{data.summary?.totalHouseholds || 0}</div>
                   </div>
                   <div className="card">
-                    <div className="card-title">Total Citizens Served</div>
-                    <div className="card-value" style={{ color: 'var(--primary)' }}>{data.summary?.totalIndividualsServed}</div>
+                    <div className="card-title">{isAm ? 'ጠቅላላ የቤተሰብ አባላት' : 'Total Citizens Served'}</div>
+                    <div className="card-value" style={{ color: 'var(--primary)' }}>{data.summary?.totalIndividualsServed || 0}</div>
                   </div>
                   <div className="card">
-                    <div className="card-title">Verified Eligible</div>
-                    <div className="card-value" style={{ color: 'var(--success)' }}>{data.summary?.byStatus?.verified}</div>
+                    <div className="card-title">{isAm ? 'የተረጋገጡ' : 'Verified Eligible'}</div>
+                    <div className="card-value" style={{ color: 'var(--success)' }}>{data.summary?.byStatus?.verified || 0}</div>
                   </div>
                   <div className="card">
-                    <div className="card-title">Pending Verification</div>
-                    <div className="card-value" style={{ color: 'var(--warning)' }}>{data.summary?.byStatus?.registered}</div>
+                    <div className="card-title">{isAm ? 'ማረጋገጫ የሚጠብቁ' : 'Pending Verification'}</div>
+                    <div className="card-value" style={{ color: 'var(--warning)' }}>{data.summary?.byStatus?.registered || 0}</div>
                   </div>
                 </div>
-
-                {data.summary?.byStatus && (
-                  <div style={{ marginBottom: '1.25rem' }}>
-                    <DonutStatusChart
-                      title="Beneficiary Verification Breakdown"
-                      subtitle="Eligible vs. pending vs. returned vs. suspended households"
-                      segments={[
-                        { label: 'Verified Eligible', value: data.summary.byStatus.verified || 0, color: '#16a34a' },
-                        { label: 'Pending Verification', value: data.summary.byStatus.registered || 0, color: '#f59e0b' },
-                        { label: 'Returned for Correction', value: data.summary.byStatus.returned || 0, color: '#2563eb' },
-                        { label: 'Suspended', value: data.summary.byStatus.suspended || 0, color: '#dc2626' }
-                      ]}
-                    />
-                  </div>
-                )}
 
                 <div className="table-container">
                   <table>
                     <thead>
                       <tr>
-                        <th>Household Head</th>
-                        <th>ID Number</th>
-                        <th>Kebele</th>
-                        <th>Woreda</th>
-                        <th>Family Size</th>
-                        <th>Status</th>
+                        <th>{isAm ? 'የአባወራ ስም' : 'Household Head'}</th>
+                        <th>{isAm ? 'መታወቂያ ቁጥር' : 'ID Number'}</th>
+                        <th>{isAm ? 'ቀበሌ' : 'Kebele'}</th>
+                        <th>{isAm ? 'ወረዳ' : 'Woreda'}</th>
+                        <th>{isAm ? 'የቤተሰብ ብዛት' : 'Family Size'}</th>
+                        <th>{isAm ? 'ሁኔታ' : 'Status'}</th>
                       </tr>
                     </thead>
                     <tbody>
                       {!data.beneficiaries || data.beneficiaries.length === 0 ? (
-                        <tr><td colSpan="6" style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-muted)' }}>No beneficiary households match these filters.</td></tr>
+                        <tr><td colSpan="6" style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-muted)' }}>{isAm ? 'ምንም የአባወራ መረጃ አልተገኘም።' : 'No beneficiary households match these filters.'}</td></tr>
                       ) : (
                         data.beneficiaries.map((b) => (
                           <tr key={b._id}>
                             <td><strong>{b.headName}</strong></td>
                             <td><code>{b.idNumber}</code></td>
-                            <td>{b.kebeleId?.name}</td>
-                            <td>{b.woredaId?.name}</td>
-                            <td><strong>{b.familySize}</strong> people</td>
-                            <td><span className={`badge ${b.status === 'verified' ? 'badge-success' : b.status === 'suspended' ? 'badge-danger' : b.status === 'returned' ? 'badge-info' : 'badge-warning'}`}>{b.status}</span></td>
+                            <td>{isAm ? (b.kebeleId?.nameAm || b.kebeleId?.name) : b.kebeleId?.name}</td>
+                            <td>{isAm ? (b.woredaId?.nameAm || b.woredaId?.name) : b.woredaId?.name}</td>
+                            <td><strong>{b.familySize}</strong> {isAm ? 'ሰዎች' : 'people'}</td>
+                            <td>
+                              <span className={`badge ${b.status === 'verified' ? 'badge-success' : b.status === 'suspended' ? 'badge-danger' : b.status === 'returned' ? 'badge-info' : 'badge-warning'}`}>
+                                {b.status === 'verified'
+                                  ? (isAm ? 'የተረጋገጠ' : 'verified')
+                                  : b.status === 'registered'
+                                    ? (isAm ? 'በመጠባበቅ ላይ' : 'registered')
+                                    : b.status === 'returned'
+                                      ? (isAm ? 'የተመለሰ' : 'returned')
+                                      : b.status === 'suspended'
+                                        ? (isAm ? 'የታገደ' : 'suspended')
+                                        : b.status}
+                              </span>
+                            </td>
                           </tr>
                         ))
                       )}
@@ -1257,34 +1258,111 @@ export const ReportsPage = () => {
                   </div>
                 </div>
 
-                {Array.isArray(data.totalsByGoods) && data.totalsByGoods.length > 0 && (
-                  <div className="table-container" style={{ marginBottom: '1rem' }}>
-                    <table>
-                      <thead>
-                        <tr>
-                          <th>{isAm ? 'እቃ' : 'Item'}</th>
-                          <th>{isAm ? 'መለኪያ' : 'Unit'}</th>
-                          <th>{isAm ? 'የተላከ' : 'Sent'}</th>
-                          <th>{isAm ? 'የደረሰ' : 'Received'}</th>
-                          <th>{isAm ? 'እጥረት' : 'Shortage'}</th>
-                          <th>{isAm ? 'የተሰረዘ' : 'Write-Off'}</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {data.totalsByGoods.map(g => (
-                          <tr key={g.goodsId}>
-                            <td><strong>{isAm ? (g.goodsNameAm || g.goodsName) : g.goodsName}</strong></td>
-                            <td>{g.unit}</td>
-                            <td>{Number(g.dispatchedQty || 0).toLocaleString()} {g.unit}</td>
-                            <td>{Number(g.receivedQty || 0).toLocaleString()} {g.unit}</td>
-                            <td style={{ color: Number(g.shortageQty || 0) > 0 ? 'var(--danger)' : undefined, fontWeight: Number(g.shortageQty || 0) > 0 ? 700 : 400 }}>
-                              {Number(g.shortageQty || 0).toLocaleString()} {g.unit}
+                <div className="table-container">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>{isAm ? 'ትዕዛዝ / ደብዳቤ' : 'Order / Letter'}</th>
+                        <th>{isAm ? 'የዝውውር ሰነድ' : 'Transfer Note'}</th>
+                        <th>{isAm ? 'መስመር' : 'Route'}</th>
+                        <th>{isAm ? 'የተላከ / የደረሰ / እጥረት' : 'Sent / Received / Shortage'}</th>
+                        <th>{isAm ? 'ሁኔታ' : 'Status'}</th>
+                        <th>{isAm ? 'የእጥረት ግምገማ' : 'Shortage Review'}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {!data.orders || data.orders.length === 0 ? (
+                        <tr><td colSpan="6" style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-muted)' }}>{isAm ? 'ምንም የዝውውር መረጃ አልተገኘም።' : 'No transfer reconciliation records match these filters.'}</td></tr>
+                      ) : (
+                        data.orders.map(o => {
+                          const statusText =
+                            o.status === 'received'
+                              ? (isAm ? 'ደርሷል' : 'received')
+                              : o.status === 'received_with_shortage'
+                                ? (isAm ? 'በእጥረት ደርሷል' : 'received with shortage')
+                                : o.status === 'dispatched'
+                                  ? (isAm ? 'ተልኳል' : 'dispatched')
+                                  : o.status?.replace(/_/g, ' ');
+                          const shortageText =
+                            o.shortage_status === 'accepted'
+                              ? (isAm ? 'ተቀባይነት አግኝቷል' : 'accepted')
+                              : o.shortage_status === 'under_investigation'
+                                ? (isAm ? 'በምርመራ ላይ' : 'under investigation')
+                                : (isAm ? 'ምንም' : (o.shortage_status || 'none'));
+                          return (
+                          <tr key={o._id}>
+                            <td>
+                              <strong>{o.orderNo}</strong>
+                              {o.collectionLetterNo && <div style={{ fontSize: '0.75rem' }}><code>{o.collectionLetterNo}</code></div>}
                             </td>
-                            <td>{Number(g.writeOffQty || 0).toLocaleString()} {g.unit}</td>
+                            <td><code>{o.transfer_note_number || '—'}</code></td>
+                            <td>
+                              {isAm ? (o.toLocationId?.nameAm || o.toLocationId?.name) : o.toLocationId?.name} &rarr;{' '}
+                              <strong>{isAm ? (o.fromLocationId?.nameAm || o.fromLocationId?.name) : o.fromLocationId?.name}</strong>
+                            </td>
+                            <td style={{ fontSize: '0.82rem' }}>
+                              {(o.items || []).map((it, idx) => (
+                                <div key={idx}>
+                                  {isAm ? (it.goodsId?.nameAm || it.goodsId?.name) : it.goodsId?.name}:{' '}
+                                  {isAm ? 'የተላከ' : 'Sent'} {it.quantitySent || 0} / {isAm ? 'የደረሰ' : 'Recv'} {it.quantityReceived || 0}
+                                  {(it.shortageQuantity || 0) > 0 && (
+                                    <span style={{ color: 'var(--danger)', fontWeight: 700 }}>
+                                      {' '}({isAm ? 'እጥረት' : 'Short'} {it.shortageQuantity})
+                                    </span>
+                                  )}
+                                </div>
+                              ))}
+                            </td>
+                            <td><span className={`badge ${o.status === 'received' ? 'badge-success' : o.status === 'received_with_shortage' ? 'badge-danger' : 'badge-info'}`}>{statusText}</span></td>
+                            <td>{shortageText}</td>
                           </tr>
-                        ))}
-                      </tbody>
-                    </table>
+                          );
+                        })
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+
+            {/* 7. Simulated Fingerprint Failures & Officer Overrides Report */}
+            {reportType === 'fingerprints' && data && (
+              <div>
+                <div className="grid-cards">
+                  <div className="card">
+                    <div className="card-title">Total Events (Simulation)</div>
+                    <div className="card-value">{data.summary?.totalEvents || 0}</div>
+                  </div>
+                  <div className="card">
+                    <div className="card-title">Failed Scans</div>
+                    <div className="card-value" style={{ color: 'var(--danger)' }}>{data.summary?.totalFailed || 0}</div>
+                  </div>
+                  <div className="card">
+                    <div className="card-title">Officer Overrides</div>
+                    <div className="card-value" style={{ color: 'var(--warning)' }}>{data.summary?.totalOverrides || 0}</div>
+                  </div>
+                  <div className="card">
+                    <div className="card-title">Kebeles With Events</div>
+                    <div className="card-value" style={{ color: 'var(--primary)' }}>{data.summary?.kebeleCount || 0}</div>
+                  </div>
+                </div>
+
+                {Array.isArray(data.countsByKebele) && data.countsByKebele.length > 0 && (
+                  <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginBottom: '1rem' }}>
+                    {data.countsByKebele.map(k => (
+                      <span
+                        key={k.kebeleId}
+                        style={{
+                          padding: '0.35rem 0.7rem',
+                          borderRadius: '6px',
+                          background: '#f8fafc',
+                          border: '1px solid var(--border)',
+                          fontSize: '0.82rem'
+                        }}
+                      >
+                        <strong>{k.kebeleName}</strong>: {k.failedCount} failed, {k.overrideCount} override(s)
+                      </span>
+                    ))}
                   </div>
                 )}
 
@@ -1292,38 +1370,106 @@ export const ReportsPage = () => {
                   <table>
                     <thead>
                       <tr>
-                        <th>Order / Letter</th>
-                        <th>Transfer Note</th>
-                        <th>Route</th>
-                        <th>Sent / Received / Shortage</th>
-                        <th>Status</th>
-                        <th>Shortage Review</th>
+                        <th>Date</th>
+                        <th>Kebele</th>
+                        <th>Household</th>
+                        <th>Collector</th>
+                        <th>Result</th>
+                        <th>Distributer</th>
+                        <th>Officer / Reason</th>
                       </tr>
                     </thead>
                     <tbody>
-                      {!data.orders || data.orders.length === 0 ? (
-                        <tr><td colSpan="6" style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-muted)' }}>No transfer reconciliation records match these filters.</td></tr>
+                      {!data.records || data.records.length === 0 ? (
+                        <tr>
+                          <td colSpan="7" style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-muted)' }}>
+                            No failed scans or officer overrides recorded.
+                          </td>
+                        </tr>
                       ) : (
-                        data.orders.map(o => (
-                          <tr key={o._id}>
+                        data.records.map(r => (
+                          <tr key={r._id}>
+                            <td>{r.createdAt ? new Date(r.createdAt).toLocaleDateString() : '—'}</td>
+                            <td><strong>{r.kebeleId?.name || '—'}</strong></td>
+                            <td>{r.beneficiaryId?.headName || '—'}</td>
+                            <td><span data-no-translate="true">{r.collectorType}</span></td>
                             <td>
-                              <strong>{o.orderNo}</strong>
-                              {o.collectionLetterNo && <div style={{ fontSize: '0.75rem' }}><code>{o.collectionLetterNo}</code></div>}
+                              <span
+                                data-no-translate="true"
+                                className={`badge ${r.status === 'overridden' ? 'badge-warning' : 'badge-danger'}`}
+                              >
+                                {r.status}
+                              </span>
                             </td>
-                            <td><code>{o.transfer_note_number || '—'}</code></td>
-                            <td>{o.toLocationId?.name} &rarr; <strong>{o.fromLocationId?.name}</strong></td>
-                            <td style={{ fontSize: '0.82rem' }}>
-                              {(o.items || []).map((it, idx) => (
-                                <div key={idx}>
-                                  {it.goodsId?.name}: Sent {it.quantitySent || 0} / Recv {it.quantityReceived || 0}
-                                  {(it.shortageQuantity || 0) > 0 && (
-                                    <span style={{ color: 'var(--danger)', fontWeight: 700 }}> (Short {it.shortageQuantity})</span>
-                                  )}
-                                </div>
-                              ))}
+                            <td>{r.distributerName || r.distributerId?.fullName || '—'}</td>
+                            <td>
+                              {r.status === 'overridden'
+                                ? `${r.overrideByName || r.overrideBy?.fullName || 'Officer'}: ${r.overrideReason || ''}`
+                                : '—'}
                             </td>
-                            <td><span className={`badge ${o.status === 'received' ? 'badge-success' : o.status === 'received_with_shortage' ? 'badge-danger' : 'badge-info'}`}>{o.status?.replace(/_/g, ' ')}</span></td>
-                            <td>{o.shortage_status || 'none'}</td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+
+            {/* 8. Got Summary Report (Verified Households, Need, Collected, Remaining) */}
+            {reportType === 'gotSummary' && data && (
+              <div>
+                <div className="grid-cards">
+                  <div className="card">
+                    <div className="card-title">Ethiopian Period</div>
+                    <div className="card-value">{data.periodKey || '—'}</div>
+                  </div>
+                  <div className="card">
+                    <div className="card-title">Gots Tracked</div>
+                    <div className="card-value">{data.summary?.totalGots || 0}</div>
+                  </div>
+                  <div className="card">
+                    <div className="card-title">Verified Households</div>
+                    <div className="card-value" style={{ color: 'var(--primary)' }}>{data.summary?.totalHouseholds || 0}</div>
+                  </div>
+                  <div className="card">
+                    <div className="card-title">Report Rows</div>
+                    <div className="card-value">{data.summary?.rowsCount || 0}</div>
+                  </div>
+                </div>
+
+                <div className="table-container">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Kebele</th>
+                        <th>Got</th>
+                        <th>Commodity</th>
+                        <th>Verified Households</th>
+                        <th>Need</th>
+                        <th>Collected</th>
+                        <th>Remaining</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {!data.rows || data.rows.length === 0 ? (
+                        <tr>
+                          <td colSpan="7" style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-muted)' }}>
+                            No Got distribution records found for this office.
+                          </td>
+                        </tr>
+                      ) : (
+                        data.rows.map((r, idx) => (
+                          <tr key={`${r.kebeleId}-${r.got}-${r.goodsId}-${idx}`}>
+                            <td>{r.kebeleName}</td>
+                            <td><strong>{r.got}</strong></td>
+                            <td>{r.goodsName}</td>
+                            <td>{r.households}</td>
+                            <td><strong>{r.need} {r.unit}</strong></td>
+                            <td style={{ color: 'var(--success)', fontWeight: 700 }}>{r.collected} {r.unit}</td>
+                            <td style={{ color: r.remaining > 0 ? '#d97706' : 'var(--text-muted)', fontWeight: 700 }}>
+                              {r.remaining} {r.unit}
+                            </td>
                           </tr>
                         ))
                       )}

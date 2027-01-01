@@ -20,6 +20,13 @@ router.get(
   allocationController.getAllocations
 );
 
+// Need summary table per child office (verified households by family size group + stock check)
+router.get(
+  '/need-summary',
+  requireRoles('zone_officer', 'woreda_officer'),
+  allocationController.getNeedSummary
+);
+
 // Publish monthly allocations (Zone Officer -> Woredas, or Woreda Officer -> Kebeles)
 router.post(
   '/publish',

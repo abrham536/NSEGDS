@@ -31,6 +31,7 @@ export const WoredaOfficerPage = () => {
 
   const [activeTab, setActiveTab] = useState('verify'); // 'verify' | 'allocations' | 'kebeles' | 'staff'
   const [pendingHouseholds, setPendingHouseholds] = useState([]);
+  const [pendingTransfers, setPendingTransfers] = useState([]);
   const [kebeles, setKebeles] = useState([]);
   const [users, setUsers] = useState([]);
   const [goods, setGoods] = useState([]);
@@ -74,12 +75,15 @@ export const WoredaOfficerPage = () => {
   const [staffRoleFilter, setStaffRoleFilter] = useState('all'); // 'all' | 'kebele_officer' | 'woreda_distributer' | 'kebele_distributer'
   const [staffKebeleFilter, setStaffKebeleFilter] = useState('');
   const [staffSearch, setStaffSearch] = useState('');
+  const [kebeleNeedSummary, setKebeleNeedSummary] = useState(null);
+  const [selectedNeedGoodsId, setSelectedNeedGoodsId] = useState('');
 
   const fetchData = async () => {
     try {
       setLoading(true);
-      const [hhRes, kebRes, uRes, ordRes, apprRes, gRes, qRes, invRes, allocRes] = await Promise.all([
+      const [hhRes, allHhRes, kebRes, uRes, ordRes, apprRes, gRes, qRes, invRes, allocRes] = await Promise.all([
         api.get('/beneficiaries?status=registered'),
+        api.get('/beneficiaries').catch(() => ({ data: { success: false } })),
         api.get(`/locations?type=kebele${woredaId ? `&parentId=${woredaId}` : ''}`),
         api.get('/users'),
         api.get('/supply-orders?status=pending'),
@@ -95,6 +99,12 @@ export const WoredaOfficerPage = () => {
         setPendingHouseholds(list);
         const validIds = new Set(list.map(h => h._id));
         setSelectedVerifyIds(prev => prev.filter(id => validIds.has(id)));
+      }
+      if (allHhRes.data.success) {
+        const allList = allHhRes.data.data || [];
+        setPendingTransfers(
+          allList.filter(b => Array.isArray(b.transferHistory) && b.transferHistory.some(t => t.status === 'pending'))
+        );
       }
       if (kebRes.data.success) setKebeles(kebRes.data.data || []);
       if (uRes.data.success) setUsers(uRes.data.data || []);
@@ -188,6 +198,23 @@ export const WoredaOfficerPage = () => {
 
   const handleReturnHousehold = (id) => {
     setReturnModal({ open: true, beneficiaryId: id, reason: '', error: '' });
+  };
+
+  const handleApproveTransfer = async (beneficiaryId) => {
+    try {
+      setMsg('');
+      setErrorMsg('');
+      const res = await api.post(`/beneficiaries/${beneficiaryId}/transfer-approve`);
+      if (res.data.success) {
+        setMsg(
+          res.data.message ||
+            (isAm ? 'የአባወራ ዝውውር ጸድቋል።' : 'Household transfer approved.')
+        );
+        fetchData();
+      }
+    } catch (err) {
+      setErrorMsg(extractApiErrorMessage(err, isAm ? 'ዝውውሩን ማጽደቅ አልተቻለም' : 'Failed to approve transfer'));
+    }
   };
 
   const handleSubmitReturnHousehold = async (e) => {
@@ -514,10 +541,29 @@ export const WoredaOfficerPage = () => {
     };
   };
 
-  const openKebeleAllocModal = () => {
+  const loadKebeleNeedSummary = async (gid) => {
+    setSelectedNeedGoodsId(gid);
+    if (!gid) {
+      setKebeleNeedSummary(null);
+      return null;
+    }
+    try {
+      const res = await api.get(`/allocations/need-summary?goodsId=${gid}`);
+      if (res.data.success) {
+        setKebeleNeedSummary(res.data.data);
+        return res.data.data;
+      }
+    } catch {
+      setKebeleNeedSummary(null);
+    }
+    return null;
+  };
+
+  const openKebeleAllocModal = async () => {
     setModalError('');
-    const gid = goods[0]?._id || '';
+    const gid = selectedNeedGoodsId || goods[0]?._id || '';
     const zoneRule = getZoneRuleForGood(gid);
+    const summaryForGood = kebeleNeedSummary?.goods?._id === gid ? kebeleNeedSummary : await loadKebeleNeedSummary(gid);
     const initQ = {};
     kebeles.forEach(k => {
       const existing = (allocationsData.outgoing || []).find(
@@ -526,7 +572,10 @@ export const WoredaOfficerPage = () => {
           (a.toLocationId?._id || a.toLocationId) === k._id &&
           (a.goodsId?._id || a.goodsId) === gid
       );
-      initQ[k._id] = existing ? String(existing.allocatedQuantity) : '';
+      const needRow = (summaryForGood?.rows || []).find(r => r.locationId?.toString() === k._id?.toString());
+      initQ[k._id] = existing
+        ? String(existing.allocatedQuantity)
+        : (needRow && needRow.need > 0 ? String(needRow.need) : '');
     });
     setKebeleAllocForm({
       goodsId: gid,
@@ -745,6 +794,56 @@ export const WoredaOfficerPage = () => {
                 <Package size={14} /> Allocate to Kebeles
               </button>
             </div>
+
+            <div style={{ marginBottom: '1rem', padding: '0.85rem', background: '#f8fafc', border: '1px solid var(--border)', borderRadius: '8px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '0.6rem' }}>
+                <div>
+                  <strong style={{ fontSize: '0.9rem' }}>Kebele Household Need (Zone Quota — Read Only)</strong>
+                  <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+                    Verified households per Kebele; pre-fills Kebele allocation from Woreda stock
+                  </div>
+                </div>
+                <select
+                  className="form-control"
+                  style={{ width: 'auto', minWidth: '170px' }}
+                  value={selectedNeedGoodsId}
+                  onChange={e => loadKebeleNeedSummary(e.target.value)}
+                >
+                  <option value="">Select Commodity...</option>
+                  {goods.map(g => (
+                    <option key={g._id} value={g._id}>{g.name} ({g.unit})</option>
+                  ))}
+                </select>
+              </div>
+              {kebeleNeedSummary && (
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Kebele</th>
+                      <th>1–2</th>
+                      <th>3–5</th>
+                      <th>6+</th>
+                      <th>Total Households</th>
+                      <th>Need</th>
+                      <th>Woreda Stock</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {(kebeleNeedSummary.rows || []).map(r => (
+                      <tr key={r.locationId}>
+                        <td><strong>{r.name}</strong></td>
+                        <td>{r.group1_2}</td>
+                        <td>{r.group3_5}</td>
+                        <td>{r.group6_plus}</td>
+                        <td><strong>{r.totalHouseholds}</strong></td>
+                        <td><strong>{r.need} {kebeleNeedSummary.goods?.unit}</strong></td>
+                        <td>{kebeleNeedSummary.availableStock} {kebeleNeedSummary.goods?.unit}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
             <table>
               <thead>
                 <tr>
@@ -784,7 +883,60 @@ export const WoredaOfficerPage = () => {
           </div>
         </div>
       ) : activeTab === 'verify' ? (
-        <div className="card">
+        <>
+          {pendingTransfers.length > 0 && (
+            <div className="card" style={{ marginBottom: '1rem', borderLeft: '4px solid #0284c7' }}>
+              <h3 style={{ marginBottom: '0.65rem', fontSize: '1rem' }}>
+                {isAm
+                  ? `በመጠባበቅ ላይ ያሉ የአባወራ ዝውውር ጥያቄዎች (${pendingTransfers.length})`
+                  : `Pending Household Transfers (${pendingTransfers.length})`}
+              </h3>
+              <div className="table-container">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>{isAm ? 'አባወራ' : 'Household Head'}</th>
+                      <th>{isAm ? 'አሁን ያለበት ቀበሌ' : 'From Kebele'}</th>
+                      <th>{isAm ? 'ወደ አዲሱ ቀበሌ' : 'To Kebele'}</th>
+                      <th>{isAm ? 'ምክንያት' : 'Reason'}</th>
+                      <th>{isAm ? 'ድርጊት' : 'Action'}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {pendingTransfers.map(b => {
+                      const req = (b.transferHistory || []).find(t => t.status === 'pending');
+                      const fromName = req?.fromKebeleId?.name || b.kebeleId?.name || '—';
+                      const toName = req?.toKebeleId?.name || '—';
+                      return (
+                        <tr key={b._id}>
+                          <td>
+                            <strong>{b.headName}</strong>
+                            <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+                              <code>{b.rationCardId}</code>
+                            </div>
+                          </td>
+                          <td>{fromName}</td>
+                          <td><strong>{toName}</strong></td>
+                          <td style={{ fontSize: '0.84rem' }}>{req?.reason || '—'}</td>
+                          <td>
+                            <button
+                              type="button"
+                              className="btn btn-success btn-sm"
+                              onClick={() => handleApproveTransfer(b._id)}
+                            >
+                              <CheckCircle size={14} /> {isAm ? 'አጽድቅ' : 'Approve'}
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          <div className="card">
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap', marginBottom: '1rem' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
               <select
@@ -869,6 +1021,7 @@ export const WoredaOfficerPage = () => {
             </table>
           </div>
         </div>
+        </>
       ) : activeTab === 'kebeles' ? (
         <div className="card">
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem', flexWrap: 'wrap', gap: '0.5rem' }}>
@@ -994,7 +1147,11 @@ export const WoredaOfficerPage = () => {
                 <th>{isAm ? 'ሙሉ ስም' : 'Full Name'}</th>
                 <th>{isAm ? 'የተጠቃሚ ስም' : 'Username'}</th>
                 <th>{isAm ? 'ሚና' : 'Role'}</th>
-                <th>{isAm ? 'ቢሮ' : 'Office'}</th>
+                <th>
+                  {staffRoleFilter === 'kebele_officer' || staffRoleFilter === 'kebele_distributer'
+                    ? (isAm ? 'ቀበሌ' : 'Kebele')
+                    : (isAm ? 'ቀበሌ / ቢሮ' : 'Kebele / Office')}
+                </th>
                 <th>{isAm ? 'ሁኔታ' : 'Status'}</th>
                 {staffRoleFilter !== 'kebele_distributer' && (
                   <th>{isAm ? 'ተግባር' : 'Action'}</th>
@@ -1018,12 +1175,23 @@ export const WoredaOfficerPage = () => {
                   <td><code>{u.username}</code></td>
                   <td><span className="badge badge-info">{formatStaffRoleLabel(u)}</span></td>
                   <td>
-                    <div>{u.locationId?.name || '—'}</div>
-                    {cat === 'kebele_distributer' && (
-                      <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-                        {gotsList.length > 0 ? gotsList.join(', ') : (isAm ? 'ሁሉም ጎጦች' : 'All Gots in Kebele')}
-                      </div>
-                    )}
+                    {(() => {
+                      const targetLocId = (u.locationId?._id || u.locationId)?.toString() || '';
+                      const matchedKebele = kebeles.find(k => k._id?.toString() === targetLocId);
+                      const locName = isAm
+                        ? (u.locationId?.nameAm || matchedKebele?.nameAm || u.locationId?.name || matchedKebele?.name || '—')
+                        : (u.locationId?.name || matchedKebele?.name || '—');
+                      return (
+                        <>
+                          <div><strong>{locName}</strong></div>
+                          {cat === 'kebele_distributer' && (
+                            <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+                              {gotsList.length > 0 ? gotsList.join(', ') : (isAm ? 'ሁሉም ጎጦች' : 'All Gots in Kebele')}
+                            </div>
+                          )}
+                        </>
+                      );
+                    })()}
                   </td>
                   <td>
                     <span className={`badge ${u.status === 'active' ? 'badge-success' : 'badge-danger'}`}>

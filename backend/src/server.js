@@ -25,10 +25,11 @@ const startServer = async () => {
     // Backfill originalQuantity for pre-existing Inventory batches from their first StockMovement
     await inventoryService.backfillMissingOriginalQuantities();
 
-    // Schedule daily alert scan job (00:00 daily per UC-09)
+    // Schedule daily alert scan job (00:00 daily per UC-09) and run once on startup
     cron.schedule('0 0 * * *', () => {
       runAlertScans().catch(err => console.error('Daily alert job error:', err));
     });
+    runAlertScans().catch(err => console.error('Startup alert scan error:', err));
 
     app.listen(PORT, () => {
       console.log(`Server is running on port ${PORT} in ${process.env.NODE_ENV || 'development'} mode.`);

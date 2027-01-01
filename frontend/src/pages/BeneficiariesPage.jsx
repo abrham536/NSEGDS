@@ -28,7 +28,8 @@ import {
 
 export const BeneficiariesPage = () => {
   const { user, hasRole } = useAuth();
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const isAm = i18n?.language === 'am';
 
   const userLocId = (user?.location?._id || user?.locationId?._id || user?.locationId || '').toString();
   const userLocType = user?.location?.type || user?.locationId?.type || '';
@@ -37,6 +38,7 @@ export const BeneficiariesPage = () => {
 
   const [beneficiaries, setBeneficiaries] = useState([]);
   const [kebeles, setKebeles] = useState([]);
+  const [sameWoredaKebeles, setSameWoredaKebeles] = useState([]);
   const [loading, setLoading] = useState(true);
 
   // Filters & Search
@@ -73,6 +75,23 @@ export const BeneficiariesPage = () => {
   const [idFeedback, setIdFeedback] = useState(null);
   const [warningMsg, setWarningMsg] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
+  const [transferModal, setTransferModal] = useState({
+    open: false,
+    beneficiary: null,
+    targetKebeleId: '',
+    reason: '',
+    error: ''
+  });
+  const [fpEnrollModal, setFpEnrollModal] = useState({
+    open: false,
+    beneficiary: null,
+    collectorType: 'HEAD',
+    proxyName: '',
+    proxyIdNumber: '',
+    generatedCode: '',
+    submitting: false,
+    error: ''
+  });
   const [successMsg, setSuccessMsg] = useState('');
 
   // Distribution History & Quota Modal (FR-DST-05)
@@ -123,13 +142,26 @@ export const BeneficiariesPage = () => {
         setSelectedVerifyIds(prev => prev.filter(id => pendingSet.has(id)));
       }
       if (locRes.data.success) {
-        let loadedKebeles = locRes.data.data || [];
+        const allKebeles = locRes.data.data || [];
+        let loadedKebeles = allKebeles;
         if (isKebeleScoped && userLocId) {
-          loadedKebeles = loadedKebeles.filter(k => k._id?.toString() === userLocId);
+          const ownKebele = allKebeles.find(k => k._id?.toString() === userLocId);
+          const ownWoredaId = (ownKebele?.parentId?._id || ownKebele?.parentId || '').toString();
+          if (ownWoredaId) {
+            setSameWoredaKebeles(
+              allKebeles.filter(k => (k.parentId?._id || k.parentId)?.toString() === ownWoredaId && k.status === 'active')
+            );
+          } else {
+            setSameWoredaKebeles([]);
+          }
+          loadedKebeles = allKebeles.filter(k => k._id?.toString() === userLocId);
         } else if (isWoredaScoped && userLocId) {
-          loadedKebeles = loadedKebeles.filter(
+          loadedKebeles = allKebeles.filter(
             k => (k.parentId?._id || k.parentId)?.toString() === userLocId
           );
+          setSameWoredaKebeles(loadedKebeles.filter(k => k.status === 'active'));
+        } else {
+          setSameWoredaKebeles(allKebeles.filter(k => k.status === 'active'));
         }
         setKebeles(loadedKebeles);
       }
@@ -934,6 +966,13 @@ export const BeneficiariesPage = () => {
                   </td>
                   <td>
                     {getStatusBadge(b.status)}
+                    {(b.transferHistory || []).some(t => t.status === 'pending') && (
+                      <div style={{ marginTop: '4px' }}>
+                        <span className="badge badge-info">
+                          {isAm ? 'ዝውውር በመጠባበቅ ላይ' : 'Transfer Pending'}
+                        </span>
+                      </div>
+                    )}
                     {b.status === 'returned' && b.returnReason && (
                       <div style={{ fontSize: '0.73rem', color: 'var(--danger)', marginTop: '2px' }}>{b.returnReason}</div>
                     )}
@@ -990,6 +1029,46 @@ export const BeneficiariesPage = () => {
                           title="Reinstate to Registered (requires re-verification)"
                         >
                           Reinstate
+                        </button>
+                      )}
+                      {canManage && b.status !== 'suspended' && !(b.transferHistory || []).some(t => t.status === 'pending') && (
+                        <button
+                          onClick={() => {
+                            const currentKebeleId = (b.kebeleId?._id || b.kebeleId || '').toString();
+                            const options = sameWoredaKebeles.filter(k => k._id?.toString() !== currentKebeleId);
+                            setTransferModal({
+                              open: true,
+                              beneficiary: b,
+                              targetKebeleId: options[0]?._id || '',
+                              reason: '',
+                              error: ''
+                            });
+                          }}
+                          className="btn btn-secondary btn-sm"
+                          title={isAm ? 'በተመሳሳይ ወረዳ ወደ ሌላ ቀበሌ አዛውር' : 'Request transfer to another Kebele in the same Woreda'}
+                        >
+                          {isAm ? 'ዝውውር ጠይቅ' : 'Request Transfer'}
+                        </button>
+                      )}
+                      {canManage && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setFpEnrollModal({
+                              open: true,
+                              beneficiary: b,
+                              collectorType: 'HEAD',
+                              proxyName: b.fingerprintSimulation?.proxyName || '',
+                              proxyIdNumber: b.fingerprintSimulation?.proxyIdNumber || '',
+                              generatedCode: '',
+                              submitting: false,
+                              error: ''
+                            })
+                          }
+                          className="btn btn-secondary btn-sm"
+                          title="Enroll simulated fingerprint test code"
+                        >
+                          Enroll fingerprint (simulation)
                         </button>
                       )}
                       {canManage && (
@@ -1394,6 +1473,27 @@ export const BeneficiariesPage = () => {
                               )}
                             </td>
                             {canManage && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setFpEnrollModal({
+                              open: true,
+                              beneficiary: b,
+                              collectorType: 'HEAD',
+                              proxyName: b.fingerprintSimulation?.proxyName || '',
+                              proxyIdNumber: b.fingerprintSimulation?.proxyIdNumber || '',
+                              generatedCode: '',
+                              submitting: false,
+                              error: ''
+                            })
+                          }
+                          className="btn btn-secondary btn-sm"
+                          title="Enroll simulated fingerprint test code"
+                        >
+                          Enroll fingerprint (simulation)
+                        </button>
+                      )}
+                      {canManage && (
                               <td>
                                 {m.status !== 'removed' && (
                                   <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap' }}>
@@ -1702,6 +1802,251 @@ export const BeneficiariesPage = () => {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Request Same-Woreda Household Transfer */}
+      {transferModal.open && transferModal.beneficiary && (() => {
+        const currentKebeleId = (transferModal.beneficiary.kebeleId?._id || transferModal.beneficiary.kebeleId || '').toString();
+        const targetOptions = sameWoredaKebeles.filter(k => k._id?.toString() !== currentKebeleId);
+
+        const handleSubmitTransfer = async (e) => {
+          e.preventDefault();
+          if (!transferModal.targetKebeleId) {
+            setTransferModal(prev => ({
+              ...prev,
+              error: isAm ? 'እባክዎ አዲሱን ቀበሌ ይምረጡ።' : 'Please select the new Kebele.'
+            }));
+            return;
+          }
+          try {
+            const res = await api.post(`/beneficiaries/${transferModal.beneficiary._id}/transfer-request`, {
+              targetKebeleId: transferModal.targetKebeleId,
+              reason: transferModal.reason.trim()
+            });
+            if (res.data.success) {
+              setTransferModal({ open: false, beneficiary: null, targetKebeleId: '', reason: '', error: '' });
+              setWarningMsg(
+                isAm
+                  ? 'የአባወራ ዝውውር ጥያቄ ለወረዳ ኃላፊ ተልኳል።'
+                  : 'Household transfer request sent to Woreda Officer.'
+              );
+              fetchData();
+            }
+          } catch (err) {
+            setTransferModal(prev => ({
+              ...prev,
+              error: extractApiErrorMessage(err, isAm ? 'የዝውውር ጥያቄ መላክ አልተቻለም' : 'Failed to request transfer')
+            }));
+          }
+        };
+
+        return (
+          <div className="modal-backdrop">
+            <div className="modal-content" style={{ maxWidth: '460px' }}>
+              <div className="page-header-banner" style={{ marginBottom: '0.75rem' }}>
+                <h3 style={{ fontSize: '1.08rem', fontWeight: 700 }}>
+                  {isAm ? 'የአባወራ ዝውውር ጠይቅ' : 'Request Household Transfer'}
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setTransferModal({ open: false, beneficiary: null, targetKebeleId: '', reason: '', error: '' })}
+                  className="btn btn-secondary btn-sm"
+                >
+                  <X size={16} />
+                </button>
+              </div>
+              <p style={{ fontSize: '0.84rem', color: 'var(--text-muted)', marginBottom: '0.85rem' }}>
+                {isAm ? 'አባወራ' : 'Household'}: <strong>{transferModal.beneficiary.headName}</strong> ({transferModal.beneficiary.rationCardId})
+              </p>
+              {transferModal.error && (
+                <div className="alert-banner alert-danger" style={{ marginBottom: '0.85rem' }}>
+                  <AlertTriangle size={16} /> <span>{transferModal.error}</span>
+                </div>
+              )}
+              <form onSubmit={handleSubmitTransfer}>
+                <div className="form-group">
+                  <label>{isAm ? 'አዲሱ ቀበሌ (በተመሳሳይ ወረዳ)' : 'New Kebele (Same Woreda)'}</label>
+                  <select
+                    className="form-control"
+                    required
+                    value={transferModal.targetKebeleId}
+                    onChange={e => setTransferModal(prev => ({ ...prev, targetKebeleId: e.target.value }))}
+                  >
+                    <option value="">{isAm ? 'ቀበሌ ይምረጡ...' : 'Select Kebele...'}</option>
+                    {targetOptions.map(k => (
+                      <option key={k._id} value={k._id}>
+                        {isAm ? (k.nameAm || k.name) : k.name} ({k.code})
+                      </option>
+                    ))}
+                  </select>
+                  {targetOptions.length === 0 && (
+                    <small style={{ color: 'var(--danger)' }}>
+                      {isAm ? 'በዚህ ወረዳ ውስጥ ሌላ ቀበሌ የለም።' : 'No other active Kebeles found in your Woreda.'}
+                    </small>
+                  )}
+                </div>
+                <div className="form-group">
+                  <label>{isAm ? 'የዝውውር ምክንያት *' : 'Transfer Reason *'}</label>
+                  <textarea
+                    className="form-control"
+                    rows={3}
+                    required
+                    value={transferModal.reason}
+                    onChange={e => setTransferModal(prev => ({ ...prev, reason: e.target.value }))}
+                    placeholder={isAm ? 'ምክንያቱን ይጻፉ...' : 'Reason for moving to the new Kebele...'}
+                  />
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '1rem' }}>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    onClick={() => setTransferModal({ open: false, beneficiary: null, targetKebeleId: '', reason: '', error: '' })}
+                  >
+                    {isAm ? 'ሰርዝ' : 'Cancel'}
+                  </button>
+                  <button type="submit" className="btn btn-primary" disabled={targetOptions.length === 0}>
+                    {isAm ? 'ዝውውር ጠይቅ' : 'Request Transfer'}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        );
+      })()}
+
+      {fpEnrollModal.open && fpEnrollModal.beneficiary && (
+        <div className="modal-overlay">
+          <div className="modal-card" style={{ maxWidth: '480px' }}>
+            <div className="modal-header">
+              <h3>Enroll Fingerprint (Simulation)</h3>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => setFpEnrollModal(prev => ({ ...prev, open: false }))}
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <p style={{ fontSize: '0.84rem', color: 'var(--text-muted)', marginBottom: '0.75rem' }}>
+              Simulation only (no real biometrics). Household: <strong>{fpEnrollModal.beneficiary.headName}</strong>.
+              A random test code will be generated and shown once; only its hash is stored.
+            </p>
+            {fpEnrollModal.error && (
+              <div className="alert-banner alert-danger" style={{ marginBottom: '0.75rem' }}>{fpEnrollModal.error}</div>
+            )}
+
+            {fpEnrollModal.generatedCode ? (
+              <div style={{ padding: '1rem', background: '#f0fdf4', border: '1px solid #86efac', borderRadius: '8px', marginBottom: '0.75rem' }}>
+                <div style={{ fontSize: '0.82rem', color: '#166534', fontWeight: 700, marginBottom: '0.35rem' }}>
+                  Test Code Generated (Simulation — Shown Once):
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem' }}>
+                  <code data-no-translate="true" style={{ fontSize: '1.25rem', fontWeight: 800, letterSpacing: '0.06em', color: '#14532d' }}>
+                    {fpEnrollModal.generatedCode}
+                  </code>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => {
+                      navigator.clipboard?.writeText(fpEnrollModal.generatedCode);
+                    }}
+                  >
+                    Copy Code
+                  </button>
+                </div>
+                <div style={{ fontSize: '0.78rem', color: '#166534', marginTop: '0.45rem' }}>
+                  Save this test code to enter on the Give Goods screen during the simulation scan.
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '0.75rem' }}>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    onClick={() => setFpEnrollModal(prev => ({ ...prev, open: false }))}
+                  >
+                    Done
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  setFpEnrollModal(prev => ({ ...prev, submitting: true, error: '' }));
+                  try {
+                    const res = await api.post('/fingerprints/enroll', {
+                      beneficiaryId: fpEnrollModal.beneficiary._id,
+                      collectorType: fpEnrollModal.collectorType,
+                      proxyName: fpEnrollModal.proxyName,
+                      proxyIdNumber: fpEnrollModal.proxyIdNumber
+                    });
+                    if (res.data.success) {
+                      setFpEnrollModal(prev => ({
+                        ...prev,
+                        generatedCode: res.data.data.testCode,
+                        submitting: false
+                      }));
+                      fetchData();
+                    }
+                  } catch (err) {
+                    setFpEnrollModal(prev => ({
+                      ...prev,
+                      submitting: false,
+                      error: extractApiErrorMessage(err, 'Failed to enroll simulated fingerprint')
+                    }));
+                  }
+                }}
+              >
+                <div className="form-group">
+                  <label>Who is enrolling?</label>
+                  <select
+                    className="form-control"
+                    value={fpEnrollModal.collectorType}
+                    onChange={e => setFpEnrollModal(prev => ({ ...prev, collectorType: e.target.value }))}
+                  >
+                    <option value="HEAD">Household Head ({fpEnrollModal.beneficiary.headName})</option>
+                    <option value="PROXY">Authorized Proxy Collector</option>
+                  </select>
+                </div>
+                {fpEnrollModal.collectorType === 'PROXY' && (
+                  <>
+                    <div className="form-group">
+                      <label>Authorized Proxy Full Name *</label>
+                      <input
+                        className="form-control"
+                        required
+                        value={fpEnrollModal.proxyName}
+                        onChange={e => setFpEnrollModal(prev => ({ ...prev, proxyName: e.target.value }))}
+                        placeholder="Enter authorized proxy full name"
+                      />
+                    </div>
+                    <div className="form-group">
+                      <label>Authorized Proxy ID Number *</label>
+                      <input
+                        className="form-control"
+                        required
+                        value={fpEnrollModal.proxyIdNumber}
+                        onChange={e => setFpEnrollModal(prev => ({ ...prev, proxyIdNumber: e.target.value }))}
+                        placeholder="Enter proxy Fayda or Kebele ID"
+                      />
+                    </div>
+                  </>
+                )}
+                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '1rem' }}>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    onClick={() => setFpEnrollModal(prev => ({ ...prev, open: false }))}
+                  >
+                    Cancel
+                  </button>
+                  <button type="submit" className="btn btn-primary" disabled={fpEnrollModal.submitting}>
+                    {fpEnrollModal.submitting ? 'Generating...' : 'Generate Test Code'}
+                  </button>
+                </div>
+              </form>
+            )}
           </div>
         </div>
       )}

@@ -18,6 +18,7 @@ const Counter = require('./Counter');
 const Setting = require('./Setting');
 const MonthlyAllocation = require('./MonthlyAllocation');
 const PaymentTransaction = require('./PaymentTransaction');
+const FingerprintVerification = require('./FingerprintVerification');
 
 module.exports = {
   Location,
@@ -38,5 +39,6 @@ module.exports = {
   Counter,
   Setting,
   MonthlyAllocation,
-  PaymentTransaction
+  PaymentTransaction,
+  FingerprintVerification
 };

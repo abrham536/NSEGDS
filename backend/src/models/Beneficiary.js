@@ -242,6 +242,21 @@ const beneficiarySchema = new mongoose.Schema(
     suspendReason: {
       type: String,
       default: ''
+    },
+    // Simulated Fingerprint Verification (hash only; no real biometrics)
+    fingerprintSimulation: {
+      headHash: { type: String, default: '', select: false },
+      headEnrolledAt: { type: Date, default: null },
+      headEnrolledBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+      headEnrolledByName: { type: String, trim: true, default: '' },
+      proxyHash: { type: String, default: '', select: false },
+      proxyName: { type: String, trim: true, default: '' },
+      proxyIdNumber: { type: String, trim: true, uppercase: true, default: '' },
+      proxyEnrolledAt: { type: Date, default: null },
+      proxyEnrolledBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+      proxyEnrolledByName: { type: String, trim: true, default: '' },
+      consecutiveFailures: { type: Number, default: 0 },
+      lockoutUntil: { type: Date, default: null }
     }
   },
   {

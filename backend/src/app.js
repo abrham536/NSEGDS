@@ -26,6 +26,8 @@ const notificationRoutes = require('./routes/notificationRoutes');
 const settingRoutes = require('./routes/settingRoutes');
 const allocationRoutes = require('./routes/allocationRoutes');
 const paymentGatewayRoutes = require('./routes/paymentGatewayRoutes');
+const translateRoutes = require('./routes/translateRoutes');
+const fingerprintRoutes = require('./routes/fingerprintRoutes');
 
 const app = express();
 
@@ -91,6 +93,8 @@ app.use('/api/v1/notifications', notificationRoutes);
 app.use('/api/v1/settings', settingRoutes);
 app.use('/api/v1/allocations', allocationRoutes);
 app.use('/api/v1/payment-gateway', paymentGatewayRoutes);
+app.use('/api/v1/translate', translateRoutes);
+app.use('/api/v1/fingerprints', fingerprintRoutes);
 
 // 404 Handler
 app.use((req, res) => {

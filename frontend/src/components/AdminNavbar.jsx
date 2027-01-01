@@ -250,6 +250,7 @@ export const AdminNavbar = ({ onToggleSidebar = () => {} }) => {
             onClick={toggleLanguage}
             className="btn btn-secondary btn-sm lang-toggle-btn"
             title="Switch Language / ቋንቋ ይቀይሩ"
+            data-no-translate="true"
             style={{ background: '#1e293b', color: '#e2e8f0', border: '1px solid #334155' }}
           >
             <Globe size={15} />

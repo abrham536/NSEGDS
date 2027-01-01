@@ -54,6 +54,15 @@ export const KebeleOfficerPage = () => {
   const [savingGots, setSavingGots] = useState(false);
   const [gotEditModal, setGotEditModal] = useState({ open: false, user: null, assignedGots: [], error: '' });
   const [reversalModal, setReversalModal] = useState({ open: false, dist: null, decision: 'approve', note: '', error: '' });
+  const [fpOverrideModal, setFpOverrideModal] = useState({
+    open: false,
+    beneficiaryId: '',
+    distributerId: '',
+    collectorType: 'HEAD',
+    reason: '',
+    submitting: false,
+    error: ''
+  });
 
   const fetchData = async () => {
     try {
@@ -372,6 +381,23 @@ export const KebeleOfficerPage = () => {
         </div>
 
         <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={() =>
+              setFpOverrideModal({
+                open: true,
+                beneficiaryId: beneficiaries[0]?._id || '',
+                distributerId: kebeleDistributers[0]?._id || '',
+                collectorType: 'HEAD',
+                reason: '',
+                submitting: false,
+                error: ''
+              })
+            }
+          >
+            Fingerprint Override (Simulation)
+          </button>
           <Link to="/beneficiaries" className="btn btn-primary btn-sm">
             <Users size={15} /> {isAm ? 'የአባወራዎች መዝገብ' : 'Households Registry'}
           </Link>
@@ -890,6 +916,116 @@ export const KebeleOfficerPage = () => {
       )}
 
       <CollectionLetterModal allocation={selectedLetter} onClose={() => setSelectedLetter(null)} />
+      {fpOverrideModal.open && (
+        <div className="modal-overlay">
+          <div className="modal-card" style={{ maxWidth: '480px' }}>
+            <div className="modal-header">
+              <h3>Fingerprint Override (Simulation)</h3>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => setFpOverrideModal(prev => ({ ...prev, open: false }))}
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <p style={{ fontSize: '0.84rem', color: 'var(--text-muted)', marginBottom: '0.75rem' }}>
+              Simulation only: Approve a one-time 5-minute override when a fingerprint scan fails or is locked out. Only the Kebele Officer can grant this.
+            </p>
+            {fpOverrideModal.error && (
+              <div className="alert-banner alert-danger" style={{ marginBottom: '0.75rem' }}>{fpOverrideModal.error}</div>
+            )}
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setFpOverrideModal(prev => ({ ...prev, submitting: true, error: '' }));
+                try {
+                  const res = await api.post('/fingerprints/override', {
+                    beneficiaryId: fpOverrideModal.beneficiaryId,
+                    distributerId: fpOverrideModal.distributerId,
+                    collectorType: fpOverrideModal.collectorType,
+                    reason: fpOverrideModal.reason
+                  });
+                  if (res.data.success) {
+                    setMsg('Fingerprint override (Simulation) approved for 5 minutes.');
+                    setFpOverrideModal(prev => ({ ...prev, open: false, submitting: false }));
+                  }
+                } catch (err) {
+                  setFpOverrideModal(prev => ({
+                    ...prev,
+                    submitting: false,
+                    error: extractApiErrorMessage(err, 'Failed to approve fingerprint override')
+                  }));
+                }
+              }}
+            >
+              <div className="form-group">
+                <label>Verified Household *</label>
+                <select
+                  className="form-control"
+                  required
+                  value={fpOverrideModal.beneficiaryId}
+                  onChange={e => setFpOverrideModal(prev => ({ ...prev, beneficiaryId: e.target.value }))}
+                >
+                  <option value="">Select household...</option>
+                  {beneficiaries.filter(b => b.status === 'verified').map(b => (
+                    <option key={b._id} value={b._id}>{b.headName} ({b.idNumber})</option>
+                  ))}
+                </select>
+              </div>
+              <div className="form-group">
+                <label>Kebele Distributer *</label>
+                <select
+                  className="form-control"
+                  required
+                  value={fpOverrideModal.distributerId}
+                  onChange={e => setFpOverrideModal(prev => ({ ...prev, distributerId: e.target.value }))}
+                >
+                  <option value="">Select distributer...</option>
+                  {kebeleDistributers.map(d => (
+                    <option key={d._id} value={d._id}>{d.fullName} ({d.username})</option>
+                  ))}
+                </select>
+              </div>
+              <div className="form-group">
+                <label>Collector Type *</label>
+                <select
+                  className="form-control"
+                  value={fpOverrideModal.collectorType}
+                  onChange={e => setFpOverrideModal(prev => ({ ...prev, collectorType: e.target.value }))}
+                >
+                  <option value="HEAD">Household Head</option>
+                  <option value="PROXY">Authorized Proxy</option>
+                </select>
+              </div>
+              <div className="form-group">
+                <label>Override Reason (Required) *</label>
+                <textarea
+                  className="form-control"
+                  rows={3}
+                  required
+                  minLength={3}
+                  value={fpOverrideModal.reason}
+                  onChange={e => setFpOverrideModal(prev => ({ ...prev, reason: e.target.value }))}
+                  placeholder="Explain why an officer override is needed (e.g. worn fingerprint / temporary exception)..."
+                />
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '1rem' }}>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => setFpOverrideModal(prev => ({ ...prev, open: false }))}
+                >
+                  Cancel
+                </button>
+                <button type="submit" className="btn btn-primary" disabled={fpOverrideModal.submitting}>
+                  {fpOverrideModal.submitting ? 'Approving...' : 'Approve Override'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
       <ResetPasswordModal
         user={resetTargetUser}
         onClose={() => setResetTargetUser(null)}

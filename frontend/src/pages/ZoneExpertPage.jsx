@@ -95,11 +95,30 @@ export const ZoneExpertPage = () => {
 
   const [showQuotaModal, setShowQuotaModal] = useState(false);
   const [quotaForm, setQuotaForm] = useState({ goodsId: '', quantityPerPerson: 1, minPerHousehold: 2, maxPerHousehold: 5 });
+  const [fingerprintSimEnabled, setFingerprintSimEnabled] = useState(false);
+  const [togglingFpSetting, setTogglingFpSetting] = useState(false);
+  const [needSummary, setNeedSummary] = useState(null);
+  const [selectedNeedGoodsId, setSelectedNeedGoodsId] = useState('');
+  const [overrideModal, setOverrideModal] = useState({
+    open: false,
+    goodsId: '',
+    goodsName: '',
+    woredaId: '',
+    reason: '',
+    q1_2: '2',
+    q3_5: '3',
+    q6_plus: '5',
+    s1_2: '1',
+    s3_5: '2',
+    s6_plus: '2',
+    submitting: false,
+    error: ''
+  });
 
   const fetchData = async () => {
     try {
       setLoading(true);
-      const [sumRes, worRes, gRes, qRes, uRes, dirRes, ordRes, invRes, allocRes] = await Promise.all([
+      const [sumRes, worRes, gRes, qRes, uRes, dirRes, ordRes, invRes, allocRes, setRes] = await Promise.all([
         api.get('/dashboard/summary'),
         api.get('/locations?type=woreda'),
         api.get('/goods'),
@@ -108,7 +127,8 @@ export const ZoneExpertPage = () => {
         api.get('/users/receiving-directory').catch(() => ({ data: { success: false } })),
         api.get('/supply-orders?status=pending'),
         api.get('/inventory?status=available'),
-        api.get('/allocations').catch(() => ({ data: { success: false } }))
+        api.get('/allocations').catch(() => ({ data: { success: false } })),
+        api.get('/settings').catch(() => ({ data: { success: false } }))
       ]);
 
       if (sumRes.data.success) setSummary(sumRes.data.data);
@@ -128,6 +148,16 @@ export const ZoneExpertPage = () => {
       }
       if (ordRes.data.success) setPendingOrders(ordRes.data.data || []);
       if (invRes.data.success) setZoneInventory((invRes.data.data || []).filter(b => b.locationId?.type === 'zone' && b.quantity > 0));
+      if (setRes.data.success) {
+        const fpRow = (setRes.data.data || []).find(s => s.key === 'fingerprintSimulationEnabled');
+        setFingerprintSimEnabled(fpRow?.value === true || fpRow?.value === 'true');
+      }
+      const firstGid = selectedNeedGoodsId || gRes.data?.data?.[0]?._id || '';
+      if (firstGid) {
+        setSelectedNeedGoodsId(firstGid);
+        const needRes = await api.get(`/allocations/need-summary?goodsId=${firstGid}`).catch(() => ({ data: { success: false } }));
+        if (needRes.data?.success) setNeedSummary(needRes.data.data);
+      }
       if (allocRes.data.success) setAllocationsData(allocRes.data.data || { currentPeriodKey: '', outgoing: [], outgoingSummaryByGoods: [] });
     } catch (err) {
       setErrorMsg(extractApiErrorMessage(err, 'Failed to load Zone Officer workstation'));
@@ -370,11 +400,30 @@ export const ZoneExpertPage = () => {
       .reduce((sum, b) => sum + (b.quantity || 0), 0);
   };
 
-  const openAllocModal = (presetGoodsId = '') => {
+  const loadNeedSummary = async (gid) => {
+    setSelectedNeedGoodsId(gid);
+    if (!gid) {
+      setNeedSummary(null);
+      return null;
+    }
+    try {
+      const res = await api.get(`/allocations/need-summary?goodsId=${gid}`);
+      if (res.data.success) {
+        setNeedSummary(res.data.data);
+        return res.data.data;
+      }
+    } catch {
+      setNeedSummary(null);
+    }
+    return null;
+  };
+
+  const openAllocModal = async (presetGoodsId = '') => {
     setModalError('');
-    const gid = presetGoodsId || goods[0]?._id || '';
+    const gid = presetGoodsId || selectedNeedGoodsId || goods[0]?._id || '';
     const g = goods.find(item => item._id === gid);
     const rule = quotaRules.find(r => (r.goodsId?._id || r.goodsId) === gid);
+    const summaryForGood = needSummary?.goods?._id === gid ? needSummary : await loadNeedSummary(gid);
     const initQuantities = {};
     woredas.forEach(w => {
       const existing = (allocationsData.outgoing || []).find(
@@ -383,7 +432,10 @@ export const ZoneExpertPage = () => {
           (a.toLocationId?._id || a.toLocationId) === w._id &&
           (a.goodsId?._id || a.goodsId) === gid
       );
-      initQuantities[w._id] = existing ? String(existing.allocatedQuantity) : '';
+      const needRow = (summaryForGood?.rows || []).find(r => r.locationId?.toString() === w._id?.toString());
+      initQuantities[w._id] = existing
+        ? String(existing.allocatedQuantity)
+        : (needRow && needRow.need > 0 ? String(needRow.need) : '');
     });
     setAllocForm({
       goodsId: gid,
@@ -397,9 +449,10 @@ export const ZoneExpertPage = () => {
     setShowAllocModal(true);
   };
 
-  const handleAllocGoodChange = (gid) => {
+  const handleAllocGoodChange = async (gid) => {
     const g = goods.find(item => item._id === gid);
     const rule = quotaRules.find(r => (r.goodsId?._id || r.goodsId) === gid);
+    const summaryForGood = await loadNeedSummary(gid);
     const initQuantities = {};
     woredas.forEach(w => {
       const existing = (allocationsData.outgoing || []).find(
@@ -408,7 +461,10 @@ export const ZoneExpertPage = () => {
           (a.toLocationId?._id || a.toLocationId) === w._id &&
           (a.goodsId?._id || a.goodsId) === gid
       );
-      initQuantities[w._id] = existing ? String(existing.allocatedQuantity) : '';
+      const needRow = (summaryForGood?.rows || []).find(r => r.locationId?.toString() === w._id?.toString());
+      initQuantities[w._id] = existing
+        ? String(existing.allocatedQuantity)
+        : (needRow && needRow.need > 0 ? String(needRow.need) : '');
     });
     setAllocForm(prev => ({
       ...prev,
@@ -909,6 +965,111 @@ export const ZoneExpertPage = () => {
             })}
           </div>
 
+          {/* Woreda Need Table (Verified Households by Family Size Group) */}
+          <div style={{ marginBottom: '1.25rem', padding: '0.9rem', background: '#f8fafc', border: '1px solid var(--border)', borderRadius: '8px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '0.75rem' }}>
+              <div>
+                <h4 style={{ margin: 0, fontSize: '0.95rem' }}>Woreda Household Need Summary</h4>
+                <p style={{ margin: 0, fontSize: '0.8rem', color: 'var(--text-muted)' }}>
+                  Calculated from verified households only (groups 1–2, 3–5, 6+ members)
+                </p>
+              </div>
+              <select
+                className="form-control"
+                style={{ width: 'auto', minWidth: '180px' }}
+                value={selectedNeedGoodsId}
+                onChange={e => loadNeedSummary(e.target.value)}
+              >
+                {goods.map(g => (
+                  <option key={g._id} value={g._id}>{g.name} ({g.unit})</option>
+                ))}
+              </select>
+            </div>
+
+            {needSummary && needSummary.exceedsStock && (
+              <div className="alert-banner alert-warning" style={{ marginBottom: '0.75rem', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem', background: '#fffbeb', border: '1px solid #fde68a', color: '#92400e' }}>
+                <span>
+                  <strong>Stock Warning:</strong> Total Woreda need ({needSummary.totalNeed} {needSummary.goods?.unit}) exceeds Zone stock ({needSummary.availableStock} {needSummary.goods?.unit}).
+                  {!needSummary.shortageMode
+                    ? ' You can activate Shortage Mode or adjust Woreda quantities.'
+                    : ' Even in Shortage Mode, stock is not enough — allocations above available stock are blocked.'}
+                </span>
+                {!needSummary.shortageMode && (
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    onClick={async () => {
+                      await api.post('/quota-rules', {
+                        goodsId: needSummary.goods._id,
+                        useFamilyTiers: true,
+                        shortageMode: true,
+                        familyTiers: [
+                          { minMembers: 1, maxMembers: 2, quantity: 2 },
+                          { minMembers: 3, maxMembers: 5, quantity: 3 },
+                          { minMembers: 6, maxMembers: null, quantity: 5 }
+                        ],
+                        shortageTiers: [
+                          { minMembers: 1, maxMembers: 2, quantity: 1 },
+                          { minMembers: 3, maxMembers: 5, quantity: 2 },
+                          { minMembers: 6, maxMembers: null, quantity: 2 }
+                        ]
+                      });
+                      await fetchData();
+                      await loadNeedSummary(needSummary.goods._id);
+                      setMsg('Shortage Mode activated.');
+                    }}
+                  >
+                    Activate Shortage Mode
+                  </button>
+                )}
+              </div>
+            )}
+
+            <div className="table-container">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Woreda</th>
+                    <th>1–2</th>
+                    <th>3–5</th>
+                    <th>6+</th>
+                    <th>Total Households</th>
+                    <th>Need</th>
+                    <th>Zone Stock</th>
+                    <th>Quota Mode</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {!needSummary || (needSummary.rows || []).length === 0 ? (
+                    <tr><td colSpan="8" style={{ textAlign: 'center', color: 'var(--text-muted)' }}>No Woreda household data found.</td></tr>
+                  ) : (
+                    needSummary.rows.map(r => (
+                      <tr key={r.locationId}>
+                        <td><strong>{r.name}</strong></td>
+                        <td>{r.group1_2}</td>
+                        <td>{r.group3_5}</td>
+                        <td>{r.group6_plus}</td>
+                        <td><strong>{r.totalHouseholds}</strong></td>
+                        <td><strong>{r.need} {needSummary.goods?.unit}</strong></td>
+                        <td>{needSummary.availableStock} {needSummary.goods?.unit}</td>
+                        <td>
+                          <span className={`badge ${r.quotaMode === 'shortage' ? 'badge-warning' : 'badge-info'}`}>
+                            {r.quotaMode}
+                          </span>
+                          {r.isOverride && (
+                            <span className="badge badge-secondary" style={{ marginLeft: '0.3rem' }} title={r.overrideReason}>
+                              Override
+                            </span>
+                          )}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
           <table>
             <thead>
               <tr>
@@ -997,6 +1158,43 @@ export const ZoneExpertPage = () => {
         </div>
       ) : activeTab === 'catalog' ? (
         <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: '1rem' }}>
+          <div className="card" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem', borderLeft: '4px solid var(--primary)' }}>
+            <div>
+              <h3 style={{ marginBottom: '0.2rem' }}>Fingerprint Verification (Simulation)</h3>
+              <p style={{ fontSize: '0.83rem', color: 'var(--text-muted)', margin: 0 }}>
+                Demo setting: when ON, Kebele Distributers must scan a simulated fingerprint test code (or get a Kebele Officer override) before giving goods.
+              </p>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
+              <span className={`badge ${fingerprintSimEnabled ? 'badge-success' : 'badge-secondary'}`}>
+                {fingerprintSimEnabled ? 'ON (Required)' : 'OFF'}
+              </span>
+              <button
+                type="button"
+                disabled={togglingFpSetting}
+                className={`btn btn-sm ${fingerprintSimEnabled ? 'btn-secondary' : 'btn-primary'}`}
+                onClick={async () => {
+                  try {
+                    setTogglingFpSetting(true);
+                    setErrorMsg('');
+                    const nextVal = !fingerprintSimEnabled;
+                    const res = await api.put('/settings/fingerprintSimulationEnabled', { value: nextVal });
+                    if (res.data.success) {
+                      setFingerprintSimEnabled(nextVal);
+                      setMsg(`Fingerprint Verification (Simulation) turned ${nextVal ? 'ON' : 'OFF'}.`);
+                    }
+                  } catch (err) {
+                    setErrorMsg(extractApiErrorMessage(err, 'Failed to update fingerprint simulation setting'));
+                  } finally {
+                    setTogglingFpSetting(false);
+                  }
+                }}
+              >
+                {togglingFpSetting ? 'Saving...' : (fingerprintSimEnabled ? 'Turn Off' : 'Turn On')}
+              </button>
+            </div>
+          </div>
+
           <div className="card">
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem', flexWrap: 'wrap', gap: '0.5rem' }}>
               <h3><Package size={16} /> Goods Catalog</h3>
@@ -1049,17 +1247,59 @@ export const ZoneExpertPage = () => {
             <div className="table-container">
             <table>
               <thead>
-                <tr><th>Commodity</th><th>Per Person</th><th>Min Household</th><th>Max Household</th><th>Actions</th></tr>
+                <tr><th>Commodity</th><th>Mode</th><th>Family Tiers (1–2 / 3–5 / 6+)</th><th>Per Person</th><th>Actions</th></tr>
               </thead>
               <tbody>
                 {quotaRules.map(q => (
                   <tr key={q._id}>
                     <td><strong>{q.goodsId?.name}</strong></td>
+                    <td>
+                      <button
+                        type="button"
+                        className={`btn btn-sm ${q.shortageMode ? 'btn-warning' : 'btn-secondary'}`}
+                        onClick={async () => {
+                          await api.post('/quota-rules', {
+                            goodsId: q.goodsId?._id || q.goodsId,
+                            shortageMode: !q.shortageMode
+                          });
+                          await fetchData();
+                          setMsg(`Shortage mode turned ${!q.shortageMode ? 'ON' : 'OFF'} for ${q.goodsId?.name}.`);
+                        }}
+                      >
+                        {q.shortageMode ? 'Shortage ON' : 'Normal'}
+                      </button>
+                    </td>
+                    <td style={{ fontSize: '0.8rem' }}>
+                      {Array.isArray(q.familyTiers) && q.familyTiers.length > 0
+                        ? q.familyTiers.map(t => `${t.minMembers}${t.maxMembers ? `-${t.maxMembers}` : '+'}: ${t.quantity}`).join(' | ')
+                        : `Formula (${q.quantityPerPerson}/person)`}
+                    </td>
                     <td>{q.quantityPerPerson} {q.goodsId?.unit}</td>
-                    <td>{q.minPerHousehold || 0} {q.goodsId?.unit}</td>
-                    <td>{q.maxPerHousehold} {q.goodsId?.unit}</td>
                     <td>
                       <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'nowrap' }}>
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          onClick={() =>
+                            setOverrideModal({
+                              open: true,
+                              goodsId: q.goodsId?._id || q.goodsId,
+                              goodsName: q.goodsId?.name || 'Item',
+                              woredaId: woredas[0]?._id || '',
+                              reason: '',
+                              q1_2: '2',
+                              q3_5: '3',
+                              q6_plus: '5',
+                              s1_2: '1',
+                              s3_5: '2',
+                              s6_plus: '2',
+                              submitting: false,
+                              error: ''
+                            })
+                          }
+                        >
+                          Woreda Override
+                        </button>
                         <button
                           type="button"
                           className="btn btn-secondary btn-sm"
@@ -1708,6 +1948,80 @@ export const ZoneExpertPage = () => {
           fetchData();
         }}
       />
+
+      {overrideModal.open && (
+        <div className="modal-overlay">
+          <div className="modal-card" style={{ maxWidth: '500px' }}>
+            <div className="modal-header">
+              <h3>Woreda Quota Override — {overrideModal.goodsName}</h3>
+              <button type="button" className="btn btn-secondary btn-sm" onClick={() => setOverrideModal(prev => ({ ...prev, open: false }))}>
+                <X size={16} />
+              </button>
+            </div>
+            {overrideModal.error && <div className="alert-banner alert-danger" style={{ marginBottom: '0.75rem' }}>{overrideModal.error}</div>}
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setOverrideModal(prev => ({ ...prev, submitting: true, error: '' }));
+                try {
+                  const res = await api.put(`/quota-rules/${overrideModal.goodsId}/woreda-override`, {
+                    woredaId: overrideModal.woredaId,
+                    reason: overrideModal.reason,
+                    familyTiers: [
+                      { minMembers: 1, maxMembers: 2, quantity: Number(overrideModal.q1_2) },
+                      { minMembers: 3, maxMembers: 5, quantity: Number(overrideModal.q3_5) },
+                      { minMembers: 6, maxMembers: null, quantity: Number(overrideModal.q6_plus) }
+                    ],
+                    shortageTiers: [
+                      { minMembers: 1, maxMembers: 2, quantity: Number(overrideModal.s1_2) },
+                      { minMembers: 3, maxMembers: 5, quantity: Number(overrideModal.s3_5) },
+                      { minMembers: 6, maxMembers: null, quantity: Number(overrideModal.s6_plus) }
+                    ]
+                  });
+                  if (res.data.success) {
+                    setMsg(res.data.message);
+                    setOverrideModal(prev => ({ ...prev, open: false, submitting: false }));
+                    fetchData();
+                  }
+                } catch (err) {
+                  setOverrideModal(prev => ({
+                    ...prev,
+                    submitting: false,
+                    error: extractApiErrorMessage(err, 'Failed to save Woreda override')
+                  }));
+                }
+              }}
+            >
+              <div className="form-group">
+                <label>Target Woreda *</label>
+                <select className="form-control" required value={overrideModal.woredaId} onChange={e => setOverrideModal(prev => ({ ...prev, woredaId: e.target.value }))}>
+                  {woredas.map(w => (
+                    <option key={w._id} value={w._id}>{w.name}</option>
+                  ))}
+                </select>
+              </div>
+              <div className="form-group">
+                <label>Reason (Required) *</label>
+                <input className="form-control" required minLength={3} value={overrideModal.reason} onChange={e => setOverrideModal(prev => ({ ...prev, reason: e.target.value }))} placeholder="Reason for custom Woreda quota..." />
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '0.5rem', marginBottom: '0.75rem' }}>
+                <div className="form-group"><label>Normal 1–2</label><input type="number" min="0" step="0.5" className="form-control" value={overrideModal.q1_2} onChange={e => setOverrideModal(prev => ({ ...prev, q1_2: e.target.value }))} /></div>
+                <div className="form-group"><label>Normal 3–5</label><input type="number" min="0" step="0.5" className="form-control" value={overrideModal.q3_5} onChange={e => setOverrideModal(prev => ({ ...prev, q3_5: e.target.value }))} /></div>
+                <div className="form-group"><label>Normal 6+</label><input type="number" min="0" step="0.5" className="form-control" value={overrideModal.q6_plus} onChange={e => setOverrideModal(prev => ({ ...prev, q6_plus: e.target.value }))} /></div>
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '0.5rem', marginBottom: '1rem' }}>
+                <div className="form-group"><label>Shortage 1–2</label><input type="number" min="0" step="0.5" className="form-control" value={overrideModal.s1_2} onChange={e => setOverrideModal(prev => ({ ...prev, s1_2: e.target.value }))} /></div>
+                <div className="form-group"><label>Shortage 3–5</label><input type="number" min="0" step="0.5" className="form-control" value={overrideModal.s3_5} onChange={e => setOverrideModal(prev => ({ ...prev, s3_5: e.target.value }))} /></div>
+                <div className="form-group"><label>Shortage 6+</label><input type="number" min="0" step="0.5" className="form-control" value={overrideModal.s6_plus} onChange={e => setOverrideModal(prev => ({ ...prev, s6_plus: e.target.value }))} /></div>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem' }}>
+                <button type="button" className="btn btn-secondary" onClick={() => setOverrideModal(prev => ({ ...prev, open: false }))}>Cancel</button>
+                <button type="submit" className="btn btn-primary" disabled={overrideModal.submitting}>Save Override</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

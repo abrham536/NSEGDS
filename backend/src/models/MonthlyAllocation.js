@@ -59,6 +59,26 @@ const monthlyAllocationSchema = new mongoose.Schema(
       default: 0,
       min: 0
     },
+    quotaMode: {
+      type: String,
+      enum: ['normal', 'shortage', 'formula'],
+      default: 'formula'
+    },
+    quotaTiersSnapshot: {
+      type: [
+        {
+          minMembers: { type: Number, required: true },
+          maxMembers: { type: Number, default: null },
+          quantity: { type: Number, required: true }
+        }
+      ],
+      default: []
+    },
+    quotaOverrideReason: {
+      type: String,
+      trim: true,
+      default: ''
+    },
     allocatedBy: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',

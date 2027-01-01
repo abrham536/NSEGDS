@@ -172,6 +172,31 @@ const distributionSchema = new mongoose.Schema(
     distributedAt: {
       type: Date,
       default: Date.now
+    },
+    verificationMethod: {
+      type: String,
+      enum: ['none', 'fingerprint', 'officer_override'],
+      default: 'none'
+    },
+    verificationOverrideBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null
+    },
+    verificationOverrideByName: {
+      type: String,
+      trim: true,
+      default: ''
+    },
+    verificationOverrideReason: {
+      type: String,
+      trim: true,
+      default: ''
+    },
+    fingerprintVerificationId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'FingerprintVerification',
+      default: null
     }
   },
   {

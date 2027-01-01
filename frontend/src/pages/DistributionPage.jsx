@@ -65,22 +65,50 @@ export const DistributionPage = () => {
   const [errorMsg, setErrorMsg] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
 
+  // Simulated Fingerprint Verification state
+  const [fingerprintSimEnabled, setFingerprintSimEnabled] = useState(false);
+  const [fpStatus, setFpStatus] = useState(null);
+  const [showFpScanModal, setShowFpScanModal] = useState(false);
+  const [fpScanCode, setFpScanCode] = useState('');
+  const [fpScanError, setFpScanError] = useState('');
+  const [fpScanning, setFpScanning] = useState(false);
+
   const assignedGots = Array.isArray(user?.assignedGots) ? user.assignedGots.filter(Boolean) : [];
 
   const fetchInitialData = async () => {
     try {
-      const [benRes, distRes, planRes, qrRes] = await Promise.all([
+      const [benRes, distRes, planRes, qrRes, setRes] = await Promise.all([
         api.get('/beneficiaries?status=verified'),
         api.get('/distributions'),
         api.get('/supply-orders/allocation-plan').catch(() => ({ data: { success: false } })),
-        api.get('/quota-rules').catch(() => ({ data: { success: false } }))
+        api.get('/quota-rules').catch(() => ({ data: { success: false } })),
+        api.get('/settings').catch(() => ({ data: { success: false } }))
       ]);
       if (benRes.data.success) setBeneficiaries(benRes.data.data || []);
       if (distRes.data.success) setDistributions(distRes.data.data || []);
       if (planRes.data.success) setAllocationPlan(planRes.data.data);
       if (qrRes.data.success) setZoneQuotaRules((qrRes.data.data || []).filter(r => r.active !== false));
+      if (setRes.data.success) {
+        const fpRow = (setRes.data.data || []).find(s => s.key === 'fingerprintSimulationEnabled');
+        setFingerprintSimEnabled(fpRow?.value === true || fpRow?.value === 'true');
+      }
     } catch {
       setErrorMsg('Failed to initialize distribution module');
+    }
+  };
+
+  const fetchFpStatus = async (benId) => {
+    if (!benId) {
+      setFpStatus(null);
+      return;
+    }
+    try {
+      const res = await api.get(`/fingerprints/status/${benId}`);
+      if (res.data.success) {
+        setFpStatus(res.data.data);
+      }
+    } catch {
+      setFpStatus(null);
     }
   };
 
@@ -96,9 +124,11 @@ export const DistributionPage = () => {
     setCollectorName('');
     setCollectorId('');
     setPaymentMethod('CASH');
+    setFpStatus(null);
     setErrorMsg('');
 
     if (!benId) return;
+    fetchFpStatus(benId);
 
     try {
       setLoading(true);
@@ -468,10 +498,57 @@ export const DistributionPage = () => {
                   );
                 })()}
 
+                {/* 5. Simulated Fingerprint Verification (when enabled) */}
+                {fingerprintSimEnabled && (() => {
+                  const activeVer = fpStatus?.activeVerification;
+                  const isVerifiedForCollector = activeVer && activeVer.collectorType === collectorType;
+                  const isLockedOut = fpStatus?.lockoutUntil && new Date(fpStatus.lockoutUntil) > new Date();
+                  return (
+                    <div className="card" style={{ background: isVerifiedForCollector ? '#f0fdf4' : '#fffbeb', border: `1px solid ${isVerifiedForCollector ? '#86efac' : '#fde68a'}`, padding: '0.85rem', marginBottom: '1rem' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
+                        <div>
+                          <div style={{ fontWeight: 700, fontSize: '0.85rem' }}>
+                            5. Fingerprint Verification (Simulation)
+                          </div>
+                          <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
+                            {isVerifiedForCollector ? (
+                              <span style={{ color: '#166534', fontWeight: 600 }}>
+                                Verified ({activeVer.status === 'overridden' ? `Officer Override by ${activeVer.overrideByName}` : 'Fingerprint Matched'}) — Valid for 5 minutes
+                              </span>
+                            ) : isLockedOut ? (
+                              <span style={{ color: '#b91c1c', fontWeight: 600 }}>
+                                Locked for 10 minutes after 3 failed scans. Only the Kebele Officer can approve an override.
+                              </span>
+                            ) : (
+                              'Scan required before confirming distribution. Only the Kebele Officer can override a failed scan.'
+                            )}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          className="btn btn-primary btn-sm"
+                          disabled={isLockedOut}
+                          onClick={() => {
+                            setFpScanCode('');
+                            setFpScanError('');
+                            setShowFpScanModal(true);
+                          }}
+                        >
+                          Scan fingerprint (simulation)
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })()}
+
                 <button
                   type="submit"
                   className="btn btn-primary"
-                  disabled={loading}
+                  disabled={
+                    loading ||
+                    (fingerprintSimEnabled &&
+                      (!fpStatus?.activeVerification || fpStatus.activeVerification.collectorType !== collectorType))
+                  }
                 >
                   {loading ? 'Processing Atomic Transaction...' : 'Confirm Distribution & Issue Receipt'}
                 </button>
@@ -489,6 +566,16 @@ export const DistributionPage = () => {
                 <div><strong>Receipt No:</strong> <code>{currentReceipt.receiptNo}</code></div>
                 <div><strong>Household:</strong> {currentReceipt.beneficiaryId?.headName}</div>
                 <div><strong>Collector:</strong> {currentReceipt.collectorName} ({currentReceipt.collectorType}) — ID: {currentReceipt.collectorId}</div>
+                {currentReceipt.verificationMethod && currentReceipt.verificationMethod !== 'none' && (
+                  <div>
+                    <strong>Verification (Simulation):</strong>{' '}
+                    <span data-no-translate="true">
+                      {currentReceipt.verificationMethod === 'officer_override'
+                        ? `Officer Override (${currentReceipt.verificationOverrideByName || 'Kebele Officer'} — ${currentReceipt.verificationOverrideReason || ''})`
+                        : 'Fingerprint Matched (Simulation)'}
+                    </span>
+                  </div>
+                )}
                 <div><strong>Date:</strong> {formatEthiopianDate(currentReceipt.distributedAt, currentLang)}</div>
                 <hr style={{ margin: '0.6rem 0' }} />
                 {currentReceipt.items?.map((it, idx) => (
@@ -695,6 +782,69 @@ export const DistributionPage = () => {
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '1rem' }}>
                 <button type="button" className="btn btn-secondary" onClick={() => setShowReversalDecideModal(false)}>Cancel</button>
                 <button type="submit" className="btn btn-primary">Confirm Decision</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {showFpScanModal && quotaInfo && (
+        <div className="modal-overlay">
+          <div className="modal-card" style={{ maxWidth: '440px' }}>
+            <div className="modal-header">
+              <h3>Scan Fingerprint (Simulation)</h3>
+              <button type="button" className="btn btn-secondary btn-sm" onClick={() => setShowFpScanModal(false)}>
+                <X size={16} />
+              </button>
+            </div>
+            <p style={{ fontSize: '0.84rem', color: 'var(--text-muted)', marginBottom: '0.75rem' }}>
+              Demo simulation (no hardware). Enter the household&apos;s enrolled test code for{' '}
+              <strong>{collectorType === 'PROXY' ? 'Authorized Proxy' : 'Household Head'}</strong>{' '}
+              to test Match or enter a wrong code to test No Match.
+            </p>
+            {fpScanError && (
+              <div className="alert-banner alert-danger" style={{ marginBottom: '0.75rem' }}>{fpScanError}</div>
+            )}
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setFpScanError('');
+                setFpScanning(true);
+                try {
+                  const res = await api.post('/fingerprints/verify', {
+                    beneficiaryId: selectedBeneficiaryId,
+                    collectorType,
+                    testCode: fpScanCode
+                  });
+                  if (res.data.success) {
+                    setSuccessMsg('Simulated fingerprint matched. Valid for 5 minutes.');
+                    setShowFpScanModal(false);
+                    await fetchFpStatus(selectedBeneficiaryId);
+                  }
+                } catch (err) {
+                  setFpScanError(extractApiErrorMessage(err, 'Fingerprint did not match (Simulation)'));
+                  await fetchFpStatus(selectedBeneficiaryId);
+                } finally {
+                  setFpScanning(false);
+                }
+              }}
+            >
+              <div className="form-group">
+                <label>Test Code (Simulation) *</label>
+                <input
+                  className="form-control"
+                  data-no-translate="true"
+                  required
+                  value={fpScanCode}
+                  onChange={e => setFpScanCode(e.target.value)}
+                  placeholder="e.g. FP-A1B2C3D4"
+                />
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem' }}>
+                <button type="button" className="btn btn-secondary" onClick={() => setShowFpScanModal(false)}>Cancel</button>
+                <button type="submit" className="btn btn-primary" disabled={fpScanning}>
+                  {fpScanning ? 'Scanning...' : 'Verify Test Code'}
+                </button>
               </div>
             </form>
           </div>

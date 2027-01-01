@@ -1,10 +1,12 @@
+import api from '../api/client';
+
 /**
  * Automatic English <-> Amharic UI translator for remaining hardcoded strings
  * across operational workstations, tabs, modals, tables, and form controls.
  *
- * Preserves original English text in WeakMaps so switching back to English
- * always restores the exact original strings cleanly.
- * Never mutates user-entered values, <code> tags, or dynamic identifiers.
+ * Uses Gemini API (/api/v1/translate) with localStorage caching and built-in
+ * dictionary fallback. Preserves original English text in WeakMaps so switching
+ * back to English always restores the exact original strings cleanly.
  */
 
 const EN_TO_AM = {
@@ -374,7 +376,48 @@ const EN_TO_AM = {
   'Next': 'ቀጣይ',
   'Previous': 'ቀዳሚ',
   'Showing': 'በማሳየት ላይ',
-  'of': 'ከ'
+  'of': 'ከ',
+  'Order / Letter': 'ትዕዛዝ / ደብዳቤ',
+  'Transfer Note': 'የዝውውር ሰነድ',
+  'Route': 'መስመር',
+  'Sent / Received / Shortage': 'የተላከ / የደረሰ / እጥረት',
+  'Shortage Review': 'የእጥረት ግምገማ',
+  'none': 'ምንም',
+  'All Transfer Statuses': 'ሁሉም የዝውውር ሁኔታዎች',
+  'In Transit (Dispatched)': 'በመንገድ ላይ (ተልኳል)',
+  'Received in Full': 'በሙሉ ደርሷል',
+  'Received with Shortage': 'በእጥረት ደርሷል',
+  'All Commodities': 'ሁሉም ሸቀጦች',
+  'All Statuses': 'ሁሉም ሁኔታዎች',
+  'All Levels': 'ሁሉም ደረጃዎች',
+  'Filters:': 'ማጣሪያዎች፡',
+  'All Accessible Offices': 'ሁሉም ቢሮዎች',
+  'Summary': 'ማጠቃለያ',
+  'By Office': 'በቢሮ',
+  'By Item': 'በእቃ',
+  'View:': 'እይታ፡',
+  'Offices': 'ቢሮዎች',
+  'Items Tracked': 'እቃዎች',
+  'Active Stock Rows': 'ክምችት ያላቸው',
+  'Rows with Shortage': 'እጥረት ያለባቸው',
+  'Total Items': 'ጠቅላላ እቃዎች',
+  'In Stock': 'በመጋዘን ያሉ',
+  'Items Given Out': 'የወጡ እቃዎች',
+  'Finished Items': 'ያለቁ እቃዎች',
+  'Item': 'እቃ',
+  'Allocated': 'የተመደበ',
+  'Received': 'የተቀበለው',
+  'Given Out': 'የወጣው',
+  'Left': 'የቀረው',
+  'Shortage': 'እጥረት',
+  'Stock': 'ክምችት',
+  'Deliveries': 'መላኪያዎች',
+  'Distribution': 'ስርጭት',
+  'Households': 'አባወራዎች',
+  'Export CSV (Excel)': 'CSV (Excel) አውርድ',
+  'Print / Save PDF': 'አትም / PDF አስቀምጥ',
+  'From date': 'ከቀን',
+  'To date': 'እስከ ቀን'
 };
 
 // Regex patterns for dynamic labels like "Delete All (3)" or "Woredas (2)"
@@ -407,16 +450,147 @@ const DYNAMIC_PATTERNS = [
 ];
 
 const originalTextMap = new WeakMap();
+const lastTranslatedMap = new WeakMap();
 const originalAttrMap = new WeakMap();
+const lastTranslatedAttrMap = new WeakMap();
 const TRANSLATED_ATTRS = ['placeholder', 'title', 'aria-label'];
 const SKIP_TAGS = new Set(['SCRIPT', 'STYLE', 'CODE', 'PRE', 'TEXTAREA', 'NOSCRIPT']);
+const STORAGE_KEY = 'gemini_am_translations_v1';
 
 let currentLang = 'en';
 let observer = null;
+let geminiCache = {};
+let geminiApiAvailable = true;
+const queuedTexts = new Set();
+const failedTexts = new Set();
+let flushTimer = null;
+
+try {
+  const saved = localStorage.getItem(STORAGE_KEY);
+  if (saved) {
+    const parsed = JSON.parse(saved);
+    if (parsed && typeof parsed === 'object') {
+      geminiCache = parsed;
+    }
+  }
+} catch {
+  geminiCache = {};
+}
+
+function saveGeminiCache() {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(geminiCache));
+  } catch {
+    // ignore quota errors
+  }
+}
+
+const UNTRANSLATED_EXACT = new Set([
+  'matched',
+  'failed',
+  'overridden',
+  'fingerprint',
+  'officer_override',
+  'none',
+  'HEAD',
+  'PROXY',
+  'FINGERPRINT_ENROLL',
+  'FINGERPRINT_VERIFY_MATCH',
+  'FINGERPRINT_VERIFY_FAIL',
+  'FINGERPRINT_OVERRIDE',
+  'FINGERPRINT_LOCKOUT'
+]);
+
+function isTranslatableEnglish(str) {
+  if (!str || str.length < 2 || str.length > 250) return false;
+  if (UNTRANSLATED_EXACT.has(str)) return false;
+  // Must contain at least two ASCII letters and not already contain Ethiopic script
+  if (/[\u1200-\u137F]/.test(str)) return false;
+  if (!/[A-Za-z]{2,}/.test(str)) return false;
+  // Skip codes/identifiers like ORD-2026-0001, NSZ-W01, LTR-..., TN-..., FP-...
+  if (/^(ORD|NSZ|LTR|TN|RC|REV|REF|ETH|FP)-/i.test(str)) return false;
+  // Skip pure emails or URLs
+  if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(str) || /^https?:\/\//i.test(str)) return false;
+  return true;
+}
+
+function flushGeminiQueue() {
+  if (flushTimer || currentLang !== 'am' || queuedTexts.size === 0 || !geminiApiAvailable) return;
+
+  flushTimer = setTimeout(async () => {
+    flushTimer = null;
+    if (currentLang !== 'am' || queuedTexts.size === 0 || !geminiApiAvailable) return;
+
+    const batch = Array.from(queuedTexts).slice(0, 60);
+    batch.forEach((t) => queuedTexts.delete(t));
+
+    try {
+      const res = await api.post('/translate', { texts: batch, targetLang: 'am' });
+      const payload = res.data?.data || {};
+      if (payload.configured === false) {
+        geminiApiAvailable = false;
+        return;
+      }
+      const translations = payload.translations || {};
+      let updated = false;
+      for (const [src, dst] of Object.entries(translations)) {
+        if (typeof dst === 'string' && dst.trim()) {
+          geminiCache[src] = dst.trim();
+          updated = true;
+        }
+      }
+      batch.forEach((src) => {
+        if (!Object.prototype.hasOwnProperty.call(geminiCache, src)) {
+          failedTexts.add(src);
+        }
+      });
+      if (updated) {
+        saveGeminiCache();
+        if (currentLang === 'am' && typeof document !== 'undefined') {
+          if (observer) observer.disconnect();
+          walkAndTranslate(document.body);
+          if (observer) {
+            observer.observe(document.body, {
+              childList: true,
+              subtree: true,
+              characterData: true
+            });
+          }
+        }
+      }
+    } catch {
+      batch.forEach((t) => failedTexts.add(t));
+    }
+
+    if (queuedTexts.size > 0 && currentLang === 'am' && geminiApiAvailable) {
+      flushGeminiQueue();
+    }
+  }, 80);
+}
+
+function scheduleGeminiBatch(text) {
+  if (!geminiApiAvailable || currentLang !== 'am') return;
+  const trimmed = text.trim();
+  if (!isTranslatableEnglish(trimmed)) return;
+  if (
+    Object.prototype.hasOwnProperty.call(geminiCache, trimmed) ||
+    failedTexts.has(trimmed) ||
+    queuedTexts.has(trimmed)
+  ) {
+    return;
+  }
+
+  queuedTexts.add(trimmed);
+  flushGeminiQueue();
+}
 
 function translateString(text) {
   const trimmed = text.trim();
   if (!trimmed) return null;
+
+  if (Object.prototype.hasOwnProperty.call(geminiCache, trimmed)) {
+    return text.replace(trimmed, geminiCache[trimmed]);
+  }
 
   if (Object.prototype.hasOwnProperty.call(EN_TO_AM, trimmed)) {
     const am = EN_TO_AM[trimmed];
@@ -429,13 +603,20 @@ function translateString(text) {
     }
   }
 
+  scheduleGeminiBatch(trimmed);
   return null;
 }
 
 function shouldSkipNode(node) {
   let parent = node.parentElement;
   while (parent) {
-    if (SKIP_TAGS.has(parent.tagName)) return true;
+    if (
+      SKIP_TAGS.has(parent.tagName) ||
+      parent.hasAttribute('data-no-translate') ||
+      parent.classList?.contains('lang-text')
+    ) {
+      return true;
+    }
     parent = parent.parentElement;
   }
   return false;
@@ -447,46 +628,67 @@ function processTextNode(node) {
   if (!val || !val.trim()) return;
 
   if (currentLang === 'am') {
-    const savedOrig = originalTextMap.get(node);
-    const sourceText = savedOrig !== undefined ? savedOrig : val;
+    if (lastTranslatedMap.get(node) === val) return;
+    const sourceText = val;
     const translated = translateString(sourceText);
     if (translated && translated !== val) {
-      if (savedOrig === undefined) {
-        originalTextMap.set(node, val);
-      }
+      originalTextMap.set(node, val);
+      lastTranslatedMap.set(node, translated);
       node.nodeValue = translated;
+    } else {
+      originalTextMap.delete(node);
+      lastTranslatedMap.delete(node);
     }
   } else {
     const savedOrig = originalTextMap.get(node);
-    if (savedOrig !== undefined && val !== savedOrig) {
+    const lastTr = lastTranslatedMap.get(node);
+    if (savedOrig !== undefined && val === lastTr && val !== savedOrig) {
       node.nodeValue = savedOrig;
     }
+    originalTextMap.delete(node);
+    lastTranslatedMap.delete(node);
   }
 }
 
 function processElementAttrs(el) {
-  if (!el || el.nodeType !== 1 || SKIP_TAGS.has(el.tagName)) return;
+  if (
+    !el ||
+    el.nodeType !== 1 ||
+    SKIP_TAGS.has(el.tagName) ||
+    el.hasAttribute('data-no-translate') ||
+    el.classList?.contains('lang-text')
+  ) {
+    return;
+  }
   let attrStore = originalAttrMap.get(el);
+  let lastAttrStore = lastTranslatedAttrMap.get(el);
 
   for (const attr of TRANSLATED_ATTRS) {
     const val = el.getAttribute(attr);
     if (!val || !val.trim()) continue;
 
     if (currentLang === 'am') {
-      const orig = attrStore && attrStore[attr] !== undefined ? attrStore[attr] : val;
-      const translated = translateString(orig);
+      if (lastAttrStore && lastAttrStore[attr] === val) continue;
+      const translated = translateString(val);
       if (translated && translated !== val) {
         if (!attrStore) {
           attrStore = {};
           originalAttrMap.set(el, attrStore);
         }
-        if (attrStore[attr] === undefined) {
-          attrStore[attr] = val;
+        if (!lastAttrStore) {
+          lastAttrStore = {};
+          lastTranslatedAttrMap.set(el, lastAttrStore);
         }
+        attrStore[attr] = val;
+        lastAttrStore[attr] = translated;
         el.setAttribute(attr, translated);
       }
-    } else if (attrStore && attrStore[attr] !== undefined && val !== attrStore[attr]) {
-      el.setAttribute(attr, attrStore[attr]);
+    } else {
+      if (attrStore && attrStore[attr] !== undefined && lastAttrStore && val === lastAttrStore[attr] && val !== attrStore[attr]) {
+        el.setAttribute(attr, attrStore[attr]);
+      }
+      if (attrStore) delete attrStore[attr];
+      if (lastAttrStore) delete lastAttrStore[attr];
     }
   }
 }
@@ -514,6 +716,15 @@ function walkAndTranslate(root) {
 
 export function setDomTranslationLanguage(lng) {
   currentLang = lng === 'am' ? 'am' : 'en';
+  if (currentLang === 'am') {
+    failedTexts.clear();
+  } else {
+    queuedTexts.clear();
+    if (flushTimer) {
+      clearTimeout(flushTimer);
+      flushTimer = null;
+    }
+  }
   if (typeof document === 'undefined') return;
 
   document.documentElement.lang = currentLang;

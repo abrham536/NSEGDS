@@ -7,7 +7,9 @@ const SETTING_KEYS = [
   'adjustmentApprovalPct',
   'proxyHouseholdWarningLimit',
   'reversalWindowDays',
-  'calendar'
+  'calendar',
+  'fingerprintSimulationEnabled',
+  'quotaTierPresets'
 ];
 
 const upsertSettingSchema = {
@@ -19,7 +21,7 @@ const upsertSettingSchema = {
     })
   }),
   body: z.object({
-    value: z.union([z.number(), z.string().trim().min(1)], {
+    value: z.union([z.boolean(), z.number(), z.string().trim().min(1), z.record(z.any())], {
       required_error: 'Setting value is required'
     }),
     description: z.string().trim().max(300).optional()

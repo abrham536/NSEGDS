@@ -515,6 +515,8 @@ const setStockLevel = async (req, res) => {
       minLevel: Number(minLevel)
     });
 
+    await inventoryService.checkLowStock(locationId, goodsId);
+
     return successResponse(res, level, 'Minimum stock level updated');
   } catch (err) {
     return errorResponse(res, 'Failed to set stock threshold', 500);

@@ -266,6 +266,7 @@ export const Navbar = ({ onToggleSidebar = () => {} }) => {
             onClick={toggleLanguage}
             className="btn btn-secondary btn-sm lang-toggle-btn"
             title="Switch Language / ቋንቋ ይቀይሩ"
+            data-no-translate="true"
           >
             <Globe size={15} />
             <span className="lang-text">{currentLanguage === 'en' ? 'አማርኛ' : 'English'}</span>

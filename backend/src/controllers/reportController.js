@@ -6,6 +6,9 @@ const MonthlyAllocation = require('../models/MonthlyAllocation');
 const SupplyOrder = require('../models/SupplyOrder');
 const Goods = require('../models/Goods');
 const Location = require('../models/Location');
+const FingerprintVerification = require('../models/FingerprintVerification');
+const QuotaRule = require('../models/QuotaRule');
+const { computeAllowedQuota } = require('../utils/quotaHelper');
 const { successResponse, errorResponse } = require('../utils/response');
 const { getAccessibleLocationIds, resolveScopedLocationFilter } = require('../utils/locationScope');
 const { normalizeRole } = require('../middleware/auth');
@@ -825,6 +828,207 @@ const getCollectionStatusReport = async (req, res) => {
   }
 };
 
+/**
+ * Simulated Fingerprint Failed Scans & Officer Overrides Report (for higher offices & Kebele Officer).
+ * Returns counts per Kebele plus detailed failed/override records.
+ */
+const getFingerprintOverridesReport = async (req, res) => {
+  try {
+    const { locationId, status, startDate, endDate } = req.query;
+    const scope = await resolveScopedLocationFilter(req.user, locationId);
+    if (!scope.authorized) {
+      return errorResponse(res, 'Access denied for this office fingerprint report', 403);
+    }
+
+    const filter = {
+      status: status && ['failed', 'overridden'].includes(status)
+        ? status
+        : { $in: ['failed', 'overridden'] }
+    };
+
+    if (scope.filterValue) {
+      filter.kebeleId = scope.filterValue;
+    }
+
+    if (startDate || endDate) {
+      filter.createdAt = {};
+      if (startDate) filter.createdAt.$gte = new Date(startDate);
+      if (endDate) filter.createdAt.$lte = new Date(endDate);
+    }
+
+    const records = await FingerprintVerification.find(filter)
+      .populate('beneficiaryId', 'headName idNumber rationCardId')
+      .populate('kebeleId', 'name nameAm code')
+      .populate('distributerId', 'fullName username')
+      .populate('overrideBy', 'fullName username')
+      .sort({ createdAt: -1 })
+      .limit(150);
+
+    const kebeleCountsMap = new Map();
+    let totalFailed = 0;
+    let totalOverrides = 0;
+
+    for (const r of records) {
+      const kId = (r.kebeleId?._id || r.kebeleId || 'unknown').toString();
+      if (!kebeleCountsMap.has(kId)) {
+        kebeleCountsMap.set(kId, {
+          kebeleId: kId,
+          kebeleName: r.kebeleId?.name || 'Unknown Kebele',
+          kebeleNameAm: r.kebeleId?.nameAm || r.kebeleId?.name || 'Unknown Kebele',
+          failedCount: 0,
+          overrideCount: 0
+        });
+      }
+      const entry = kebeleCountsMap.get(kId);
+      if (r.status === 'failed') {
+        entry.failedCount += 1;
+        totalFailed += 1;
+      } else if (r.status === 'overridden') {
+        entry.overrideCount += 1;
+        totalOverrides += 1;
+      }
+    }
+
+    const countsByKebele = Array.from(kebeleCountsMap.values()).sort((a, b) =>
+      a.kebeleName.localeCompare(b.kebeleName)
+    );
+
+    return successResponse(
+      res,
+      {
+        summary: {
+          totalEvents: records.length,
+          totalFailed,
+          totalOverrides,
+          kebeleCount: countsByKebele.length
+        },
+        countsByKebele,
+        records
+      },
+      'Fingerprint overrides and failures report generated'
+    );
+  } catch (err) {
+    return errorResponse(res, 'Failed to generate fingerprint report', 500);
+  }
+};
+
+/**
+ * Got-level distribution summary: verified households, need, collected, and remaining per Got.
+ * Restricted to Kebele Officer, Kebele Distributer, and Woreda Officer (Zone sees totals only, never households).
+ */
+const getGotSummaryReport = async (req, res) => {
+  try {
+    const callerRole = normalizeRole(req.user?.role);
+    if (callerRole === 'zone_officer') {
+      return errorResponse(res, 'Zone Officer views Woreda totals only, not Got/household breakdowns', 403);
+    }
+
+    const { kebeleId, goodsId, periodKey } = req.query;
+    const resolvedPeriod = (periodKey || getEthiopianPeriodKey(new Date())).trim();
+    const scope = await resolveScopedLocationFilter(req.user, kebeleId);
+    if (!scope.authorized) {
+      return errorResponse(res, 'Access denied for this Kebele Got report', 403);
+    }
+
+    const kebeleFilter = { type: 'kebele' };
+    if (scope.filterValue) {
+      kebeleFilter._id = scope.filterValue;
+    }
+    const kebeles = await Location.find(kebeleFilter).select('_id name nameAm parentId gots').lean();
+    const kebeleIds = kebeles.map(k => k._id);
+
+    const rules = await QuotaRule.find({ active: true, ...(goodsId ? { goodsId } : {}) })
+      .populate('goodsId', 'name nameAm unit')
+      .lean();
+
+    const verifiedHouseholds = await Beneficiary.find(
+      { kebeleId: { $in: kebeleIds }, status: 'verified' },
+      { kebeleId: 1, woredaId: 1, got: 1, familySize: 1 }
+    ).lean();
+
+    const distributions = await Distribution.find({
+      kebeleId: { $in: kebeleIds },
+      periodKey: resolvedPeriod,
+      isReversalRecord: { $ne: true },
+      status: { $ne: 'Reversed' }
+    })
+      .populate('beneficiaryId', 'got kebeleId')
+      .lean();
+
+    const gotMap = new Map();
+    const ensureGotRow = (kDoc, gotName, rule) => {
+      const gName = String(gotName || 'Unassigned').trim() || 'Unassigned';
+      const gId = (rule.goodsId?._id || rule.goodsId).toString();
+      const key = `${kDoc._id.toString()}::${gName}::${gId}`;
+      if (!gotMap.has(key)) {
+        gotMap.set(key, {
+          kebeleId: kDoc._id,
+          kebeleName: kDoc.name,
+          kebeleNameAm: kDoc.nameAm || kDoc.name,
+          got: gName,
+          goodsId: gId,
+          goodsName: rule.goodsId?.name || 'Item',
+          goodsNameAm: rule.goodsId?.nameAm || rule.goodsId?.name || 'Item',
+          unit: rule.goodsId?.unit || '',
+          households: 0,
+          need: 0,
+          collected: 0,
+          remaining: 0
+        });
+      }
+      return gotMap.get(key);
+    };
+
+    const kebeleMap = new Map(kebeles.map(k => [k._id.toString(), k]));
+    for (const hh of verifiedHouseholds) {
+      const kDoc = kebeleMap.get(hh.kebeleId?.toString());
+      if (!kDoc) continue;
+      for (const rule of rules) {
+        const row = ensureGotRow(kDoc, hh.got, rule);
+        row.households += 1;
+        row.need += computeAllowedQuota(rule, hh.familySize, { woredaId: hh.woredaId });
+      }
+    }
+
+    for (const dist of distributions) {
+      const kDoc = kebeleMap.get(dist.kebeleId?.toString());
+      if (!kDoc) continue;
+      const gotName = dist.beneficiaryId?.got || 'Unassigned';
+      for (const item of dist.items || []) {
+        const rule = rules.find(r => (r.goodsId?._id || r.goodsId).toString() === item.goodsId?.toString());
+        if (!rule) continue;
+        const row = ensureGotRow(kDoc, gotName, rule);
+        row.collected += Number(item.quantity || 0);
+      }
+    }
+
+    const rows = Array.from(gotMap.values())
+      .map(r => ({
+        ...r,
+        need: Number(r.need.toFixed(2)),
+        collected: Number(r.collected.toFixed(2)),
+        remaining: Math.max(0, Number((r.need - r.collected).toFixed(2)))
+      }))
+      .sort((a, b) => a.kebeleName.localeCompare(b.kebeleName) || a.got.localeCompare(b.got) || a.goodsName.localeCompare(b.goodsName));
+
+    return successResponse(
+      res,
+      {
+        periodKey: resolvedPeriod,
+        summary: {
+          totalGots: new Set(rows.map(r => `${r.kebeleId}-${r.got}`)).size,
+          totalHouseholds: verifiedHouseholds.length,
+          rowsCount: rows.length
+        },
+        rows
+      },
+      'Got summary report generated'
+    );
+  } catch (err) {
+    return errorResponse(res, 'Failed to generate Got summary report', 500);
+  }
+};
+
 module.exports = {
   getInventoryReport,
   getDistributionReport,
@@ -834,5 +1038,7 @@ module.exports = {
   getReconciliationReport,
   getStoreItemsReport,
   getOfficeSummaryReport,
-  getCollectionStatusReport
+  getCollectionStatusReport,
+  getFingerprintOverridesReport,
+  getGotSummaryReport
 };

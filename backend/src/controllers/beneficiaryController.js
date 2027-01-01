@@ -173,6 +173,8 @@ const getBeneficiaries = async (req, res) => {
       .populate('woredaId', 'name nameAm code')
       .populate('registeredBy', 'fullName username')
       .populate('verifiedBy', 'fullName username')
+      .populate('transferHistory.fromKebeleId', 'name nameAm code')
+      .populate('transferHistory.toKebeleId', 'name nameAm code')
       .sort({ createdAt: -1 });
 
     return successResponse(res, beneficiaries, 'Beneficiaries retrieved successfully');
@@ -1270,11 +1272,16 @@ const requestHouseholdTransfer = async (req, res) => {
 
     const canTransfer = await canAccessLocation(req.user, [
       beneficiary.kebeleId?._id || beneficiary.kebeleId,
-      targetKebele._id,
       beneficiary.woredaId?._id || beneficiary.woredaId
     ]);
     if (!canTransfer) {
       return errorResponse(res, 'Access denied for this household transfer request', 403);
+    }
+
+    const currentWoredaId = (beneficiary.woredaId?._id || beneficiary.woredaId || '').toString();
+    const targetWoredaId = (targetKebele.parentId?._id || targetKebele.parentId || '').toString();
+    if (!currentWoredaId || !targetWoredaId || currentWoredaId !== targetWoredaId) {
+      return errorResponse(res, 'Transfers are only allowed between Kebeles within the same Woreda', 400);
     }
 
     const currentKebeleId = (beneficiary.kebeleId?._id || beneficiary.kebeleId || '').toString();
@@ -1352,6 +1359,12 @@ const approveHouseholdTransfer = async (req, res) => {
     const targetKebele = await Location.findById(pendingTransfer.toKebeleId);
     if (!targetKebele) {
       return errorResponse(res, 'Target Kebele not found', 404);
+    }
+
+    const currentWoredaId = (beneficiary.woredaId?._id || beneficiary.woredaId || '').toString();
+    const targetWoredaId = (targetKebele.parentId?._id || targetKebele.parentId || '').toString();
+    if (!currentWoredaId || !targetWoredaId || currentWoredaId !== targetWoredaId) {
+      return errorResponse(res, 'Transfers are only allowed between Kebeles within the same Woreda', 400);
     }
 
     await Location.findByIdAndUpdate(beneficiary.kebeleId, {

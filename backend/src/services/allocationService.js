@@ -5,9 +5,11 @@ const SupplyOrder = require('../models/SupplyOrder');
 const Location = require('../models/Location');
 const Goods = require('../models/Goods');
 const QuotaRule = require('../models/QuotaRule');
+const Beneficiary = require('../models/Beneficiary');
 const User = require('../models/User');
 const Counter = require('../models/Counter');
 const supplyOrderService = require('./supplyOrderService');
+const { computeAllowedQuota, resolveEffectiveTiers, getFamilySizeGroup } = require('../utils/quotaHelper');
 const { normalizeRole } = require('../middleware/auth');
 const { notifyUsers } = require('../utils/notify');
 const { getEthiopianPeriodKey } = require('../utils/ethiopianDate');
@@ -219,11 +221,17 @@ const publishMonthlyAllocations = async ({
   const existingByTarget = new Map(existingForTargets.map(e => [e.toLocationId.toString(), e]));
   const year = new Date().getFullYear();
   const savedAllocations = [];
+  const latestRule = await QuotaRule.findOne({ goodsId: goods._id }).lean();
 
   for (const row of allocations) {
     const tid = row.toLocationId.toString();
     const qty = Number(row.allocatedQuantity);
     const existing = existingByTarget.get(tid);
+    const woredaScopeId = callerRole === 'zone_officer' ? tid : callerOffice._id.toString();
+    const resolvedQuota = resolveEffectiveTiers(latestRule, { woredaId: woredaScopeId });
+    const quotaMode = resolvedQuota.mode || 'formula';
+    const quotaTiersSnapshot = Array.isArray(resolvedQuota.tiers) ? resolvedQuota.tiers : [];
+    const quotaOverrideReason = resolvedQuota.isOverride ? (resolvedQuota.reason || '') : '';
 
     let doc;
     if (existing) {
@@ -235,6 +243,9 @@ const publishMonthlyAllocations = async ({
           quotaPerPerson: effectiveQpp,
           minPerHousehold: effectiveMin,
           maxPerHousehold: effectiveMax,
+          quotaMode,
+          quotaTiersSnapshot,
+          quotaOverrideReason,
           allocatedBy: caller._id,
           note: note.trim()
         },
@@ -255,6 +266,9 @@ const publishMonthlyAllocations = async ({
         quotaPerPerson: effectiveQpp,
         minPerHousehold: effectiveMin,
         maxPerHousehold: effectiveMax,
+        quotaMode,
+        quotaTiersSnapshot,
+        quotaOverrideReason,
         allocatedBy: caller._id,
         note: note.trim(),
         status: 'allocated'
@@ -553,9 +567,134 @@ const getCollectionLetter = async ({ allocationId, caller }) => {
   return allocation;
 };
 
+const getNeedSummary = async ({ caller, goodsId, periodKey }) => {
+  const callerRole = normalizeRole(caller?.role);
+  if (!['zone_officer', 'woreda_officer'].includes(callerRole)) {
+    const err = new Error('Only Zone Officers or Woreda Officers can view allocation need summaries');
+    err.statusCode = 403;
+    throw err;
+  }
+
+  const callerLocId = getUserLocationId(caller);
+  if (!callerLocId) {
+    const err = new Error('Officer must be assigned to an office location');
+    err.statusCode = 400;
+    throw err;
+  }
+
+  const callerOffice = await Location.findById(callerLocId).lean();
+  if (!callerOffice) {
+    const err = new Error('Caller office not found');
+    err.statusCode = 404;
+    throw err;
+  }
+
+  const resolvedPeriodKey = (periodKey || getEthiopianPeriodKey(new Date())).trim();
+  const goods = await Goods.findById(goodsId).lean();
+  if (!goods) {
+    const err = new Error('Commodity not found');
+    err.statusCode = 404;
+    throw err;
+  }
+
+  const rule = await QuotaRule.findOne({ goodsId: goods._id }).lean();
+  const childType = callerRole === 'zone_officer' ? 'woreda' : 'kebele';
+  const childOffices = await Location.find({
+    type: childType,
+    parentId: callerOffice._id,
+    status: 'active'
+  })
+    .sort({ name: 1 })
+    .lean();
+
+  const childIds = childOffices.map(c => c._id);
+  const matchField = callerRole === 'zone_officer' ? 'woredaId' : 'kebeleId';
+
+  // Aggregate ONLY verified households (Zone sees totals only, never household records)
+  const verifiedHouseholds = await Beneficiary.find(
+    { [matchField]: { $in: childIds }, status: 'verified' },
+    { [matchField]: 1, familySize: 1 }
+  ).lean();
+
+  const byChild = new Map();
+  for (const child of childOffices) {
+    byChild.set(child._id.toString(), {
+      g1_2: 0,
+      g3_5: 0,
+      g6_plus: 0,
+      totalHouseholds: 0,
+      need: 0
+    });
+  }
+
+  for (const hh of verifiedHouseholds) {
+    const cid = hh[matchField]?.toString();
+    const bucket = byChild.get(cid);
+    if (!bucket) continue;
+    const grp = getFamilySizeGroup(hh.familySize);
+    bucket[grp] += 1;
+    bucket.totalHouseholds += 1;
+
+    const woredaScopeId = callerRole === 'zone_officer' ? cid : callerOffice._id.toString();
+    bucket.need += computeAllowedQuota(rule, hh.familySize, { woredaId: woredaScopeId });
+  }
+
+  const stockMap = await supplyOrderService.getAvailableStockMap(callerOffice._id);
+  const availableStock = Number(stockMap[goods._id.toString()] || 0);
+
+  const pendingCommitted = await MonthlyAllocation.find({
+    fromLocationId: callerOffice._id,
+    goodsId: goods._id,
+    status: { $in: ['allocated', 'letter_issued'] }
+  }).lean();
+  const committedStock = pendingCommitted.reduce((s, a) => s + Number(a.allocatedQuantity || 0), 0);
+  const uncommittedStock = Math.max(0, Number((availableStock - committedStock).toFixed(2)));
+
+  let totalNeed = 0;
+  const rows = childOffices.map(child => {
+    const cid = child._id.toString();
+    const bucket = byChild.get(cid);
+    const woredaScopeId = callerRole === 'zone_officer' ? cid : callerOffice._id.toString();
+    const resolved = resolveEffectiveTiers(rule, { woredaId: woredaScopeId });
+    const needRounded = Number((bucket.need || 0).toFixed(2));
+    totalNeed += needRounded;
+    return {
+      locationId: child._id,
+      name: child.name,
+      nameAm: child.nameAm || child.name,
+      code: child.code,
+      group1_2: bucket.g1_2,
+      group3_5: bucket.g3_5,
+      group6_plus: bucket.g6_plus,
+      totalHouseholds: bucket.totalHouseholds,
+      need: needRounded,
+      quotaMode: resolved.mode,
+      isOverride: Boolean(resolved.isOverride),
+      overrideReason: resolved.reason || '',
+      effectiveTiers: resolved.tiers || []
+    };
+  });
+
+  totalNeed = Number(totalNeed.toFixed(2));
+
+  return {
+    office: { _id: callerOffice._id, name: callerOffice.name, type: callerOffice.type },
+    goods: { _id: goods._id, name: goods.name, nameAm: goods.nameAm, unit: goods.unit, priceCeiling: goods.priceCeiling },
+    periodKey: resolvedPeriodKey,
+    availableStock,
+    committedStock,
+    uncommittedStock,
+    totalNeed,
+    exceedsStock: totalNeed > availableStock,
+    shortageMode: Boolean(rule?.shortageMode),
+    rows
+  };
+};
+
 module.exports = {
   publishMonthlyAllocations,
   listAllocations,
   issueCollectionLetter,
-  getCollectionLetter
+  getCollectionLetter,
+  getNeedSummary
 };

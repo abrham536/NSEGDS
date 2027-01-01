@@ -8,10 +8,11 @@ const Location = require('../models/Location');
 const Counter = require('../models/Counter');
 const Setting = require('../models/Setting');
 const PaymentTransaction = require('../models/PaymentTransaction');
+const FingerprintVerification = require('../models/FingerprintVerification');
 const inventoryService = require('./inventoryService');
 const { getEthiopianPeriodKey } = require('../utils/ethiopianDate');
 const { notifyUsers, resolveNotificationsForRef } = require('../utils/notify');
-const { computeAllowedQuota } = require('../utils/quotaHelper');
+const { computeAllowedQuota, resolveEffectiveTiers } = require('../utils/quotaHelper');
 
 const normalizeId = val => String(val || '').replace(/[^A-Z0-9]/gi, '').toUpperCase();
 
@@ -30,7 +31,8 @@ const getBeneficiaryQuotaStatus = async (beneficiaryId, periodKey = getCurrentPe
   const balances = await QuotaBalance.find({ beneficiaryId, periodKey });
 
   const quotaItems = activeRules.map(rule => {
-    const allowed = computeAllowedQuota(rule, beneficiary.familySize);
+    const allowed = computeAllowedQuota(rule, beneficiary.familySize, { woredaId: beneficiary.woredaId });
+    const resolved = resolveEffectiveTiers(rule, { woredaId: beneficiary.woredaId });
 
     const balanceDoc = balances.find(
       b => b.goodsId.toString() === rule.goodsId._id.toString()
@@ -48,7 +50,8 @@ const getBeneficiaryQuotaStatus = async (beneficiaryId, periodKey = getCurrentPe
       quantityPerPerson: rule.quantityPerPerson,
       minPerHousehold: rule.minPerHousehold || 0,
       maxPerHousehold: rule.maxPerHousehold,
-      familyTiers: rule.familyTiers || []
+      familyTiers: resolved.tiers || rule.familyTiers || [],
+      quotaMode: resolved.mode || 'formula'
     };
   });
 
@@ -143,6 +146,31 @@ const executeDistribution = async ({
       throw new Error('Proxy collector name and ID number are required when someone other than the head collects.');
     }
 
+    // Simulated Fingerprint Verification check (when setting is ON)
+    const fpSetting = await Setting.findOne({ key: 'fingerprintSimulationEnabled' }).session(session);
+    const fpEnabled = fpSetting?.value === true || fpSetting?.value === 'true';
+    let activeFpVerification = null;
+    if (fpEnabled) {
+      activeFpVerification = await FingerprintVerification.findOne({
+        beneficiaryId,
+        distributerId: userId,
+        collectorType,
+        status: { $in: ['matched', 'overridden'] },
+        used: false,
+        expiresAt: { $gt: new Date() }
+      })
+        .sort({ createdAt: -1 })
+        .session(session);
+
+      if (!activeFpVerification) {
+        const err = new Error(
+          `Fingerprint verification (Simulation) is required within the last 5 minutes for this household, collector (${collectorType}), and Distributer.`
+        );
+        err.statusCode = 403;
+        throw err;
+      }
+    }
+
     const distributionItems = [];
     let totalCash = 0;
 
@@ -176,7 +204,7 @@ const executeDistribution = async ({
         throw new Error(`No active quota rule configured for ${goods.name}`);
       }
 
-      const allowedTotal = computeAllowedQuota(rule, beneficiary.familySize);
+      const allowedTotal = computeAllowedQuota(rule, beneficiary.familySize, { woredaId: beneficiary.woredaId });
 
       let balance = await QuotaBalance.findOne({
         beneficiaryId,
@@ -320,6 +348,13 @@ const executeDistribution = async ({
           collectorName,
           collectorId,
           normalizedCollectorId: normalizeId(collectorId),
+          verificationMethod: activeFpVerification
+            ? (activeFpVerification.status === 'overridden' ? 'officer_override' : 'fingerprint')
+            : 'none',
+          verificationOverrideBy: activeFpVerification?.overrideBy || null,
+          verificationOverrideByName: activeFpVerification?.overrideByName || '',
+          verificationOverrideReason: activeFpVerification?.overrideReason || '',
+          fingerprintVerificationId: activeFpVerification?._id || null,
           status: 'Completed',
           distributedBy: userId,
           distributedAt: new Date()
@@ -327,6 +362,13 @@ const executeDistribution = async ({
       ],
       { session }
     );
+
+    if (activeFpVerification) {
+      activeFpVerification.used = true;
+      activeFpVerification.usedAt = new Date();
+      activeFpVerification.distributionId = distribution._id;
+      await activeFpVerification.save({ session });
+    }
 
     if (linkedPaymentTx) {
       linkedPaymentTx.status = 'COMPLETED';

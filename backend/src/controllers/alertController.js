@@ -5,12 +5,16 @@ const { successResponse, errorResponse } = require('../utils/response');
 const getAlerts = async (req, res) => {
   try {
     const { type, isDismissed } = req.query;
+    const allowedTypes = ['expiring', 'low_stock'];
     const filter = {
       userId: req.user._id,
-      category: 'alert'
+      category: 'alert',
+      type: type && allowedTypes.includes(type) ? type : { $in: allowedTypes }
     };
 
-    if (type) filter.type = type;
+    if (type && !allowedTypes.includes(type)) {
+      return successResponse(res, [], 'Alerts retrieved');
+    }
     if (isDismissed !== undefined) {
       filter.isRead = isDismissed === 'true';
     } else {

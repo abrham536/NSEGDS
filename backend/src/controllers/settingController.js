@@ -43,6 +43,14 @@ const ALLOWED_KEYS = {
     type: 'enum',
     description: 'Active monthly quota calendar system',
     values: ['ethiopian']
+  },
+  fingerprintSimulationEnabled: {
+    type: 'boolean',
+    description: 'Require simulated fingerprint verification before household distribution'
+  },
+  quotaTierPresets: {
+    type: 'object',
+    description: 'Editable default family-size quota presets (Normal and Shortage)'
   }
 };
 
@@ -74,7 +82,20 @@ const upsertSetting = async (req, res) => {
     }
 
     let parsedValue = value;
-    if (rule.type === 'enum') {
+    if (rule.type === 'object') {
+      if (!value || typeof value !== 'object' || Array.isArray(value)) {
+        return errorResponse(res, `${key} must be a JSON object`, 400);
+      }
+      parsedValue = value;
+    } else if (rule.type === 'boolean') {
+      if (typeof value === 'boolean') {
+        parsedValue = value;
+      } else if (typeof value === 'string' && ['true', 'false'].includes(value.trim().toLowerCase())) {
+        parsedValue = value.trim().toLowerCase() === 'true';
+      } else {
+        return errorResponse(res, `${key} must be true or false`, 400);
+      }
+    } else if (rule.type === 'enum') {
       const normalized = String(value).trim().toLowerCase();
       if (!rule.values.includes(normalized)) {
         return errorResponse(

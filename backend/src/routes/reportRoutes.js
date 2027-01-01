@@ -27,5 +27,15 @@ router.get('/beneficiaries', operationalRoles, validate(beneficiariesReportSchem
 router.get('/movements', operationalRoles, validate(movementsReportSchema), reportController.getStockMovementsReport);
 router.get('/allocations', operationalRoles, validate(allocationsReportSchema), reportController.getAllocationsReport);
 router.get('/reconciliation', operationalRoles, validate(reconciliationReportSchema), reportController.getReconciliationReport);
+router.get(
+  '/fingerprint-overrides',
+  requireRoles('zone_officer', 'woreda_officer', 'kebele_officer'),
+  reportController.getFingerprintOverridesReport
+);
+router.get(
+  '/got-summary',
+  requireRoles('woreda_officer', 'kebele_officer', 'distributer'),
+  reportController.getGotSummaryReport
+);
 
 module.exports = router;

@@ -82,9 +82,27 @@ const getLetter = async (req, res) => {
   }
 };
 
+const getNeedSummary = async (req, res) => {
+  try {
+    const { goodsId, periodKey } = req.query;
+    if (!goodsId) {
+      return errorResponse(res, 'goodsId is required', 400);
+    }
+    const summary = await allocationService.getNeedSummary({
+      caller: req.user,
+      goodsId,
+      periodKey
+    });
+    return successResponse(res, summary, 'Allocation need summary retrieved successfully');
+  } catch (err) {
+    return errorResponse(res, err.message || 'Failed to compute allocation need summary', err.statusCode || 400);
+  }
+};
+
 module.exports = {
   publishAllocations,
   getAllocations,
   issueLetter,
-  getLetter
+  getLetter,
+  getNeedSummary
 };
